@@ -242,6 +242,7 @@ export function Desktop() {
   const [data, setData] = useState<Snapshot>()
   const [adapter, setAdapter] = useState<Adapter>()
   const googleIdentity = { ...identity, macHost: adapter?.macHost === true }
+  const declarationPlatform = adapter?.macHost ? 'macos' : 'windows'
   const [capabilityState, setCapabilityState] = useState<HarnessCapabilityState>({ status: 'loading' })
   const [selectedProfile] = useState<ExecutionProfileId>('chatOnly')
   const [workspaceBindings, setWorkspaceBindings] = useState<Record<number, WorkspaceBindingDraft>>(
@@ -1279,7 +1280,7 @@ export function Desktop() {
         denyPaths: parsePathListInput(denyPathsText),
         updatedAt: Date.now(),
       }
-      const validation = validateWorkspaceBinding(candidate)
+      const validation = validateWorkspaceBinding(candidate, declarationPlatform)
       if (!validation.valid) {
         setError(validation.issues[0] ?? '工作区绑定格式未通过校验')
         return
@@ -2181,7 +2182,7 @@ export function Desktop() {
           projectId: project.id,
           allowPaths: parsePathListInput(allowPathsText),
           denyPaths: parsePathListInput(denyPathsText),
-        })
+        }, declarationPlatform)
       : null
 
   // Account, billing source and quota for every Agent. The panel keeps the
@@ -2211,6 +2212,7 @@ export function Desktop() {
     <div className="alpha2-diagnostics">
       {project && (
         <WorkspaceIdentityCard
+          platform={declarationPlatform}
           projectName={project.name}
           binding={projectBinding}
           busy={busy}
@@ -2442,7 +2444,7 @@ export function Desktop() {
         <h3>软件更新诊断</h3>
         <SoftwareUpdateDiagnosticsConnected />
       </section>
-      <AgentAccountDiagnostics previewSnapshot={preview.snapshot} />
+      <AgentAccountDiagnostics previewSnapshot={preview.snapshot} macHost={adapter?.macHost === true} />
     </div>
   )
 
@@ -2808,10 +2810,10 @@ export function Desktop() {
                   />
                 </label>
                 <label>
-                  工作树根目录（本机盘符独立子目录）
+                  {adapter?.macHost ? '工作树根目录（本机绝对路径）' : '工作树根目录（本机盘符独立子目录）'}
                   <input
                     required
-                    placeholder="D:\\Libravion\\worktrees\\harness-ui-15\\Libravion"
+                    placeholder={adapter?.macHost ? '/Users/name/Projects/Libravion' : 'D:\\Libravion\\worktrees\\harness-ui-15\\Libravion'}
                     value={bindingForm.rootPath}
                     onChange={e =>
                       setBindingForm(prev => ({ ...prev, rootPath: e.target.value }))
@@ -2822,7 +2824,7 @@ export function Desktop() {
                   运行 cwd（必须等于根目录）
                   <input
                     required
-                    placeholder="D:\\Libravion\\worktrees\\harness-ui-15\\Libravion"
+                    placeholder={adapter?.macHost ? '/Users/name/Projects/Libravion' : 'D:\\Libravion\\worktrees\\harness-ui-15\\Libravion'}
                     value={bindingForm.cwdPath}
                     onChange={e =>
                       setBindingForm(prev => ({ ...prev, cwdPath: e.target.value }))

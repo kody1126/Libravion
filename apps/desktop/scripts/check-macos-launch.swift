@@ -36,11 +36,11 @@ require(signature.terminationStatus == 0, "Invalid local seal")
 
 let scratch = URL(fileURLWithPath: "/private/tmp/libravion-launch-\(UUID().uuidString)")
 let personal = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/\(id)")
-let root = installed ? personal : scratch
+let root = installed ? personal : scratch.appendingPathComponent(id)
 var st = stat()
 require(lstat(root.path, &st) == -1 && errno == ENOENT, "Existing or inaccessible data root")
 if !installed {
-    try fm.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    try fm.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
 }
 let database = root.appendingPathComponent("workspace-v1/workspace.sqlite3")
 let marker = root.appendingPathComponent(".libravion-personal")
@@ -91,11 +91,9 @@ for pass in 1...2 {
     dbID = thisDB
     let attrs = try fm.attributesOfItem(atPath: root.path)
     require((attrs[.posixPermissions] as? NSNumber)?.intValue == 0o700, "Unexpected root mode")
-    if installed {
-        let thisMarker = try fileID(marker)
-        require(markerID == nil || thisMarker == markerID, "Personal profile replaced")
-        markerID = thisMarker
-    }
+    let thisMarker = try fileID(marker)
+    require(markerID == nil || thisMarker == markerID, "Personal profile replaced")
+    markerID = thisMarker
     require(!fm.fileExists(atPath: root.appendingPathComponent("providers").path),
             "Unexpected provider directory")
     require(instance.terminate() && until(25, { instance.isTerminated }), "Normal termination not confirmed")

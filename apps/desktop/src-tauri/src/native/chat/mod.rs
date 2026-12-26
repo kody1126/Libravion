@@ -21,7 +21,6 @@ pub(crate) mod h3_probe;
 pub(crate) mod recovery;
 #[cfg(any(test, h1_handshake_probe))]
 pub(crate) mod provider_storage;
-#[cfg(any(test, b4_tier1a_probe))]
 pub(crate) use trust::private_dir;
 #[cfg(any(test, b4_tier1a_probe))]
 pub(crate) mod tier1a_codex;

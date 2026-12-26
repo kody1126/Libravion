@@ -572,7 +572,10 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
  * Technical account documents and raw status details live only in the
  * developer diagnostics tab. The default account cards never render this.
  */
-export function AgentAccountDiagnostics({ previewSnapshot }: { previewSnapshot: PreviewSnapshot | null }) {
+export function AgentAccountDiagnostics({ previewSnapshot, macHost }: {
+  previewSnapshot: PreviewSnapshot | null
+  macHost?: boolean
+}) {
   const snapshot = useSyncExternalStore(subscribeCodexSnapshot, peekCodexSnapshot)
   const authSnapshot = useSyncExternalStore(subscribeAgentAuth, peekAgentAuth)
   const rows = buildAccountRows({
@@ -585,7 +588,7 @@ export function AgentAccountDiagnostics({ previewSnapshot }: { previewSnapshot: 
     <section className="alpha2-settings-section agent-account-diagnostics" aria-label="Agent 账号诊断">
       <div>
         <h2>Agent 账号诊断</h2>
-        <p className="alpha2-settings-note">仅开发者诊断显示：厂商文档、原始状态说明与官方命令。</p>
+        <p className="alpha2-settings-note">{macHost ? '安装信息与账户授权分开核对。' : '仅开发者诊断显示：厂商文档、原始状态说明与官方命令。'}</p>
       </div>
       {rows.map(row => (
         <details key={row.id} className="agent-account-diagnostic" open={row.id === 'codex'}>
@@ -595,8 +598,9 @@ export function AgentAccountDiagnostics({ previewSnapshot }: { previewSnapshot: 
             <Fact title="计费来源（原始说明）" view={row.billing} />
             <Fact title="额度（原始说明）" view={row.quota} />
           </dl>
-          {row.loginCommand && <p className="alpha2-settings-note">官方登录命令：{row.loginCommand}</p>}
-          <p className="alpha2-settings-note">{row.loginNote}</p>
+          {!macHost && row.loginCommand && <p className="alpha2-settings-note">官方登录命令：{row.loginCommand}</p>}
+          <p className="alpha2-settings-note">{macHost && row.id !== 'codex'
+            ? '此 Agent 的原生进程尚未准入。不会继承外部登录。' : row.loginNote}</p>
           <p className="alpha2-settings-note">{row.vendor}</p>
         </details>
       ))}

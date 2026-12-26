@@ -27,7 +27,7 @@ const fixture = () => ({
       cli: false, embedded: false,
     })),
     git: true, gh: true, node: true, nvmVersion: '24.18.0', npm: true, python: true, rust: false,
-    localSkills: 3, sharedSkills: null, mcpConfig: true,
+    localSkills: 3, sharedSkills: null, mcpConfig: true, systemProxy: true,
   },
 })
 let screen
@@ -56,7 +56,7 @@ test('Finder inventory is metadata only, no inherited login or Windows commands'
   await update()
   const copy = textOf(root())
   for (const label of ['独立版 0.179.0', '应用 2.43.1', 'GitHub CLI', 'Node.js 24.18.0',
-    'Skill 3', 'MCP 配置文件，未载入', 'Google 登录尚未配置', 'Codex 隔离聊天偏好', '尚未准入'])
+    '系统网页代理已配置', 'Skill 3', 'MCP 配置文件，未载入', 'Google 登录尚未配置', 'Codex 隔离聊天偏好', '尚未准入'])
     assert.ok(copy.includes(label), label)
   assert.doesNotMatch(copy, /PowerShell|已授权|可运行|已连接到/)
   assert.equal(read().props.disabled, true)

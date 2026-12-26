@@ -149,6 +149,27 @@ test('workspace binding validation enforces workspace_guard rules and stays decl
   }
 })
 
+test('macOS worktree declarations preserve POSIX paths without granting file access', () => {
+  const path = '/Users/test/示例 项目/Libravion'
+  const draft = {
+    ...createEmptyWorkspaceBinding(1), repository: 'org/repo', inputSha: 'b'.repeat(40), worktreeId: 'mac',
+    rootPath: path + '/', cwdPath: path,
+  }
+  const check = validateWorkspaceBinding(draft, 'macos')
+  assert.equal(check.valid, true)
+  assert.equal(check.normalizedRoot, path)
+  assert.equal(check.normalizedCwd, path)
+  assert.equal(check.backendEnforced, false)
+  assert.equal(check.provenanceVerified, false)
+  assert.equal(validateWorkspaceBinding(draft).valid, false)
+  for (const root of ['/', '//mnt/sh', '~/project', '/Users/x/../dest', '/Users/me/.Git/x',
+    '/Users/me//x', '/Users/project\n', 'D:\\work\\project', '/Users/me/dir\\src']) {
+    assert.equal(validateWorkspaceBinding({ ...draft, rootPath: root, cwdPath: root }, 'macos').valid, false)
+  }
+  assert.equal(validateWorkspaceBinding({ ...draft, cwdPath: path.toLowerCase() }, 'macos').valid, false)
+  assert.equal(validateWorkspaceBinding({ ...draft, allowPaths: ['src\\nested'] }, 'macos').valid, false)
+})
+
 test('cross-connection events stay chronologically ordered and evict oldest connections first', () => {
   let state = createActivityState()
 

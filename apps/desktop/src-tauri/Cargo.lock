@@ -2109,6 +2109,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "subtle",
+ "system-configuration",
  "tauri",
  "tauri-build",
  "tauri-plugin-updater",

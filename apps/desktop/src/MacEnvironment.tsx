@@ -21,6 +21,7 @@ type LocalTools = {
   localSkills: number | null
   sharedSkills: number | null
   mcpConfig: boolean
+  systemProxy: boolean | null
 }
 type Inspection = {
   offline: boolean
@@ -44,6 +45,7 @@ function validReport(value: Inspection) {
       (item.version === null || (typeof item.version === 'string' && /^[\w.+-]{1,40}$/.test(item.version)))) &&
     [tools.gh, tools.git, tools.node, tools.npm, tools.python, tools.rust, tools.mcpConfig]
       .every(b => typeof b === 'boolean') &&
+    (tools.systemProxy === null || typeof tools.systemProxy === 'boolean') &&
     [tools.localSkills, tools.sharedSkills].every(n => n === null || (Number.isSafeInteger(n) && n >= 0)) &&
     (tools.nvmVersion === null || (typeof tools.nvmVersion === 'string' && /^[\w.+-]{1,80}$/.test(tools.nvmVersion)))
 }
@@ -114,6 +116,8 @@ export function MacEnvironment({ report, refresh }: ReturnType<typeof useMacEnvi
           <p>{supported?.length ? supported.join(' · ') : '常用位置暂未发现开发工具。'}</p>
           <p>本地 Skill {tools.localSkills ?? '未确认'} · 共享 Skill {tools.sharedSkills ?? '未确认'}。
             {tools.mcpConfig ? '检测到 MCP 配置文件，未载入。' : '常用位置未发现 MCP 配置文件。'}</p>
+          <p>系统网页代理{tools.systemProxy === null ? '未确认' : tools.systemProxy ? '已配置' : '未启用'}。
+            隔离聊天不会继承终端代理变量，实际连通性取决于官方客户端。</p>
           <p>仅核对安装位置。隔离聊天不加载外部 Skill 或插件。GitHub MCP 需在项目内单独绑定并启用，只读访问。</p>
         </details>
       )}

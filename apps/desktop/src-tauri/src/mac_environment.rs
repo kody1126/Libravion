@@ -178,6 +178,37 @@ fn inventory(home: &Path, applications: &Path, mut bins: Vec<PathBuf>) -> Value 
     })
 }
 
+fn system_proxy() -> Option<bool> {
+    use system_configuration::{
+        core_foundation::number::CFNumber,
+        dynamic_store::SCDynamicStoreBuilder,
+        sys::schema_definitions::{
+            kSCPropNetProxiesHTTPEnable, kSCPropNetProxiesHTTPSEnable,
+            kSCPropNetProxiesProxyAutoConfigEnable, kSCPropNetProxiesProxyAutoDiscoveryEnable,
+        },
+    };
+    let flags = SCDynamicStoreBuilder::new("Libravion")
+        .build()?
+        .get_proxies()?;
+    // Only enable bits, never hostnames, PAC contents, URLs or credentials.
+    let keys = unsafe {
+        [
+            kSCPropNetProxiesHTTPEnable,
+            kSCPropNetProxiesHTTPSEnable,
+            kSCPropNetProxiesProxyAutoConfigEnable,
+            kSCPropNetProxiesProxyAutoDiscoveryEnable,
+        ]
+    };
+    for key in keys {
+        if let Some(flag) = flags.find(key) {
+            if flag.downcast::<CFNumber>()?.to_i32()? == 1 {
+                return Some(true);
+            }
+        }
+    }
+    Some(false)
+}
+
 pub(crate) fn snapshot() -> Value {
     let blocked = crate::provider_stats::no_provider_mode();
     let personal = crate::mac_desktop::root().is_some();
@@ -205,6 +236,7 @@ pub(crate) fn snapshot() -> Value {
         });
     if let Some(data) = &mut tools {
         data["gh"] = json!(github_cli().is_some());
+        data["systemProxy"] = json!(system_proxy());
     }
     json!({"offline":false,"personal":personal,"package":package,
         "enabled":crate::native::personal_mac_b1_chat_enabled(),

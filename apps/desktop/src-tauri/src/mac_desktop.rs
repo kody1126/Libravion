@@ -33,6 +33,8 @@ struct Profile {
 }
 
 fn owned_dir(dir: &Path) -> Result<()> {
+    // Reuse the same local-volume, ACL and owner checks as the isolated runtime.
+    native::chat::private_dir(dir)?;
     let info = dir.symlink_metadata()?;
     if !info.is_dir()
         || info.uid() != unsafe { libc::geteuid() }
@@ -191,15 +193,24 @@ pub(crate) fn prepare() -> Result<()> {
     }
     // Explicit test roots stay isolated and offline. Never import a portable
     // database beside the executable or a Windows profile.
-    if env::var_os("LIBRAVION_DATA_ROOT").is_some_and(|v| !v.is_empty()) {
-        return if provider_stats::no_provider_mode() {
-            Ok(())
-        } else {
-            Err("安装版不接受外部工作区，请移除数据路径覆盖后重开。".into())
-        };
-    }
-    let home = env::home_dir().ok_or("无法确定用户主目录。")?;
-    let profile = Profile::attach(&home.join("Library/Application Support"))?;
+    let parent = match env::var_os("LIBRAVION_DATA_ROOT").filter(|v| !v.is_empty()) {
+        Some(path) => {
+            let path = PathBuf::from(path);
+            let parent = path.parent().ok_or("无效的临时目录。")?;
+            if !provider_stats::no_provider_mode()
+                || parent.parent() != Some(Path::new("/private/tmp"))
+                || path.file_name() != Some(std::ffi::OsStr::new(PROFILE))
+            {
+                return Err("安装版不接受外部工作区，请移除数据路径覆盖后重开。".into());
+            }
+            owned_dir(parent)?;
+            parent.to_path_buf()
+        }
+        None => env::home_dir()
+            .ok_or("无法确定用户主目录。")?
+            .join("Library/Application Support"),
+    };
+    let profile = Profile::attach(&parent)?;
     let enable = startup_consent(
         profile.approved(),
         provider_stats::no_provider_mode(),
