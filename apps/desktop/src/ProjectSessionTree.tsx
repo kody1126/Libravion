@@ -82,7 +82,7 @@ export function ProjectSessionTree({ projects, sessions, activeKey, activeProjec
                 <span className="sr-only">（{SESSION_STATUS_LABELS[session.status]}）</span>
               </button>
               <button className="icon" type="button" aria-label={'管理会话 ' + label + ' · ' + AGENT_DISPLAY_NAMES[session.agentId]}
-                title="移动或归档" disabled={!available} onClick={() => onManage(session)}><Ellipsis /></button>
+                title={session.agentId === 'codex' ? '重命名、移动或归档' : '移动或归档'} disabled={!available} onClick={() => onManage(session)}><Ellipsis /></button>
             </div>
           ))}
         </div>

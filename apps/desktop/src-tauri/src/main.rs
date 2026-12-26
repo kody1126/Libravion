@@ -66,7 +66,10 @@ impl Core {
 fn workspace(window: tauri::WebviewWindow, core: State<'_, Core>, edit: Option<Edit>) -> Ipc<Value> {
     // Keep the same registry → DB order as execute/reconcile, including the
     // gap before a live turn has acquired a SQLite reservation.
-    let _lifecycle = if matches!(&edit, Some(Edit::SessionLifecycle(_))) {
+    let _lifecycle = if matches!(
+        &edit,
+        Some(Edit::SessionLifecycle(_) | Edit::RenameSession { .. })
+    ) {
         only_main_window(&window)?;
         let guard = core.updates.begin_agent_operation()?;
         let registry = core.registry.try_lock().map_err(|_| "请等待 Codex 任务结束")?;

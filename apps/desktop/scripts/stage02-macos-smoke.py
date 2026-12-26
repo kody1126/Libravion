@@ -99,8 +99,8 @@ def check_store(root, round_number):
         row = conn.execute("""
           SELECT s.project, s.thread, l.archived, l.revision, t.request_id, t.native_id, t.state, t.prompt, t.reply
           FROM sessions s JOIN session_lifecycle l ON s.id=l.session JOIN turns t ON t.session=s.id
-          WHERE s.name='Orchid' AND s.id=2""").fetchall()
-        expected = (1, "fixture-thread", int(round_number == 1), 2 if round_number == 1 else 3,
+          WHERE s.name=? AND s.id=2""", ("Orchid" if round_number == 1 else "兰花手记",)).fetchall()
+        expected = (1, "fixture-thread", int(round_number == 1), 2 if round_number == 1 else 4,
                     "offline-observation", "local-turn", "completed", "local question",
                     "local answer<system-reminder>private marker</system-reminder>")
         if row != [expected] or conn.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:

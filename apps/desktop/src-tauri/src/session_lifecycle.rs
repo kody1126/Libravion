@@ -25,6 +25,44 @@ enum Action {
     Move,
     Archive,
     Restore,
+    // Only Edit::RenameSession can carry the title and take this path.
+    #[serde(skip)]
+    Rename,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RenameGuard {
+    #[serde(deserialize_with = "Option::deserialize")]
+    project_id: Option<i64>,
+    revision: i64,
+    turns: i64,
+}
+
+// A title edit must invalidate any outstanding move/archive dialog and vice
+// versa. Commit the revision and title in the same transaction. Older callers
+// only named a local id: apply all visibility and busy checks to the current row.
+pub fn guard_rename(tx: &Transaction<'_>, id: i64, expected: Option<RenameGuard>) -> Result<()> {
+    let stamp = match expected {
+        Some(value) => value,
+        None => tx.query_row(
+            "SELECT s.project, coalesce(l.revision,0), (SELECT count(*) FROM turns WHERE session=s.id)
+             FROM sessions s LEFT JOIN session_lifecycle l ON l.session=s.id WHERE s.id=?",
+            [id],
+            |r| Ok(RenameGuard { project_id: r.get(0)?, revision: r.get(1)?, turns: r.get(2)? }),
+        )?,
+    };
+    apply(
+        tx,
+        Change {
+            id,
+            action: Action::Rename,
+            expected_project_id: stamp.project_id,
+            project_id: stamp.project_id,
+            expected_revision: stamp.revision,
+            expected_turns: stamp.turns,
+        },
+    )
 }
 
 // A failed backup is not evidence that the live DB is corrupt. The updater
@@ -130,7 +168,7 @@ pub fn apply(tx: &Transaction<'_>, edit: Change) -> Result<()> {
             |r| r.get::<_, bool>(0),
         )?
     {
-        return Err("会话有关联工程记录，不能更改归属或归档".into());
+        return Err("会话有关联工程记录，暂时不能更改".into());
     }
     let valid: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM sessions s LEFT JOIN session_lifecycle l ON l.session=s.id
@@ -163,7 +201,7 @@ pub fn apply(tx: &Transaction<'_>, edit: Change) -> Result<()> {
         Action::Archive => {
             tx.execute("UPDATE selection SET session=NULL WHERE session=?", [id])?;
         }
-        Action::Restore => {}
+        Action::Restore | Action::Rename => {}
     }
     Ok(())
 }
@@ -229,7 +267,8 @@ mod tests {
         assert!(db
             .edit(Edit::RenameSession {
                 id: 1,
-                name: "invalid".into()
+                name: "invalid".into(),
+                expected: None,
             })
             .is_err());
         drop(db);
@@ -256,6 +295,103 @@ mod tests {
         assert_eq!(db.thread(1)?.as_deref(), Some("local-thread"));
         drop(db);
         std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn rename_preserves_selection_history_and_owner_and_rejects_stale_edits() -> Result<()> {
+        let dir = crate::app_data::fixture_dir("session-rename");
+        let file = dir.join("workspace.sqlite3");
+        let mut db = seed(&file)?;
+        let rename = |name: &str, revision: i64| {
+            json!({
+                "kind":"renameSession", "id":1, "name":name,
+                "expected":{"projectId":null,"revision":revision,"turns":1}
+            })
+        };
+        let turns = db.snapshot()?["turns"].clone();
+        db.edit(Edit::Session {
+            name: "合成会话".into(),
+            project: Some(1),
+        })?;
+        let result = db.edit(serde_json::from_value(rename("  读书笔记  ", 0))?)?;
+        assert_eq!(result["session"], 2);
+        assert_eq!(result["project"], 1);
+        assert_eq!(result["sessions"][0]["name"], "合成会话");
+        let target = &result["sessionDirectory"][1];
+        assert_eq!(target["name"], "读书笔记");
+        assert_eq!(target["lifecycleRevision"], 1);
+        assert_eq!(target["projectId"], Value::Null);
+        let mut wrong_owner = rename("错误项目", 1);
+        wrong_owner["expected"]["projectId"] = json!(1);
+        let mut wrong_turns = rename("错误轮次", 1);
+        wrong_turns["expected"]["turns"] = json!(2);
+        let mut missing = rename("缺失项目", 1);
+        missing["expected"]
+            .as_object_mut()
+            .unwrap()
+            .remove("projectId");
+        assert!(serde_json::from_value::<Edit>(missing).is_err());
+        assert!(serde_json::from_value::<Edit>(change("rename", None, None, 1)).is_err());
+        for request in [
+            wrong_owner,
+            wrong_turns,
+            rename("过期", 0),
+            rename("读书笔记", 1),
+            rename("  ", 1),
+            rename("line\nbreak", 1),
+            rename(&"字".repeat(81), 1),
+            change("archive", None, None, 0),
+            change("move", None, Some(1), 0),
+        ] {
+            assert!(db.edit(serde_json::from_value(request)?).is_err());
+            assert_eq!(db.snapshot()?, result);
+        }
+        drop(db);
+        let mut db = Store::open(&file)?;
+        assert_eq!(db.snapshot()?, result);
+        assert_eq!(db.thread(1)?.as_deref(), Some("local-thread"));
+        let reopened = db.edit(Edit::Select {
+            project: None,
+            session: Some(1),
+        })?;
+        assert_eq!(reopened["turns"], turns);
+        db.edit(serde_json::from_value(change("move", None, Some(1), 1))?)?;
+        db.edit(serde_json::from_value(change("move", Some(1), None, 2))?)?;
+        assert!(db.edit(serde_json::from_value(rename("过期", 1))?).is_err());
+        db.edit(serde_json::from_value(change("archive", None, None, 3))?)?;
+        assert!(db.edit(serde_json::from_value(rename("归档", 4))?).is_err());
+        db.edit(serde_json::from_value(change("restore", None, None, 4))?)?;
+        let legacy = db.edit(serde_json::from_value(json!({
+            "kind":"renameSession", "id":1, "name":"旧格式"
+        }))?)?;
+        assert_eq!(legacy["sessionDirectory"][1]["lifecycleRevision"], 6);
+        assert_eq!(legacy["sessionDirectory"][1]["name"], "旧格式");
+        drop(db);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn both_rename_formats_refuse_locked_sessions() -> Result<()> {
+        let mut db = seed(Path::new(":memory:"))?;
+        for statement in [
+            "UPDATE turns SET state='pending',reply=NULL,native_id=NULL",
+            "UPDATE turns SET state='unknown'",
+            "UPDATE turns SET state='note'; CREATE TABLE engineering_runs(session INTEGER);
+             INSERT INTO engineering_runs VALUES(1)",
+        ] {
+            db.0.execute_batch(statement)?;
+            let original = db.snapshot()?;
+            for request in [
+                json!({"kind":"renameSession", "id":1, "name":"blocked"}),
+                json!({"kind":"renameSession", "id":1, "name":"blocked",
+                    "expected":{"projectId":null,"revision":0,"turns":1}}),
+            ] {
+                assert!(db.edit(serde_json::from_value(request)?).is_err());
+                assert_eq!(db.snapshot()?, original);
+            }
+        }
         Ok(())
     }
 

@@ -230,7 +230,6 @@ const titles = {
   session: '新建会话',
   resource: '添加项目资源',
   renameProject: '重命名项目',
-  renameSession: '重命名会话',
   removeResource: '移除资源',
   workspaceBinding: '绑定工程工作区身份（本地声明）',
 }
@@ -1300,7 +1299,7 @@ export function Desktop() {
     if (kind === 'session') return save({ kind, name, project: data?.project })
     if (kind === 'resource') return save({ kind, name, text, project: data?.project })
     if (kind === 'removeResource') return save({ kind, project: data?.project, id: resource?.id })
-    return save({ kind, name, id: kind === 'renameProject' ? project?.id : session?.id })
+    if (kind === 'renameProject') return save({ kind, name, id: project?.id })
   }
 
   // ---- Alpha.2 capability manifests (driven by real adapter state) --------
@@ -1655,6 +1654,7 @@ export function Desktop() {
     changingSession.current = true
     try {
       if (host) {
+        if (change.action === 'rename') return false
         const next = await preview.run({ op: 'sessionLifecycle', ...host, ...change })
         const receipt = next?.sessions.find(row => row.agent === host.agent && row.id === host.id)
         if (!confirmsChange(receipt, change)) return false
@@ -1662,6 +1662,10 @@ export function Desktop() {
         const id = Number(target.sourceId)
         const next = await queueSelection(() => {
           if (version !== projectNavigationVersion.current) throw new Error('选择已更改')
+          if (change.action === 'rename') return read({
+            kind: 'renameSession', id, name: change.name,
+            expected: { projectId: change.expectedProjectId, revision: change.expectedRevision, turns: change.expectedTurns },
+          })
           return read({ kind: 'sessionLifecycle', id, ...change })
         })
         if (version !== projectNavigationVersion.current) return false

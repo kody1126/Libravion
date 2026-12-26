@@ -9,7 +9,19 @@ export type LifecycleChange = {
   expectedTurns: number
 }
 
-export type ChangeSession = (target: UnifiedSession, action: LifecycleAction, project: number | null) => Promise<boolean>
+// A title belongs to the local SQLite session. Never extend the ACP lifecycle
+// request with a title or infer which session to edit from the current pane.
+export type SessionOperation = LifecycleAction | { rename: string }
+type RenameChange = Omit<LifecycleChange, 'action'> & { action: 'rename'; name: string }
+export type ChangeSession = (target: UnifiedSession, action: SessionOperation, project: number | null) => Promise<boolean>
+
+export function titleIssue(value: string) {
+  const name = value.trim()
+  if (!name) return '请输入会话名称。'
+  if (/[\u0000-\u001f\u007f-\u009f]/u.test(name)) return '会话名称不能包含控制字符。'
+  if (new TextEncoder().encode(name).length > 240) return '会话名称过长，请缩短到 240 字节以内。'
+  return ''
+}
 
 export function lifecycleBlock(session: UnifiedSession): string {
   if (session.status === 'running' || activityStageIsActive(session.activity?.stage)) {
@@ -28,7 +40,7 @@ export function lifecycleBlock(session: UnifiedSession): string {
 }
 
 export function prepareChange(current: UnifiedSession | undefined, target: UnifiedSession,
-  action: LifecycleAction, projectId: number | null): LifecycleChange | null {
+  action: SessionOperation, projectId: number | null): LifecycleChange | RenameChange | null {
   const stamp = target.lifecycle
   if (!current || !current.lifecycle || !stamp ||
       current.key !== target.key || current.agentId !== target.agentId || current.sourceId !== target.sourceId ||
@@ -37,14 +49,22 @@ export function prepareChange(current: UnifiedSession | undefined, target: Unifi
       lifecycleBlock(current) || lifecycleBlock(target) ||
       (action === 'restore') !== stamp.archived || (action === 'move') !== (projectId !== target.projectId) ||
       (projectId !== null && (!Number.isSafeInteger(projectId) || projectId < 1))) return null
-  return {
-    action, projectId, expectedProjectId: target.projectId,
+  const guard = {
+    projectId, expectedProjectId: target.projectId,
     expectedRevision: stamp.revision, expectedTurns: stamp.turns,
   }
+  if (typeof action === 'object') {
+    const id = Number(target.sourceId)
+    if (target.agentId !== 'codex' || !Number.isSafeInteger(id) || id < 1 || String(id) !== target.sourceId ||
+        current.title !== target.title || titleIssue(action.rename) || action.rename.trim() === target.title) return null
+    return { ...guard, action: 'rename', name: action.rename.trim() }
+  }
+  return { ...guard, action }
 }
 
-export function confirmsChange(row: { archived?: boolean; lifecycleRevision?: number; projectId?: number | null } | undefined,
-  change: LifecycleChange) {
+export function confirmsChange(row: { archived?: boolean; lifecycleRevision?: number; projectId?: number | null; name?: string } | undefined,
+  change: LifecycleChange | RenameChange) {
   return row?.archived === (change.action === 'archive') &&
-    row.lifecycleRevision === change.expectedRevision + 1 && row.projectId === change.projectId
+    row.lifecycleRevision === change.expectedRevision + 1 && row.projectId === change.projectId &&
+    (change.action !== 'rename' || row.name === change.name)
 }
