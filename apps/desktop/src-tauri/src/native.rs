@@ -626,6 +626,16 @@ fn assess_access(integrity: IntegrityLevel, probe: std::io::Result<()>) -> Acces
 }
 
 #[cfg(target_os = "macos")]
+pub(crate) fn mac_package_root() -> &'static str {
+    chat::INSTALL
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn verify_mac_package() -> Result<()> {
+    chat::inspect_official_b1().map(|_| ())
+}
+
+#[cfg(target_os = "macos")]
 pub(crate) fn personal_mac_b1_chat_enabled() -> bool {
     !crate::provider_stats::no_provider_mode()
         && std::env::var_os("LIBRAVION_PERSONAL_MVP_MAC_CHAT_B1").is_some_and(|v| v == "1")

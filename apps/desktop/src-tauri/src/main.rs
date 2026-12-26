@@ -5,6 +5,10 @@ use tauri::{webview::NewWindowResponse, Url, WebviewUrl, WebviewWindowBuilder};
 pub mod agent_adapter;
 mod agent_account;
 mod app_data;
+#[cfg(target_os = "macos")]
+mod mac_desktop;
+#[cfg(target_os = "macos")]
+mod mac_environment;
 mod agent_auth;
 pub mod continuity;
 pub mod dsh_native;
@@ -312,6 +316,7 @@ fn adapter(core: State<'_, Core>) -> Ipc<Value> {
     let status = native::access_status();
     Ok(json!({
         "provider": "codex",
+        "macHost": cfg!(target_os = "macos"),
         "macB1Chat": native::personal_mac_b1_chat_enabled() && r.codex.is_some(),
         "executable": r.codex,
         "warning": status.warning,
@@ -483,6 +488,15 @@ async fn native_preview_request(window: tauri::WebviewWindow, app: tauri::AppHan
 #[tauri::command]
 fn dsh_native_status() -> Ipc<Value> {
     Ok(dsh_native::status_value())
+}
+
+#[tauri::command]
+async fn desktop_environment(window: tauri::WebviewWindow) -> Ipc<Value> {
+    only_main_window(&window)?;
+    #[cfg(target_os="macos")]
+    { tauri::async_runtime::spawn_blocking(mac_environment::snapshot).await.map_err(|_| "本机检查未完成".into()) }
+    #[cfg(not(target_os="macos"))]
+    { Ok(Value::Null) }
 }
 
 #[tauri::command]
@@ -856,6 +870,11 @@ fn main() {
         }
         return;
     }
+    #[cfg(target_os = "macos")]
+    if let Err(err) = mac_desktop::prepare() {
+        mac_desktop::startup_error(&err.to_string());
+        std::process::exit(1);
+    }
     let auth_host = agent_auth::Host::default();
     let auth_for_preview = auth_host.clone();
     tauri::Builder::default()
@@ -889,6 +908,7 @@ fn main() {
             dsh_live_request,
             native_preview_request,
             gui_test_mode,
+            desktop_environment,
             agent_account_request,
             agent_auth::agent_auth_request,
             google_identity::google_identity_status,
@@ -909,6 +929,8 @@ fn main() {
             tier1a_ipc::tier1a_recover_reboot
         ])
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            mac_desktop::install_menu(app)?;
             let exe = std::env::current_exe()?;
             let home = exe
                 .parent()
@@ -955,7 +977,11 @@ fn main() {
             app.manage(updates.live.clone());
             app.manage(native_preview::Host::new(base.join("native-preview")).with_auth_host(auth_for_preview));
             app.manage(tier1a_ipc::Tier1aSurfaceState::from_data_root(&data.data_root));
-            app.state::<google_identity::Host>().attach_store(base.join("google-identity.dpapi"));
+            #[cfg(target_os = "macos")]
+            let profile = base.join("google-identity.keychain");
+            #[cfg(not(target_os = "macos"))]
+            let profile = base.join("google-identity.dpapi");
+            app.state::<google_identity::Host>().attach_store(profile);
             let data_dir = data.webview_data_dir.clone();
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .data_directory(data_dir)

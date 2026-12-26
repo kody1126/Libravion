@@ -76,7 +76,7 @@ mod macos {
     extern "C" {
         fn fgetattrlist(
             fd: i32,
-            attr_list: *mut AttrList,
+            attr_list: *mut c_void,
             attr_buf: *mut c_void,
             attr_buf_size: usize,
             options: c_ulong,
@@ -188,7 +188,7 @@ mod macos {
         let rc = unsafe {
             fgetattrlist(
                 file.as_raw_fd(),
-                &mut list,
+                (&mut list as *mut AttrList).cast(),
                 buffer.as_mut_ptr().cast(),
                 buffer.len(),
                 0,
@@ -495,7 +495,7 @@ mod tests {
         let _ = std::fs::remove_file(&db);
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn git_inspection_reads_branch_from_direct_metadata_and_redacts_remote_credentials() {
         let root = unique("git");
@@ -520,7 +520,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn gitfile_worktree_layout_stays_explicitly_unsupported() {
         let root = unique("gitfile");

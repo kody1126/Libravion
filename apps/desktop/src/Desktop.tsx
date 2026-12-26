@@ -223,7 +223,7 @@ type Snapshot = {
     state: 'completed' | 'unknown' | 'pending' | 'note'
   }[]
 }
-type Adapter = { macB1Chat?: boolean; executable: string | null; warning: string | null; blocked: boolean }
+type Adapter = { macHost?: boolean; macB1Chat?: boolean; executable: string | null; warning: string | null; blocked: boolean }
 
 const titles = {
   project: '新建项目',
@@ -2185,6 +2185,7 @@ export function Desktop() {
   }
   const agentAccountPanel = (
     <AgentAccountCenter
+      macHost={adapter?.macHost === true}
       macB1Chat={adapter?.macB1Chat === true}
       googleIdentity={googleIdentity}
       manifests={manifests}

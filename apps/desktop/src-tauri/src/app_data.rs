@@ -34,6 +34,9 @@ pub fn resolve_from_env(exe_dir: &Path) -> Result<AppData, String> {
     }
     #[cfg(target_os = "macos")]
     {
+        if let Some(root) = crate::mac_desktop::root() {
+            return prepare(root.to_path_buf(), None).map_err(|e| format!("无法准备独立工作台：{e}"));
+        }
         if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
             let root = PathBuf::from(home)
                 .join("Library")

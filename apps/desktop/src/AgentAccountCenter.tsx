@@ -32,6 +32,7 @@ import { describeConnection, hostUnavailable, type AccountHost } from './account
 import type { ReconnectResult } from './accountReconnect'
 import { GoogleAccount, unsupportedNativeHost } from './GoogleAccount'
 import type { GoogleIdentityControls } from './googleIdentity'
+import { MacEnvironment, installationLabel, useMacEnvironment } from './MacEnvironment'
 import './agentAccount.css'
 
 export const READ_CODEX_LABEL = '读取 Codex 账号与额度'
@@ -55,6 +56,7 @@ function codexLoginResult(result: AgentAuthSnapshot) {
 }
 
 export type AgentAccountCenterProps = AccountHost & {
+  macHost?: boolean
   macB1Chat?: boolean
   googleIdentity?: GoogleIdentityControls
   /** Host callback invoked only when the user elects to reconnect. */
@@ -110,7 +112,9 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
 
   const offline = hostUnavailable(props, authSnapshot)
-  const unsupportedHost = unsupportedNativeHost()
+  const mac = props.macHost === true
+  const local = useMacEnvironment(mac, offline)
+  const unsupportedHost = mac || unsupportedNativeHost()
   const b1 = props.macB1Chat === true && props.codexDiscovered === true
   const unsupported = unsupportedHost && !b1
   useLayoutEffect(() => () => { reconnect.current?.abort() }, [offline, unsupported])
@@ -305,6 +309,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
 
   return (
     <section className="alpha2-settings-section agent-account" aria-label="账号、计费来源与额度">
+      {mac && !offline && <MacEnvironment {...local} />}
       <div className="alpha2-card agent-main-account">
         <GoogleAccount controls={googleIdentity} disabled={offline} />
       </div>
@@ -398,7 +403,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
               onClick: () => reconnectAgent(row.id),
             })
           }
-          if (row.installCommand) {
+          if (row.installCommand && !mac) {
             const windows = /^Win/.test(globalThis.navigator?.platform ?? '')
             actions.push({
               key: 'install',
@@ -411,7 +416,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
               onClick: () => copyInstallCommand(row),
             })
           }
-          if (row.loginCommand && !isolatedCodex) {
+          if (row.loginCommand && !isolatedCodex && !mac) {
             actions.push({
               key: 'copy',
               label: COPY_COMMAND_LABEL,
@@ -461,14 +466,16 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
                   <strong>{row.displayName}</strong>
                 </div>
                 <span className={'control-chip ' + (!unsupported && status.run === '可运行' ? 'is-ready' : 'is-idle')}>
-                  {unsupported ? '当前系统不支持' : status.run === '未知' ? '能否运行未知' : status.run}
+                  {unsupported ? mac ? row.id === 'codex' ? '隔离聊天未启用' : '尚未准入' : '当前系统不支持' : status.run === '未知' ? '能否运行未知' : status.run}
                 </span>
               </div>
               <div className="agent-account-summary">
-                {status.cursor && <p className="agent-account-meta">{status.cursor}</p>}
+                {mac && unsupported && row.id !== 'codex' &&
+                  <p className="agent-account-meta">当前 macOS 宿主尚未获准启动此 Agent，安装检测不代表已连接。</p>}
+                {!mac && status.cursor && <p className="agent-account-meta">{status.cursor}</p>}
                 <dl className="agent-connection-facts">
-                  <div><dt>安装</dt><dd>{status.installation}</dd></div>
-                  <div><dt>入口</dt><dd>{status.discovered}</dd></div>
+                  <div><dt>安装</dt><dd>{mac ? installationLabel(local.report, row.id) : status.installation}</dd></div>
+                  <div><dt>入口</dt><dd>{mac && unsupported ? '未开放' : status.discovered}</dd></div>
                   <div><dt>连接</dt><dd>{status.connection}</dd></div>
                   <div><dt>授权</dt><dd>{status.authorization}</dd></div>
                 </dl>

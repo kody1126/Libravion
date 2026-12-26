@@ -1,8 +1,8 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { GOOGLE_IDENTITY_FAILURE_COPY, type GoogleIdentityControls } from './googleIdentity'
 
-// This host revision implements the native browser callback and process
-// isolation only on Windows. This is a display restriction, never admission.
+// Preview Agents still require the Windows process host. Primary Google
+// identity has a separate platform adapter and never grants an Agent session.
 export function unsupportedNativeHost() {
   return (isTauri() || globalThis.location?.hostname === 'tauri.localhost') &&
     !/^Win/.test(globalThis.navigator?.platform ?? '')
@@ -28,7 +28,7 @@ export function GoogleAccount({ controls, disabled = false }: {
         <><small>请在系统浏览器中完成登录。</small>
           <button type="button" className="control-link" disabled={locked}
             onClick={() => { if (!locked) controls?.clear() }}>取消登录</button></>
-      ) : unsupportedNativeHost() ? (
+      ) : unsupportedNativeHost() && !/^Mac/.test(globalThis.navigator?.platform ?? '') ? (
         <small>此版本在当前系统上不支持 Google 登录。</small>
       ) : identity?.status === 'ready' || identity?.status === 'failed' ? (
         <>{identity.status === 'failed' && <small role="status">

@@ -111,10 +111,16 @@ mod win {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[path = "project_folder_git_mac.rs"]
+mod mac;
+
 pub fn inspect(path: &Path) -> GitMetadata {
     #[cfg(windows)]
     { win::inspect(path).unwrap_or_else(|_| GitMetadata::new("inaccessible")) }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    { mac::inspect(path).unwrap_or_else(|_| GitMetadata::new("inaccessible")) }
+    #[cfg(not(any(windows, target_os = "macos")))]
     { let _ = path; GitMetadata::new("inaccessible") }
 }
 
