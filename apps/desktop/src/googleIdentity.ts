@@ -8,6 +8,7 @@ export type GoogleIdentityView =
   | { status: 'failed'; reason: Failure }
 
 export type GoogleIdentityControls = {
+  macHost?: boolean
   view: GoogleIdentityView | null
   busy: boolean
   note: string

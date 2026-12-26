@@ -106,6 +106,37 @@ test('generator reads the real installer bytes, signature sidecar and notes', ()
   }
 })
 
+test('Darwin feed adds a separately signed app archive without changing Windows', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'libravion-dual-feed-'))
+  try {
+    const installer = join(dir, installerFilename('1.2.3'))
+    const archive = join(dir, 'Libravion.app.tar.gz')
+    const spec = {
+      channel: 'stable', version: '1.2.3', commit: SHA, 'schema-version': '10', 'persistence-version': '1',
+      installer, signature: installer + '.sig', 'notes-file': join(dir, 'notes'),
+    }
+    for (const [name, value] of [[installer, 'windows'], [spec.signature, 'windows-fixture-sig'],
+      [spec['notes-file'], 'changes'], [archive, 'mac'], [archive + '.sig', 'mac-fixture-sig']]) {
+      writeFileSync(name, value)
+    }
+    const original = generateManifestFiles({ spec }).manifest
+    const both = { ...spec, 'macos-archive': archive, 'macos-signature': archive + '.sig' }
+    const { manifest } = generateManifestFiles({ spec: both })
+    assert.equal(manifest.sha256, original.sha256)
+    assert.deepEqual(manifest.platforms['windows-x86_64'], original.platforms['windows-x86_64'])
+    assert.deepEqual(manifest.platforms['darwin-aarch64'], {
+      url: releaseDownloadUrl('1.2.3', 'Libravion.app.tar.gz'),
+      signature: 'mac-fixture-sig', sha256: createHash('sha256').update('mac').digest('hex'),
+    })
+    for (const patch of [{ 'macos-signature': '' }, { 'macos-signature': spec.signature },
+      { 'macos-archive': installer }, { 'macos-archive': 'Libravion.dmg' }]) {
+      assert.throws(() => generateManifestFiles({ spec: { ...both, ...patch } }))
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('release preflight rejects unsigned/misconfigured releases', () => {
   const good = {
     channel: 'stable',

@@ -68,7 +68,7 @@ def prepare(root):
     target.mkdir()
     for name in ("src", "icons"):
         shutil.copytree(HOST / name, target / name)
-    for name in ("build.rs", "Cargo.lock", "Cargo.toml", "tauri.conf.json"):
+    for name in ("build.rs", "Cargo.lock", "Cargo.toml", "tauri.conf.json", "tauri.macos.conf.json"):
         shutil.copyfile(HOST / name, target / name)
     shutil.copytree(DESKTOP / "dist", root / "dist")
     shutil.copytree(DESKTOP / "src/contracts", root / "src/contracts")

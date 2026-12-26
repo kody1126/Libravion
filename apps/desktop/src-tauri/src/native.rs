@@ -655,6 +655,16 @@ pub fn access_status() -> AccessStatus {
             blocked: false,
         };
     }
+    if cfg!(target_os = "macos") {
+        return AccessStatus {
+            warning: Some(if crate::provider_stats::no_provider_mode() {
+                "离线模式已禁用连接。"
+            } else {
+                "隔离聊天未启用，请从「Agent 与账户」检查这台 Mac 的连接设置。"
+            }.into()),
+            blocked: true,
+        };
+    }
     let integrity = process_integrity();
     if integrity == IntegrityLevel::Unknown {
         return AccessStatus {

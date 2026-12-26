@@ -238,9 +238,10 @@ type Modal = keyof typeof titles
 const read = (edit?: object) => invoke<Snapshot>('workspace', { edit: edit ?? null })
 
 export function Desktop() {
-  const googleIdentity = useGoogleIdentity()
+  const identity = useGoogleIdentity()
   const [data, setData] = useState<Snapshot>()
   const [adapter, setAdapter] = useState<Adapter>()
+  const googleIdentity = { ...identity, macHost: adapter?.macHost === true }
   const [capabilityState, setCapabilityState] = useState<HarnessCapabilityState>({ status: 'loading' })
   const [selectedProfile] = useState<ExecutionProfileId>('chatOnly')
   const [workspaceBindings, setWorkspaceBindings] = useState<Record<number, WorkspaceBindingDraft>>(
@@ -1353,7 +1354,15 @@ export function Desktop() {
     catalog: cursorCatalog,
     authStatus: agentAuth?.agents?.['cursor-agent']?.auth.status ?? null,
   })
-  const manifests = orderedManifests([codexManifest, dshManifest, agyManifest, minimaxManifest, cursorManifest])
+  const previews = [dshManifest, agyManifest, minimaxManifest, cursorManifest]
+  if (adapter?.macHost) {
+    for (const manifest of previews) {
+      manifest.availability = 'blocked_by_gate'
+      manifest.blockReasonUserCopy = '此 Agent 的进程隔离尚未在 macOS 获准。可在「Agent 与账户」查看安装状态。'
+      manifest.capabilities.plainTextChat = false
+    }
+  }
+  const manifests = orderedManifests([codexManifest, ...previews])
 
   // ---- Cross-vendor unified session list ---------------------------------
   const unifiedCodex = codexSessionsToUnified({

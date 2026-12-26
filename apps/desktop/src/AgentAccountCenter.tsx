@@ -332,7 +332,9 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
           const authKey = authAgentKeyFor(row.id)
           const status = describeConnection(row, props, authSnapshot, snapshot, nowMs)
           const busy = busyAuth !== null || reading || reconnecting !== null || offline || unsupported
-          const disabledReason = offline ? NO_PROVIDER_REASON : unsupported ? '此版本在当前系统上不支持原生连接。' : status.reason ?? undefined
+          const disabledReason = offline ? NO_PROVIDER_REASON
+            : mac && unsupported ? row.id === 'codex' ? '请先在「这台 Mac」核对隔离聊天设置。' : '当前系统尚未开放此 Agent 的原生连接。'
+            : unsupported ? '此版本在当前系统上不支持原生连接。' : status.reason ?? undefined
           const actions: {
             key: string
             id?: string
@@ -452,6 +454,11 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
           const primary = actions.find(action => action.key === primaryKey)
           const secondary = actions.filter(action => action !== primary)
           const isExpanded = expanded[row.id] === true
+          const runLabel = !unsupported ? (status.run === '未知' ? '能否运行未知' : status.run)
+            : !mac ? '当前系统不支持'
+            : offline ? '离线' : row.id !== 'codex' ? '尚未准入'
+            : local.report?.package === 'rejected' ? '校验未通过'
+            : local.report?.enabled ? '当前不可连接' : '隔离聊天未启用'
           return (
             <article
               key={row.id}
@@ -466,7 +473,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
                   <strong>{row.displayName}</strong>
                 </div>
                 <span className={'control-chip ' + (!unsupported && status.run === '可运行' ? 'is-ready' : 'is-idle')}>
-                  {unsupported ? mac ? row.id === 'codex' ? '隔离聊天未启用' : '尚未准入' : '当前系统不支持' : status.run === '未知' ? '能否运行未知' : status.run}
+                  {runLabel}
                 </span>
               </div>
               <div className="agent-account-summary">

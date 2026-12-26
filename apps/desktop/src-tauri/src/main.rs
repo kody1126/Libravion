@@ -493,9 +493,13 @@ fn dsh_native_status() -> Ipc<Value> {
 #[tauri::command]
 async fn desktop_environment(window: tauri::WebviewWindow) -> Ipc<Value> {
     only_main_window(&window)?;
-    #[cfg(target_os="macos")]
-    { tauri::async_runtime::spawn_blocking(mac_environment::snapshot).await.map_err(|_| "本机检查未完成".into()) }
-    #[cfg(not(target_os="macos"))]
+    #[cfg(target_os = "macos")]
+    {
+        tauri::async_runtime::spawn_blocking(mac_environment::snapshot)
+            .await
+            .map_err(|_| "本机检查未完成".into())
+    }
+    #[cfg(not(target_os = "macos"))]
     { Ok(Value::Null) }
 }
 
@@ -850,6 +854,23 @@ fn coordinate_window_close(
     true
 }
 
+fn close_workspace(window: &impl tauri::Manager<tauri::Wry>) -> bool {
+    let dsh = window.state::<dsh_live::Host>();
+    let preview = window.state::<native_preview::Host>();
+    let core = window.state::<Core>();
+    let auth = window.state::<agent_auth::Host>();
+    coordinate_window_close(
+        || dsh.close(),
+        || preview.close(),
+        || match core.registry.try_lock() {
+            Ok(mut registry) => registry.close("window").is_ok(),
+            Err(_) => false,
+        },
+        &auth,
+        || google_identity::clear_on_close(window),
+    )
+}
+
 #[cfg(all(target_os = "macos", test))]
 mod mac_chat;
 
@@ -1001,27 +1022,25 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let dsh = window.state::<dsh_live::Host>();
-                let preview = window.state::<native_preview::Host>();
-                let core = window.state::<Core>();
-                let auth = window.state::<agent_auth::Host>();
-                let closed = coordinate_window_close(
-                    || dsh.close(),
-                    || preview.close(),
-                    || match core.registry.try_lock() {
-                        Ok(mut registry) => registry.close("window").is_ok(),
-                        Err(_) => false,
-                    },
-                    &auth,
-                    || google_identity::clear_on_close(window),
-                );
-                if !closed {
+                if !close_workspace(window) {
                     api.prevent_close();
+                    #[cfg(target_os = "macos")]
+                    mac_desktop::close_refused();
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("Libravion desktop host failed to start");
+        .build(tauri::generate_context!())
+        .expect("Libravion desktop host failed to start")
+        .run(|_app, _event| {
+            // Dock / system termination may bypass the window's CloseRequested.
+            // Once the OS is terminating this is a best-effort cleanup only.
+            #[cfg(target_os = "macos")]
+            if matches!(_event, tauri::RunEvent::Exit) {
+                if let Some(window) = _app.get_webview_window("main") {
+                    let _ = close_workspace(&window);
+                }
+            }
+        });
 }
 
 #[cfg(test)]

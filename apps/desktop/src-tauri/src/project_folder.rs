@@ -372,6 +372,34 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
+    #[ignore = "reads metadata for an explicitly selected local Git project"]
+    fn macos_explicit_local_git_project_reopens_in_scratch_workspace() {
+        let root = crate::app_data::fixture_dir("mac-git-local");
+        let db = root.join("workspace.sqlite3");
+        let project = std::env::var_os("LIBRAVION_VERIFY_PROJECT").expect("select a repository");
+        let expected = std::env::var("LIBRAVION_VERIFY_HEAD").expect("provide the exact Git HEAD");
+        let canonical = validated_folder(Path::new(&project)).unwrap();
+        {
+            let mut store = Store::open(&db).unwrap();
+            store.edit(Edit::Project { name: "Read-only local check".into() }).unwrap();
+            store.bind_project_folder(1, &canonical).unwrap();
+        }
+        {
+            let store = Store::open(&db).unwrap();
+            let bound = store.project_folder(1).unwrap().unwrap();
+            crate::engineering::verify_directory(
+                &store, 1, bound.bound_at_ms, Path::new(&canonical)
+            ).unwrap();
+            let meta = bound.inspect_git().git.unwrap();
+            assert!(matches!(meta.state, "branch" | "detached"));
+            assert!(meta.head.as_deref() == Some(expected.as_str()));
+            println!("bound_project_reopened=true git_head_matched=true");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn macos_binding_persists_volume_uuid_and_inode_across_reopen() {
         let db = unique("macos-binding.db");
         let folder = unique("macos-bound");

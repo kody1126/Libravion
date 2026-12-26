@@ -31,6 +31,23 @@ type Inspection = {
   tools?: LocalTools | null
 }
 
+function validReport(value: Inspection) {
+  if (value?.offline === true) return true
+  const tools = value?.tools
+  const ids = new Set(['codex', 'antigravity', 'deepseek-harness', 'minimax-code', 'cursor'])
+  return value?.offline === false && typeof value.personal === 'boolean' &&
+    typeof value.enabled === 'boolean' && typeof value.approved === 'boolean' &&
+    ['missing', 'verified', 'rejected'].includes(value.package ?? '') &&
+    !!tools && Array.isArray(tools.agents) && tools.agents.length === ids.size &&
+    tools.agents.every(item => item && ids.delete(item.id) &&
+      [item.app, item.cli, item.embedded].every(b => typeof b === 'boolean') &&
+      (item.version === null || (typeof item.version === 'string' && /^[\w.+-]{1,40}$/.test(item.version)))) &&
+    [tools.gh, tools.git, tools.node, tools.npm, tools.python, tools.rust, tools.mcpConfig]
+      .every(b => typeof b === 'boolean') &&
+    [tools.localSkills, tools.sharedSkills].every(n => n === null || (Number.isSafeInteger(n) && n >= 0)) &&
+    (tools.nvmVersion === null || (typeof tools.nvmVersion === 'string' && /^[\w.+-]{1,80}$/.test(tools.nvmVersion)))
+}
+
 export function useMacEnvironment(mac: boolean, offline: boolean) {
   const [report, setReport] = useState<Inspection | null>()
   const [revision, refresh] = useState(0)
@@ -38,14 +55,14 @@ export function useMacEnvironment(mac: boolean, offline: boolean) {
     setReport(undefined)
     if (!mac || offline) return
     let current = true
+    const timer = setTimeout(() => {
+      current = false
+      setReport(null)
+    }, 20_000)
     invoke<Inspection>('desktop_environment').then(value => {
-      if (!current) return
-      const valid = value?.offline === true ||
-        (value?.offline === false && Array.isArray(value.tools?.agents) &&
-          typeof value.enabled === 'boolean' && typeof value.approved === 'boolean')
-      setReport(valid ? value : null)
-    }).catch(() => { if (current) setReport(null) })
-    return () => { current = false }
+      if (current) setReport(validReport(value) ? value : null)
+    }).catch(() => { if (current) setReport(null) }).finally(() => clearTimeout(timer))
+    return () => { current = false; clearTimeout(timer) }
   }, [mac, offline, revision])
   return { report: mac && !offline ? report : undefined, refresh: () => refresh(n => n + 1) }
 }

@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use subtle::ConstantTimeEq;
-use tauri::{Manager, State, WebviewWindow};
+use tauri::{State, WebviewWindow};
 
 const ISSUER: &str = "https://accounts.google.com";
 const DISCOVERY: &str = "https://accounts.google.com/.well-known/openid-configuration";
@@ -483,7 +483,7 @@ pub fn google_identity_clear(window: WebviewWindow, host: State<'_, Host>) -> cr
     host.clear().map_err(str::to_owned)
 }
 
-pub fn clear_on_close(window: &tauri::Window) {
+pub fn clear_on_close(window: &impl tauri::Manager<tauri::Wry>) {
     if let Some(host) = window.try_state::<Host>() {
         host.cancel_waiting_on_close();
     }

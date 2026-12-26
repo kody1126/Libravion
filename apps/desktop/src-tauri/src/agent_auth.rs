@@ -1296,6 +1296,12 @@ pub async fn agent_auth_request(
     request: Request,
 ) -> crate::Ipc<Value> {
     crate::only_main_window(&window)?;
+    #[cfg(target_os = "macos")]
+    if let Request::Probe { agent } | Request::StartLogin { agent } = &request {
+        if *agent != AuthAgent::Codex || !crate::native::personal_mac_b1_chat_enabled() {
+            return Err("此 Agent 的原生登录与账户探测尚未在当前模式下开放。".into());
+        }
+    }
     let guard = if matches!(&request, Request::Probe { .. } | Request::StartLogin { .. }) {
         Some(core.updates.begin_agent_operation()?)
     } else { None };

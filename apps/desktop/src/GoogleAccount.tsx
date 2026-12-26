@@ -28,7 +28,7 @@ export function GoogleAccount({ controls, disabled = false }: {
         <><small>请在系统浏览器中完成登录。</small>
           <button type="button" className="control-link" disabled={locked}
             onClick={() => { if (!locked) controls?.clear() }}>取消登录</button></>
-      ) : unsupportedNativeHost() && !/^Mac/.test(globalThis.navigator?.platform ?? '') ? (
+      ) : unsupportedNativeHost() && controls?.macHost !== true ? (
         <small>此版本在当前系统上不支持 Google 登录。</small>
       ) : identity?.status === 'ready' || identity?.status === 'failed' ? (
         <>{identity.status === 'failed' && <small role="status">

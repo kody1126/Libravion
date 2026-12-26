@@ -215,6 +215,18 @@ pub(crate) fn snapshot() -> Value {
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "requires local installation metadata, never launches any agent"]
+    fn mac_local_inventory_read_only() {
+        let before = crate::provider_stats::start_counts();
+        let data = snapshot();
+        assert_eq!(before, crate::provider_stats::start_counts());
+        assert_eq!(data["offline"], false);
+        assert_eq!(data["tools"]["agents"].as_array().unwrap().len(), 5);
+        assert!(!data.to_string().contains("/Users/"));
+        println!("LOCAL_INVENTORY={data}");
+    }
+
+    #[test]
     fn mac_inventory_display_only_no_scripts_no_content_no_paths() {
         use std::os::unix::fs::{symlink, PermissionsExt};
         let root = std::env::temp_dir().join(format!("mac-tools-{}", std::process::id()));

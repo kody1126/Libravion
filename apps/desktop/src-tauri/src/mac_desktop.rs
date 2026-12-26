@@ -178,6 +178,12 @@ pub(crate) fn next_launch() -> bool {
     SESSION.get().is_some_and(Profile::approved)
 }
 
+fn startup_consent(approved: bool, offline: bool, operator: Option<&std::ffi::OsStr>) -> bool {
+    // Finder never inherits an opt-in from a launch environment. An operator
+    // may still veto the saved preference. NO_PROVIDER always wins.
+    approved && !offline && operator.is_none_or(|v| v == "1")
+}
+
 pub(crate) fn prepare() -> Result<()> {
     let exe = env::current_exe()?;
     if !exe.ends_with("Contents/MacOS/Libravion") {
@@ -194,14 +200,19 @@ pub(crate) fn prepare() -> Result<()> {
     }
     let home = env::home_dir().ok_or("无法确定用户主目录。")?;
     let profile = Profile::attach(&home.join("Library/Application Support"))?;
-    let enable =
-        profile.approved() && !provider_stats::no_provider_mode() && env::var_os(B1).is_none();
+    let enable = startup_consent(
+        profile.approved(),
+        provider_stats::no_provider_mode(),
+        env::var_os(B1).as_deref(),
+    );
     SESSION.set(profile).map_err(|_| "工作台已经初始化。")?;
     // Called once from main, before Tauri or any worker is started. Only the
     // native menu below can save this choice. The chat gate and all package,
     // account, quota and process checks still run in the native registry.
     if enable {
         env::set_var(B1, "1");
+    } else {
+        env::remove_var(B1);
     }
     Ok(())
 }
@@ -222,6 +233,14 @@ fn dialog(title: &str, detail: &str, action: Option<&str>) -> bool {
         let _ = alert.addButtonWithTitle(&NSString::from_str(label));
     }
     alert.runModal() == 1001
+}
+
+pub(crate) fn close_refused() {
+    dialog(
+        "暂时无法退出",
+        "工作台仍在处理任务或确认连接关闭。请先检查活动状态，稍后再试。",
+        None,
+    );
 }
 
 pub(crate) fn startup_error(detail: &str) {
@@ -261,6 +280,18 @@ fn preference() -> Result<()> {
 pub(crate) fn install_menu(app: &tauri::App) -> tauri::Result<()> {
     let menu = Menu::default(app.handle())?;
     if let Some(first) = menu.items()?.first().and_then(|i| i.as_submenu()) {
+        // Tauri's default macOS menu ends with NSApp.terminate:, bypassing
+        // CloseRequested. Route Cmd-Q through the same host interlocks as Cmd-W.
+        if let Some(last) = first.items()?.len().checked_sub(1) {
+            first.remove_at(last)?;
+            first.append(&MenuItem::with_id(
+                app,
+                "libra.quit",
+                "退出 Libravion",
+                true,
+                Some("CmdOrCtrl+Q"),
+            )?)?;
+        }
         first.insert(
             &MenuItem::with_id(
                 app,
@@ -280,6 +311,11 @@ pub(crate) fn install_menu(app: &tauri::App) -> tauri::Result<()> {
     }
     app.set_menu(menu)?;
     app.on_menu_event(|app, event| match event.id().as_ref() {
+        "libra.quit" => {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.close();
+            }
+        }
         "libra.agents" => {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.set_focus();
@@ -302,6 +338,17 @@ pub(crate) fn install_menu(app: &tauri::App) -> tauri::Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+    #[test]
+    fn finder_requires_private_consent_and_defers_to_operator_veto() {
+        use std::ffi::OsStr;
+        assert!(!startup_consent(false, false, Some(OsStr::new("1"))));
+        assert!(!startup_consent(true, false, Some(OsStr::new("0"))));
+        assert!(!startup_consent(true, true, Some(OsStr::new("1"))));
+        assert!(!startup_consent(true, true, None));
+        assert!(startup_consent(true, false, None));
+        assert!(startup_consent(true, false, Some(OsStr::new("1"))));
+    }
+
     #[test]
     fn mac_profile_lock_consent_reopen_and_redirect_guards() {
         let parent = env::temp_dir()
