@@ -9,6 +9,8 @@ pub(crate) mod tier1a_runtime;
 mod tier1a_host_contract_tests;
 mod terminal;
 #[cfg(all(target_os = "macos", test))]
+mod darwin_pty;
+#[cfg(all(target_os = "macos", test))]
 mod darwin_pty_offline;
 mod login;
 use serde::Serialize;
