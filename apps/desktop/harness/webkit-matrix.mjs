@@ -222,6 +222,7 @@ async function main() {
         '  elements=' + shot.overflowCount +
         '  scrollbar=' + shot.scrollbarWidth +
         '  ready=' + shot.harnessReady +
+        '  visible=' + shot.visibilityState +
         (shot.harnessError ? '  error=' + shot.harnessError : ''),
       )
     }
@@ -231,7 +232,11 @@ async function main() {
   writeFileSync(path.join(outDir, 'webkit-matrix.json'), JSON.stringify(results, null, 2))
   const failed = results.states.filter(state =>
     state.error || state.overflowCount > 0 || state.scrollWidth > state.clientWidth ||
-    state.harnessError || state.harnessReady !== '1')
+    state.harnessError ||
+    // The fixture page announces its readiness. The real shell does not, so
+    // there the mounted shell is the proof that the page came up.
+    (state.harnessReady !== '1' && !state.shellPresent) ||
+    (state.surface && state.surface.mounted === false))
   console.log('WEBKIT_MATRIX states=' + results.states.length + ' failed=' + failed.length + ' out=' + outDir)
   clearTimeout(watchdog)
   if (failed.length) {

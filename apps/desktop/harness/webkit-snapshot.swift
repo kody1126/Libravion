@@ -100,6 +100,13 @@ let measureScript = """
     harnessReady: de.getAttribute('data-harness-ready'),
     harnessError: de.getAttribute('data-harness-error'),
     devicePixelRatio: window.devicePixelRatio,
+    // Whether the engine sees the page as visible. A page that is not
+    // visible gets its timers throttled, and a timer reading taken there
+    // is a reading of the throttling.
+    visibilityState: document.visibilityState,
+    hasFocus: document.hasFocus(),
+    // The shell of the product, when the page is the real shell.
+    shellPresent: !!document.querySelector('.alpha2'),
     innerWidth: window.innerWidth,
     clientWidth: de.clientWidth,
     scrollWidth: de.scrollWidth,
@@ -475,6 +482,7 @@ final class Shot: NSObject, WKNavigationDelegate {
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
+app.activate(ignoringOtherApps: true)
 
 let shot = Shot(url: url, outPath: outPath, jsonPath: jsonPath, width: width, height: height,
                 settleMs: settleMs, waitMs: waitMs,
@@ -494,5 +502,9 @@ window.alphaValue = 0
 window.isOpaque = false
 window.backgroundColor = .clear
 window.orderFrontRegardless()
+// The window has to be the key window: an engine that sees the page as
+// hidden throttles its timers to one tick per second, and a timer reading
+// taken there measures the throttling instead of the page.
+window.makeKey()
 shot.start()
 app.run()
