@@ -573,6 +573,8 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 
 ### 10.13.6 复验
 
+（本节记录的是上一轮（`1f0c7d8`）的复验结果：563 条测试、合并 601 / 601。本轮之后的最新数字见第 10.14.6 节。）
+
 - `npm run typecheck` 通过 · `npm run build` 通过 · `npm test` **563 / 563**
 - 视觉矩阵会话页 6/6、长对话 6/6，**与基线逐字节一致（12/12）**；原生 WebKit 矩阵 **21 / 21**，21 张截图逐字节一致
 - 窄窗口矩阵 **0 / 87** 失败（本轮在当前代码上重跑，87 个状态、0 失败）：焦点走查的 `focus.reachable` / `focus.ringVisible` / `focus.ringNotClipped` / `focus.regionsCovered` 各 **15 / 15** 通过
@@ -624,5 +626,6 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 
 - `npm run typecheck` 通过 · `npm run build` 通过 · `npm test` **568 / 568**
 - 像素不变：浏览器会话页与长对话矩阵 **12 / 12** 逐字节一致；原生 21 张截图逐字节一致；窄窗口矩阵 **0 / 87** 失败
+- 与 Kody 分支合并 **606 / 606**（合并提交 `4c8fb1c7ef1a323045e93e3ab185fce0d96b2d4c`，merge tree `726c49f34845c7e5615f268c6528e365a3bc245c`，冲突 0；在 `908855c` 上复跑）
 
 证据：`docs/delivery/evidence/meridian-visual/scroll-surface-keyboard.json`、`session-keyboard-webkit.json`、`session-keyboard-chromium.json`。

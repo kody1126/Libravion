@@ -1,18 +1,18 @@
 {
   "schema": "libravion.merge-compatibility.v1",
-  "generatedAt": "2026-12-27T19:47:33Z",
+  "generatedAt": "2026-12-27T19:59:47Z",
   "purpose": "Verify that this branch and Kody branch work together, in an independent worktree, without touching either branch.",
   "inputs": {
     "mine": "minimax/meridian-visual-adaptation-001",
-    "mineHead": "1f0c7d83c258408a78a0bd78e9a8f988654d5fca",
+    "mineHead": "908855cfc35caa1c7f408c785ca7235adb269765",
     "kody": "kody1126/Libravion:collab/macos-personal-delivery-001",
     "kodyHead": "1f0def67a4bcb18a814612e4665c9c057e0e041d",
     "mergeBase": "a96aa91b6ac25ba6c38860958d84385b6aa65582"
   },
   "merge": {
     "tool": "git merge-tree --write-tree FETCH_HEAD HEAD",
-    "mergeTree": "41831f4549d5c1422be07ad7f6919545ca12b509",
-    "mergeCommit": "c000838ad886448f1f82124dfe494d305c45e090",
+    "mergeTree": "726c49f34845c7e5615f268c6528e365a3bc245c",
+    "mergeCommit": "4c8fb1c7ef1a323045e93e3ab185fce0d96b2d4c",
     "conflicts": 0,
     "overlappingFiles": [
       "apps/desktop/src/Desktop.tsx",
@@ -23,8 +23,8 @@
   "verification": {
     "method": "Detached worktrees outside the working tree, each with the repository own node_modules by symlink. Neither branch is checked out or rewritten in place.",
     "mineAlone": {
-      "tests": 563,
-      "pass": 563,
+      "tests": 568,
+      "pass": 568,
       "fail": 0,
       "typecheck": "pass",
       "build": "pass"
@@ -36,14 +36,14 @@
       "typecheck": "pass"
     },
     "merged": {
-      "tests": 601,
-      "pass": 601,
+      "tests": 606,
+      "pass": 606,
       "fail": 0,
       "typecheck": "pass",
       "build": "pass"
     },
-    "reading": "601 = this branch 563 plus the 38 tests Kody added on his branch. Every test on both sides passes on the merged tree; no test was skipped, removed or weakened.",
-    "verifiedAt": "1f0c7d83c258408a78a0bd78e9a8f988654d5fca (the commit that adds the keyboard handling of the scroll panes). The commits after it change only the delivery document and the evidence files under docs/: `git diff --stat 1f0c7d83c258408a78a0bd78e9a8f988654d5fca..HEAD -- apps/desktop/src` is empty."
+    "reading": "606 = this branch 568 plus the 38 tests Kody added on his branch. Every test on both sides passes on the merged tree; no test was skipped, removed or weakened.",
+    "verifiedAt": "908855cfc35caa1c7f408c785ca7235adb269765 (the commit that makes the code block and the table of an answer reachable by the keyboard). The commits after it change only the delivery document and the evidence files under docs/: `git diff --stat 908855cfc35caa1c7f408c785ca7235adb269765..HEAD -- apps/desktop/src` is empty."
   },
   "reproduce": [
     "git fetch --quiet https://github.com/kody1126/Libravion.git collab/macos-personal-delivery-001",
