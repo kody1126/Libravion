@@ -9,6 +9,8 @@ mod desktop;
 #[cfg(target_os = "macos")]
 mod git;
 #[cfg(target_os = "macos")]
+mod journal;
+#[cfg(target_os = "macos")]
 mod repository;
 #[cfg(target_os = "macos")]
 mod shadow;
@@ -41,6 +43,7 @@ enum Fault {
     Name,
     Volume,
     Partial,
+    RecoveryBlocked,
 }
 
 #[cfg(target_os = "macos")]
@@ -68,9 +71,29 @@ pub(crate) struct Request {
 )]
 enum Action {
     Status {},
-    Diff { snapshot: String, change: usize },
-    Switch { snapshot: String, worktree: usize },
-    Create { snapshot: String, branch: String },
+    Diff {
+        snapshot: String,
+        change: usize,
+    },
+    Switch {
+        snapshot: String,
+        worktree: usize,
+    },
+    Create {
+        snapshot: String,
+        branch: String,
+    },
+    Recover {
+        snapshot: String,
+        decision: Decision,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum Decision {
+    Finish,
+    Clear,
 }
 
 pub(crate) fn context_reference(db: &Store, project: i64) -> crate::Result<String> {

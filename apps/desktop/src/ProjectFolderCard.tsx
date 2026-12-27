@@ -90,12 +90,12 @@ function ProjectFolderSelection({ projectId }: { projectId: number }) {
   const [error, setError] = useState('')
   const [known, setKnown] = useState(false)
   const [gitBusy, setGitBusy] = useState(false)
-  const [changedTree, setChangedTree] = useState(false)
+  const [changedTree, setChangedTree] = useState<false | 'done' | 'pending'>(false)
   const alive = useRef(false)
   const busy = useRef(true)
   const epoch = useRef(0)
 
-  function readBinding(afterSwitch = false) {
+  function readBinding(afterSwitch: false | 'done' | 'pending' = false) {
     const token = ++epoch.current
     busy.current = true
     setOperation('read')
@@ -171,7 +171,7 @@ function ProjectFolderSelection({ projectId }: { projectId: number }) {
             : binding ? (binding.canonicalPath.split(/[/\\\\]/).filter(Boolean).at(-1) ?? binding.canonicalPath)
             : known ? '尚未绑定本地文件夹。' : '绑定状态暂未确认。'}</small>
           {binding && operation !== 'read' && <small>{gitLabel(binding.git)}</small>}
-          {binding && operation === null && changedTree && <small role="status">工作树已切换，原目录已保留。</small>}
+          {binding && operation === null && changedTree && <small role="status">工作树已切换，原目录已保留。{changedTree === 'pending' && '请查看工作树，核对剩余恢复记录。'}</small>}
           {binding?.git?.local && binding.git.local.markers.length > 0 && operation !== 'read' &&
             <small>检测到 Git 标记 · {binding.git.local.markers.join('、')}</small>}
         </div>
@@ -211,7 +211,7 @@ function ProjectFolderSelection({ projectId }: { projectId: number }) {
       )}
       {binding?.git?.canInspect && operation !== 'read' &&
         <ProjectGitPanel key={binding.boundAtMs} projectId={projectId} boundAtMs={binding.boundAtMs}
-          disabled={operation !== null} onBusy={setGitBusy} onBound={() => readBinding(true)} />}
+          disabled={operation !== null} onBusy={setGitBusy} onBound={pending => readBinding(pending ? 'pending' : 'done')} />}
       {error && <p role="status">{error}</p>}
     </section>
   )

@@ -63,6 +63,15 @@
   border: 1px solid var(--border); border-radius: var(--radius-md);
   background: var(--inset); color: var(--ink); padding: 5px 8px; box-sizing: border-box;
 }
+.project-git .pg-recovery { display: grid; gap: 8px; min-width: 0; }
+.project-git .pg-recovery dl { display: grid; margin: 0; min-width: 0; }
+.project-git .pg-recovery dl > div { min-width: 0; padding: 6px 0; border-top: 1px solid var(--line); }
+.project-git .pg-recovery dt { font-weight: 500; }
+.project-git .pg-recovery dd { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; color: var(--sub); }
+.project-git .pg-recovery dd bdi { flex: 1 1 160px; min-width: 0; }
+.project-git .pg-recovery code { user-select: text; font-size: 12px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.project-git .pg-recovery [data-state="verified"] { color: var(--ready); }
+.project-git .pg-recovery [data-state="changed"] { color: var(--danger); }
 .project-git .pg-diff { padding-block: 6px 12px; }
 .project-git .pg-diff pre {
   max-height: min(40dvh, 390px);

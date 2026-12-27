@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { Files, GitBranch, GitCompare, RefreshCw, X } from 'lucide-react'
 import {
   canChangeWorktree, changeLabel, changeWorktree, gitDiff, gitFailure, gitStatus, validBranch,
-  type GitReport,
+  recoverWorktree, type GitReport, type GitRecovery, type RecoveryDecision, type WorktreeResult,
 } from './projectGit'
 import './projectGit.css'
 
@@ -11,7 +11,7 @@ type Props = {
   boundAtMs: number
   disabled: boolean
   onBusy: (busy: boolean) => void
-  onBound: () => void
+  onBound: (pending: boolean) => void
 }
 
 type Patch = { change: number; text: string }
@@ -34,8 +34,55 @@ function Diff({ patch, onClose }: { patch: Patch; onClose: () => void }) {
   )
 }
 
+const proof = { verified: '身份已核对', missing: '未发现', changed: '有变化或无法核对' }
+
+function WorktreeReview({ data, disabled, decide }: {
+  data: GitRecovery
+  disabled: boolean
+  decide: (decision: RecoveryDecision) => void
+}) {
+  const git = data.main + '/.git/'
+  const rows = [
+    ['分支锁', git + 'refs/heads/' + data.branch + '.lock', data.lock],
+    ['本地分支', git + 'refs/heads/' + data.branch, data.reference],
+    ['工作树目录', data.folder, data.checkout],
+    ['Git 登记', git + 'worktrees/' + data.branch, data.registration],
+  ] as const
+  const published = data.phase === 'published'
+  return (
+    <section className="pg-recovery" aria-label="工作树恢复">
+      <strong>{data.alreadyBound ? '绑定已完成，恢复记录待清理' : '工作树创建待核对'}</strong>
+      <p>分支 <bdi>{data.branch}</bdi> · 起点 <code>{data.commit}</code></p>
+      <small>以下路径相对于主仓库的上级目录。只读检查不会重试创建。</small>
+      <dl>
+        {rows.map(([label, path, state]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd><bdi><code>{path}</code></bdi><span data-state={state}>{proof[state]}</span></dd>
+          </div>
+        ))}
+      </dl>
+      {data.canFinish ? <p>{published ? '工作树已完整发布，可单独切换项目绑定。' :
+        '只补全缺失步骤，再切换项目绑定。已有文件不会被覆盖。'}</p>
+        : !data.canClear && <p>暂不允许写入。请核对项目绑定、本地改动、锁和暂存记录，确认后重新检查。</p>}
+      {data.canClear && <small>{published ? '仅清理应用中的恢复记录，保留分支、工作树和当前绑定。' :
+        '未发现已发布的内容。可以结束本次创建，剩余暂存会单独保留。'}</small>}
+      <div className="pg-row">
+        {data.canFinish && <button type="button" disabled={disabled} onClick={() => decide('finish')}>
+          {published ? '确认切换绑定…' : '补全并切换…'}
+        </button>}
+        {data.canClear && <button type="button" disabled={disabled} onClick={() => decide('clear')}>
+          {published ? '仅清理恢复记录…' : '归档暂存并结束…'}
+        </button>}
+      </div>
+    </section>
+  )
+}
+
 export function ProjectGitPanel({ projectId, boundAtMs, disabled, onBusy, onBound }: Props) {
   const [report, setReport] = useState<GitReport | null>(null)
+  const [recovery, setRecovery] = useState<GitRecovery | null>(null)
+  const [interrupted, setInterrupted] = useState(false)
   const [tab, setTab] = useState<'changes' | 'trees' | 'branches'>('changes')
   const [patch, setPatch] = useState<Patch | null>(null)
   const [name, setName] = useState('')
@@ -74,6 +121,8 @@ export function ProjectGitPanel({ projectId, boundAtMs, disabled, onBusy, onBoun
       if (!mounted.current) return
       if (typeof e !== 'string' || !keepOn.includes(e)) {
         setReport(null)
+        setRecovery(null)
+        if (recovery || e === 'Partial' || e === 'RecoveryBlocked') setInterrupted(true)
         setName('')
       }
       setNotice(gitFailure(e))
@@ -88,17 +137,29 @@ export function ProjectGitPanel({ projectId, boundAtMs, disabled, onBusy, onBoun
 
   function inspect() {
     void run('正在核对本地改动…', () => gitStatus(scope), value => {
-      setReport(value)
+      setReport('recovery' in value ? null : value)
+      setRecovery('recovery' in value ? value.recovery : null)
+      setInterrupted(false)
       setName('')
     })
   }
 
-  function changed(didChange: boolean) {
-    if (didChange) {
-      setReport(null)
-      setName('')
-      onBound()
-    } else setNotice('已取消，绑定保持不变。')
+  function changed(result: WorktreeResult) {
+    if (result === 'cancelled') {
+      setNotice('已取消，绑定保持不变。')
+      return
+    }
+    setReport(null)
+    setRecovery(null)
+    setInterrupted(false)
+    setName('')
+    if (result === 'cleared') setNotice('恢复记录已处理。项目绑定和已有文件保持不变。')
+    else onBound(result === 'pending')
+  }
+
+  function decide(decision: RecoveryDecision) {
+    if (!recovery) return
+    void run('正在复核恢复记录…', () => recoverWorktree(scope, recovery, decision), changed)
   }
 
   function closePatch() {
@@ -121,14 +182,15 @@ export function ProjectGitPanel({ projectId, boundAtMs, disabled, onBusy, onBoun
           <code title={current.commit ?? undefined}>{current.commit?.slice(0, 10) ?? '暂无提交'}</code>
         </strong>}
         <button type="button" className="pg-trigger" disabled={busy} onClick={inspect}>
-          {report ? <RefreshCw size={14} aria-hidden="true" /> : <GitCompare size={15} aria-hidden="true" />}
-          {report ? '刷新状态' : '查看改动与工作树'}
+          {report || recovery ? <RefreshCw size={14} aria-hidden="true" /> : <GitCompare size={15} aria-hidden="true" />}
+          {recovery ? '重新检查恢复记录' : interrupted ? '检查恢复记录' : report ? '刷新状态' : '查看改动与工作树'}
         </button>
         {report && <button type="button" disabled={busy} onClick={() => {
           setReport(null); setName(''); setPatch(null); setNotice(''); setTab('changes')
         }}>收起</button>}
       </div>
       {(progress || notice) && <p role="status">{progress || notice}</p>}
+      {recovery && <WorktreeReview data={recovery} disabled={busy} decide={decide} />}
       {report && current && <>
         <div className="pg-tabs">
           <button type="button" aria-pressed={tab === 'changes'} disabled={busy} onClick={() => chooseTab('changes')}>

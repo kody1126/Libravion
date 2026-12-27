@@ -39,7 +39,8 @@ const failures = {
   Collision: '分支、工作树、目录或锁已存在。请刷新后选择其他名称。',
   Name: '请使用 1 至 48 个英文字母、数字、连字符、下划线或点，以字母或数字开头。',
   Volume: '新工作树需要位于本机启动磁盘上的同级目录。',
-  Partial: '创建可能只完成了部分步骤。请先核对分支、工作树登记、目录和锁，确认结果前请勿重复创建。',
+  Partial: '创建中断。请检查恢复记录，核对已创建的内容，不要重复创建。',
+  RecoveryBlocked: '恢复记录与当前项目或文件不符。现场已保留，请在原项目中核对。',
 } as const
 
 export function gitFailure(reason: unknown) {
@@ -103,8 +104,89 @@ function request({ projectId, boundAtMs }: Scope, action: object) {
   return invoke<unknown>('project_git_request', { projectId, request: { boundAtMs, action } })
 }
 
-export async function gitStatus(scope: Scope): Promise<GitReport> {
-  return parseReport(await request(scope, { op: 'status' }))
+const inventory = {
+  prepared: '0000', locked: '1000', branched: '0100', checkedOut: '0110', published: '0111',
+} as const
+type Artifact = 'missing' | 'verified' | 'changed'
+type Phase = keyof typeof inventory
+export type GitRecovery = {
+  snapshot: string
+  main: string
+  folder: string
+  branch: string
+  commit: string
+  lock: Artifact
+  reference: Artifact
+  checkout: Artifact
+  registration: Artifact
+  phase: Phase | null
+  canFinish: boolean
+  canClear: boolean
+  alreadyBound: boolean
+}
+export type WorktreeResult = 'changed' | 'pending' | 'cancelled' | 'cleared'
+
+function artifact(value: unknown): value is Artifact {
+  return value === 'missing' || value === 'verified' || value === 'changed'
+}
+
+function phaseName(value: unknown): value is Phase {
+  return typeof value === 'string' && Object.hasOwn(inventory, value)
+}
+
+function parseRecovery(raw: unknown): GitRecovery {
+  if (!record(raw) || typeof raw.snapshot !== 'string' || !/^[0-9a-f]{64}$/.test(raw.snapshot) ||
+      !validLocalBranch({ name: raw.branch, commit: raw.commit }) ||
+      typeof raw.commit !== 'string' || typeof raw.branch !== 'string' || !validBranch(raw.branch) ||
+      !validPath(raw.main) || raw.main.includes('/') || raw.main.startsWith('.') ||
+      !validPath(raw.folder) || raw.folder !== raw.main + '-' + raw.branch ||
+      !artifact(raw.lock) || !artifact(raw.reference) || !artifact(raw.checkout) || !artifact(raw.registration) ||
+      (raw.phase !== null && !phaseName(raw.phase)) || typeof raw.canFinish !== 'boolean' ||
+      typeof raw.canClear !== 'boolean' || typeof raw.alreadyBound !== 'boolean') {
+    throw Error('Invalid recovery report')
+  }
+  const actual = [raw.lock, raw.reference, raw.checkout, raw.registration]
+    .map(state => state === 'verified' ? '1' : state === 'missing' ? '0' : '?').join('')
+  if ((raw.phase !== null && inventory[raw.phase] !== actual) ||
+      (raw.alreadyBound && raw.phase !== 'published') ||
+      (raw.canFinish && (!raw.phase || raw.alreadyBound)) ||
+      (raw.canClear && raw.phase !== 'published' && actual !== '0000')) {
+    throw Error('Inconsistent recovery report')
+  }
+  return {
+    snapshot: raw.snapshot, main: raw.main, folder: raw.folder, branch: raw.branch, commit: raw.commit,
+    lock: raw.lock, reference: raw.reference, checkout: raw.checkout, registration: raw.registration,
+    phase: raw.phase, canFinish: raw.canFinish, canClear: raw.canClear, alreadyBound: raw.alreadyBound,
+  }
+}
+
+export async function gitStatus(scope: Scope): Promise<GitReport | { recovery: GitRecovery }> {
+  const status = await request(scope, { op: 'status' })
+  if (record(status) && 'recovery' in status) {
+    if (Object.keys(status).length !== 1) throw Error('Ambiguous Git status')
+    return { recovery: parseRecovery(status.recovery) }
+  }
+  return parseReport(status)
+}
+
+function receipt(value: unknown, clearing = false): WorktreeResult {
+  if (!record(value) || typeof value.changed !== 'boolean' ||
+      ('pending' in value && (typeof value.pending !== 'boolean' || !value.changed)) ||
+      ('cleared' in value && (value.cleared !== true || !clearing)) ||
+      (clearing && value.changed)) throw Error('Unknown result')
+  if (value.cleared) return 'cleared'
+  return value.changed ? value.pending ? 'pending' : 'changed' : 'cancelled'
+}
+
+export type RecoveryDecision = 'finish' | 'clear'
+
+export async function recoverWorktree(scope: Scope, report: GitRecovery, decision: RecoveryDecision) {
+  const current = parseRecovery(report)
+  if (!(decision === 'finish' && current.canFinish || decision === 'clear' && current.canClear)) {
+    throw Error('Recovery unavailable')
+  }
+  const result = await request(scope, { op: 'recover', snapshot: current.snapshot, decision })
+  return receipt(result, decision === 'clear')
 }
 
 export async function gitDiff(scope: Scope, report: GitReport, change: number): Promise<string> {
@@ -136,8 +218,7 @@ export async function changeWorktree(scope: Scope, report: GitReport, mutation: 
     if (!tree || tree.current || tree.locked || !tree.commit) throw Error('Invalid worktree')
   }
   const result = await request(scope, { ...mutation, snapshot: report.snapshot })
-  if (!record(result) || typeof result.changed !== 'boolean') throw Error('Unknown result')
-  return result.changed
+  return receipt(result)
 }
 
 const statusNames: Record<string, string> = { M: '修改', A: '新增', T: '类型更改', D: '删除', U: '冲突' }

@@ -145,6 +145,95 @@ test('stale or private Git replies are never rendered across refreshes or projec
   })
 })
 
+const recovery = {
+  snapshot, main: 'repo', branch: 'review', folder: 'repo-review', commit: main.commit,
+  lock: 'missing', reference: 'verified', checkout: 'verified', registration: 'missing',
+  phase: 'checkedOut', canFinish: true, canClear: false, alreadyBound: false,
+}
+const published = { ...recovery, phase: 'published', registration: 'verified', canClear: true }
+
+test('partial creation leads to an explicit read-only inventory and a separate scoped, cancelable finish', async () => {
+  let state = clean
+  let result = { changed: false }
+  let selected = folder
+  await fixture((cmd, args) => {
+    if (cmd === 'read_project_folder') return selected
+    const action = args.request.action
+    if (action.op === 'status') return state
+    if (action.op === 'create') {
+      state = { recovery }
+      throw 'Partial'
+    }
+    assert.equal(action.op, 'recover')
+    return result
+  }, async ({ view, calls, click, type, screen }) => {
+    await click('查看改动与工作树')
+    await click('工作树 2')
+    await type('review')
+    await click('创建并切换')
+    assert.equal(calls.at(-1)[1].request.action.op, 'create')
+    assert.match(screen(), /不要重复创建/)
+    await click('检查恢复记录')
+    assert.deepEqual(calls.at(-1)[1].request.action, { op: 'status' })
+    for (const path of ['repo/.git/refs/heads/review.lock', 'repo/.git/refs/heads/review',
+      'repo-review', 'repo/.git/worktrees/review', main.commit]) assert.ok(screen().includes(path))
+    assert.equal(view.root.findAllByType('input').length, 0)
+    assert.doesNotMatch(screen(), /仅清理恢复记录|创建并切换/)
+    await click('补全并切换')
+    assert.deepEqual(calls.at(-1)[1], { projectId: 1, request: { boundAtMs: 11,
+      action: { op: 'recover', decision: 'finish', snapshot } } })
+    assert.match(screen(), /已取消/)
+    assert.match(screen(), /工作树创建待核对/)
+    result = { changed: true, pending: true }
+    selected = { ...folder, canonicalPath: '/synthetic/repo-review', boundAtMs: 12 }
+    await click('补全并切换')
+    assert.equal(calls.at(-1)[0], 'read_project_folder')
+    assert.match(screen(), /剩余恢复记录/)
+    assert.doesNotMatch(screen(), /补全并切换/)
+  })
+})
+
+test('the new binding can only clear its own receipt and stale controls cannot finish it again', async () => {
+  let state = recovery
+  await fixture((cmd, args) => {
+    if (cmd === 'read_project_folder') return folder
+    if (args.request.action.op === 'status') return { recovery: state }
+    return { changed: false, cleared: true }
+  }, async ({ view, calls, click, screen }) => {
+    await click('查看改动与工作树')
+    const stale = buttonByText(view.root, '补全并切换').props.onClick
+    state = { ...published, snapshot: '9'.repeat(64), alreadyBound: true, canFinish: false }
+    await click('重新检查恢复记录')
+    const count = calls.length
+    await act(async () => stale())
+    assert.equal(calls.length, count)
+    assert.match(screen(), /绑定已完成/)
+    assert.doesNotMatch(screen(), /补全并切换|确认切换绑定/)
+    await click('仅清理恢复记录')
+    assert.deepEqual(calls.at(-1)[1].request.action, { op: 'recover', decision: 'clear', snapshot: state.snapshot })
+    assert.match(screen(), /恢复记录已处理/)
+    assert.equal(calls.filter(([name]) => name === 'read_project_folder').length, 1)
+  })
+})
+
+test('changed artifacts, unexpected paths and impossible recovery flags cannot expose a write control', async () => {
+  const conflict = { ...recovery, checkout: 'changed', phase: null, canFinish: false }
+  await fixture(cmd => cmd === 'read_project_folder' ? folder : { recovery: conflict },
+    async ({ click, screen, view }) => {
+      await click('查看改动与工作树')
+      assert.match(screen(), /有变化或无法核对/)
+      assert.match(screen(), /暂不允许写入/)
+      assert.equal(view.root.findByProps({ 'aria-label': '工作树恢复' }).findAllByType('button').length, 0)
+    })
+  for (const bad of [{ ...conflict, canClear: true }, { ...conflict, canFinish: true },
+    { ...recovery, main: '../private' }, { ...recovery, branch: '.env' }, { ...recovery, folder: '/other' },
+    { ...recovery, phase: 'published' }, { ...recovery, snapshot: null }, { ...recovery, alreadyBound: true }]) {
+    globalThis.__TAURI_INTERNALS__ = { async invoke() { return { recovery: bad } } }
+    try { await assert.rejects(gitStatus({ projectId: 1, boundAtMs: 11 })) }
+    finally { delete globalThis.__TAURI_INTERNALS__ }
+  }
+})
+
 test('malformed status rows and extra binding input fail closed before rendering', async () => {
   const bad = [
     { ...clean, trees: [{ ...main, current: false }] },
