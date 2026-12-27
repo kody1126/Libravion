@@ -17,8 +17,11 @@ let focusPaneScript = """
 (() => {
   const el = document.querySelector('__PANE__')
   if (!el) return JSON.stringify({ error: 'no conversation pane' })
-  el.focus({ preventScroll: true })
+  const child = __FOCUS_CHILD__ ? el.querySelector('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])') : null
+  const target = child || el
+  target.focus({ preventScroll: true })
   el.scrollTop = 400
+  el.scrollLeft = 0
   const descendants = [...el.querySelectorAll('*')].filter(child => child.tabIndex >= 0)
   return JSON.stringify({
     focused: document.activeElement === el,
@@ -116,6 +119,12 @@ let tabPresses = Int(argument("tabs", "60")) ?? 60
 // The pane under test: the conversation by default, a code block or a table
 // when the reading surface is the subject.
 let paneSelector = argument("pane", ".alpha2-stream")
+// A surface can be made to overflow on purpose, so the focus contract of a
+// surface that does not overflow today can still be measured.
+let widenSelector = argument("widen", "")
+let widenWidth = argument("width", "2400")
+// Focus a child of the surface instead of the surface itself.
+let focusChild = argument("focus-child", "false")
 let arrowPresses = Int(argument("arrows", "5")) ?? 5
 
 final class Run: NSObject, WKNavigationDelegate {
@@ -197,7 +206,10 @@ final class Run: NSObject, WKNavigationDelegate {
     }
 
     func evaluate(_ script: String, then: @escaping (Any?) -> Void) {
-        webView.evaluateJavaScript(script.replacingOccurrences(of: "__PANE__", with: paneSelector)) { value, _ in then(value) }
+        let prepared = script
+            .replacingOccurrences(of: "__PANE__", with: paneSelector)
+            .replacingOccurrences(of: "__FOCUS_CHILD__", with: focusChild)
+        webView.evaluateJavaScript(prepared) { value, _ in then(value) }
     }
 
     func decode(_ value: Any?) -> [String: Any] {
@@ -206,6 +218,69 @@ final class Run: NSObject, WKNavigationDelegate {
     }
 
     func startKeys() {
+        if widenSelector.isEmpty {
+            self.beginKeys()
+            return
+        }
+        let widenScript = """
+        (() => {
+          const el = document.querySelector('__WIDEN__')
+          if (el) { el.style.width = '__WIDTH__'; el.style.minWidth = '__WIDTH__' }
+          // The shell re-renders on its clock, which can replace the node, so
+          // the width is kept on whatever table is there.
+          if (window.__libravionWiden) clearInterval(window.__libravionWiden)
+          window.__libravionWidenCount = 0
+          window.__libravionWiden = setInterval(() => {
+            const table = document.querySelector('__WIDEN__')
+            if (table) { table.style.width = '__WIDTH__'; table.style.minWidth = '__WIDTH__' }
+            window.__libravionWidenCount += 1
+          }, 50)
+          const wrap = document.querySelector('__PANE__')
+          return JSON.stringify({
+            widened: !!el,
+            widenedWidth: el ? Math.round(el.getBoundingClientRect().width) : null,
+            wrapScrollWidth: wrap ? wrap.scrollWidth : null,
+            wrapClientWidth: wrap ? wrap.clientWidth : null,
+            wrapTabIndex: wrap ? wrap.tabIndex : null,
+            wrapLabel: wrap ? wrap.getAttribute('aria-label') : null,
+          })
+        })()
+        """
+        let prepared = widenScript
+            .replacingOccurrences(of: "__WIDEN__", with: widenSelector)
+            .replacingOccurrences(of: "__WIDTH__", with: widenWidth)
+        evaluate(prepared) { [weak self] value in
+            guard let self else { return }
+            self.result["widened"] = self.decode(value)
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(600)) { self.beginKeys() }
+        }
+    }
+
+    func beginKeys() {
+        let afterWiden = """
+        (() => {
+          const wrap = document.querySelector('__PANE__')
+          const table = document.querySelector('.lr-md-table')
+          return JSON.stringify({
+            tableWidth: table ? Math.round(table.getBoundingClientRect().width) : null,
+            tableInlineStyle: table ? table.getAttribute('style') : null,
+            widenCount: window.__libravionWidenCount || 0,
+            tableCount: document.querySelectorAll('.lr-md-table').length,
+            wrapScrollWidth: wrap ? wrap.scrollWidth : null,
+            wrapClientWidth: wrap ? wrap.clientWidth : null,
+            wrapTabIndex: wrap ? wrap.tabIndex : null,
+            wrapLabel: wrap ? wrap.getAttribute('aria-label') : null,
+          })
+        })()
+        """
+        evaluate(afterWiden) { [weak self] value in
+            guard let self else { return }
+            self.result["afterWiden"] = self.decode(value)
+            self.beginKeysNow()
+        }
+    }
+
+    func beginKeysNow() {
         evaluate(installLogger) { [weak self] _ in
             guard let self else { return }
             self.evaluate(focusPaneScript) { value in
@@ -323,6 +398,8 @@ final class Run: NSObject, WKNavigationDelegate {
                 "engine": "WKWebView (the engine the macOS app ships with)",
                 "url": self.url.absoluteString,
                 "panes": panes,
+                "widened": self.result["widened"] as? [String: Any] ?? [:],
+                "afterWiden": self.result["afterWiden"] as? [String: Any] ?? [:],
                 "arrowMoved": self.result["arrowMoved"] as? Bool ?? false,
                 "arrowKeys": self.arrowReadings,
                 "tabPresses": self.tabStops.count,

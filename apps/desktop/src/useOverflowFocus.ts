@@ -15,19 +15,32 @@ export function useOverflowFocus(ref: RefObject<HTMLElement | null>): boolean {
   useEffect(() => {
     const element = ref.current
     if (!element) return
+    // The content is observed as well, so the answer that grows while it
+    // streams in is measured again. React can replace that child, so the
+    // observer follows whatever is inside at the moment.
+    let observed: Element | null = null
+    let observer: ResizeObserver | null = null
     const measure = () => {
-      const content = element.firstElementChild as HTMLElement | null
-      const width = content ? Math.max(element.scrollWidth, content.scrollWidth) : element.scrollWidth
+      const content = element.firstElementChild
+      if (content !== observed) {
+        if (observed) observer?.unobserve(observed)
+        observed = content
+        if (observed) observer?.observe(observed)
+      }
+      const width = content instanceof HTMLElement
+        ? Math.max(element.scrollWidth, content.scrollWidth)
+        : element.scrollWidth
       setOverflows(overflowsHorizontally({ scrollWidth: width, clientWidth: element.clientWidth }))
     }
-    measure()
     // The content can grow while the answer streams in, so the box is
     // measured again whenever it changes.
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
+    if (typeof ResizeObserver === 'undefined') {
+      measure()
+      return
+    }
+    observer = new ResizeObserver(measure)
     observer.observe(element)
-    const content = element.firstElementChild
-    if (content) observer.observe(content)
+    measure()
     return () => observer.disconnect()
   }, [ref])
   return overflows

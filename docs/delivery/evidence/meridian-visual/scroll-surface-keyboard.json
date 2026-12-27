@@ -5,7 +5,7 @@
   "inventory": {
     "probe": "apps/desktop/harness/scroll-container-audit.mjs",
     "method": "Every element the engine treats as a scroll container is marked with a number, the Tab key is pressed until the focus comes back to where it started, and every stop is matched against the marked containers.",
-    "criterion": "A container is reachable when the Tab key stops on it, or when it holds focusable children the user can tab into.",
+    "criterion": "A container is reachable when the Tab key stops on it, or when it holds focusable children the user can tab into. The second half was checked in the native engine as well: with the focus on a session row of the rail, the arrow keys move the rail (scrollTop 400, 426, 440, 466) - about 13 px per press, the engine default.",
     "before": {
       "states": [
         {
@@ -39,7 +39,7 @@
           "unreachable": 0
         }
       ],
-      "reading": "No container of the shell was unreachable in these states. The code block was reachable in the browser engine only, because the engine puts a scroll container without focusable children into the Tab order on its own - and it was unreachable in the engine the app ships with."
+      "reading": "No container of the shell was unreachable in these states, in the browser engine. The code block was reachable in the browser engine only, because the engine puts a scroll container without focusable children into the Tab order on its own - and it was unreachable in the engine the app ships with, which the native probe found, not this audit."
     },
     "after": {
       "states": [
@@ -73,7 +73,13 @@
           "scrollable": 2,
           "unreachable": 0
         }
-      ]
+      ],
+      "reading": "The audit runs in the browser engine only. The native engine was checked with the native probe, one surface at a time."
+    },
+    "coverage": {
+      "engine": "Chromium headless only",
+      "states": 5,
+      "note": "The native engine was not audited as a whole. The gap in it was found by the native probe (a code block that is not in the Tab order), and the native probe was then used for the surfaces it flags."
     }
   },
   "codeBlock": {
@@ -455,5 +461,16 @@
     "cd apps/desktop && LIBRAVION_CHECK_BROWSER=<chrome> node harness/scroll-container-audit.mjs --out <dir>",
     "cd apps/desktop && LIBRAVION_CHECK_BROWSER=<chrome> node harness/session-keyboard-check.mjs --url /harness/index.html?view=session --code=1 --pane .lr-md-pre --arrow ArrowRight --out <dir>/chromium.json",
     "cd apps/desktop && swiftc -O harness/webkit-keyboard.swift -o /tmp/webkit-keyboard && /tmp/webkit-keyboard --url http://127.0.0.1:5173/harness/index.html?view=session --code=1 --pane .lr-md-pre --out <dir>/webkit.json"
-  ]
+  ],
+  "table": {
+    "today": "The reading surface wraps the cells (white-space: pre-wrap) and breaks anywhere (overflow-wrap: anywhere on .lr-md), so the table never overflows and is not a scroll surface yet.",
+    "contract": "The focus contract is wired and covered by the test file.",
+    "measuredInTheBrowser": "Forcing the table to 2400 px makes the wrapper overflow: it takes the focus, carries the name 表格, and the arrow keys scroll it sideways (scrollLeft 0 to 600).",
+    "nativeEngine": "Not measured. The fixture table node is replaced while the probe measures it, so the forced width could not be kept and the surface could not be held in the overflowing state. Marked as pending."
+  },
+  "focusRing": {
+    "how": "harness/session-keyboard-check.mjs --shot <file> brings the surface into view, focuses it and photographs it.",
+    "what": "The ring is a 2 px outline drawn on the inner edge of the code block, so the overflow: hidden of the figure around it cannot clip it.",
+    "file": "scroll-surface-codeblock-focus.png"
+  }
 }

@@ -60,6 +60,16 @@ const maxPresses = Number(argument('presses', '300'))
 // The scroll surface under test: the conversation by default, a code block
 // or a table when the reading surface is the subject.
 const paneSelector = argument('pane', '.alpha2-stream')
+// A surface can be made to overflow on purpose, so the focus contract of a
+// surface that does not overflow today can still be measured.
+const widenSelector = argument('widen', '')
+const widenWidth = Number(argument('width', '2400'))
+// Focus a child of the surface instead of the surface itself: a container
+// that holds focusable children is scrolled by the engine when one of them
+// holds the focus.
+const focusChild = process.argv.includes('--focus-child')
+// A screenshot of the focused surface, so the focus ring can be looked at.
+const shotPath = argument('shot', '')
 // The key the arrow test presses. A code block scrolls sideways, the
 // conversation scrolls down.
 const arrowKey = argument('arrow', 'ArrowDown')
@@ -237,10 +247,15 @@ const readFocus = () => evaluate(`(() => {
 const focusPane = selector => evaluate(`(() => {
   const el = document.querySelector(${JSON.stringify(selector)})
   if (!el) return null
-  el.focus({ preventScroll: true })
+  const child = ${focusChild} ? el.querySelector('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])') : null
+  const target = child || el
+  target.focus({ preventScroll: true })
   el.scrollTop = 0
+  el.scrollLeft = 0
   return {
-    focused: document.activeElement === el,
+    focused: document.activeElement === target,
+    focusedThePaneItself: document.activeElement === el,
+    focusedTag: target.tagName.toLowerCase() + '.' + String(target.className || '').split(' ')[0],
     scrollTop: el.scrollTop,
     scrollLeft: el.scrollLeft,
     scrollHeight: el.scrollHeight,
@@ -309,6 +324,17 @@ try {
     if (!ready) throw new Error('the page did not mount in time')
     await sleep(400)
 
+    if (widenSelector) {
+      // The surface is made to overflow on purpose, so its focus contract can
+      // be measured even when the fixture fits.
+      await evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(widenSelector)})
+        if (el) el.style.width = ${JSON.stringify(widenWidth + 'px')}
+        return !!el
+      })()`)
+      await sleep(400)
+    }
+
     const panes = await readPanes()
 
     // The walk starts from a clean slate: whatever held the focus is released
@@ -350,6 +376,21 @@ try {
       arrow.after = null
       arrow.moved = false
       arrow.note = before ? 'the pane does not scroll in this state' : 'the pane is not on this page'
+    }
+    if (shotPath) {
+      // The surface is brought into view and focused, so the ring around it
+      // is on the picture.
+      await evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(paneSelector)})
+        if (!el) return false
+        el.scrollIntoView({ block: 'center', inline: 'center' })
+        el.focus({ preventScroll: true })
+        return document.activeElement === el
+      })()`)
+      await sleep(400)
+      const shot = await call('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+      writeFileSync(shotPath, Buffer.from(shot.data, 'base64'))
+      console.log('SHOT ' + shotPath)
     }
     // The page is left as it was found: the scroll position and the focus.
     await evaluate(`(() => {
