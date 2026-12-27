@@ -451,8 +451,11 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 | 口径 | 改前 | 改后 | 读法 |
 | --- | --- | --- | --- |
 | React 侧一次重渲染（中位数，两次） | 0.919 / 0.936 ms | 0.966 / 0.985 ms | **中性**。首页不渲染会话，本轮改动在那里没有收益；差异在重复测量的散布之内 |
+| 同上，账本里放 40 轮（真实长度） | 0.998 ms | 0.991 ms | **中性**，无回归 |
 
 每 tick 仍要付「消息派生 + 对账」的成本（这是不再重绘会话的代价）。它被记在改后那一侧的数字里，没有被藏起来。
+
+另用另一种办法复现了一次同一结论：把三个组件文件 `git checkout` 到本轮之前的 `f85dd81` 再测（不依赖未提交的工作树），会话页 1.792 ms → 1.046 ms，消息行 0/80 → 80/80；改前的最小值 1.553 ms 仍高于改后的中位数 1.046 ms。
 
 证据：`docs/delivery/evidence/meridian-visual/render-cost-session-probe.json`。
 
@@ -484,6 +487,8 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 
 - **首页视觉矩阵**：6 张截图与第 9 节已验证的基线**逐字节一致**（sha256）——本轮只改「什么时候重算」，没改「渲染成什么样」。
 - **会话页视觉矩阵**（本轮新增，之前没有）：6 张截图覆盖 1440×900 / 1280×800 / 900×700 的深浅两色，**无横向溢出、无底栏遮挡、无工程术语泄漏、0 条控制台错误**。取证在 `docs/delivery/evidence/meridian-visual/session-visual-matrix.json` 与 `*-session.png`。
+- **长对话的会话页矩阵**（同为本轮新增）：`?view=session&turns=40` → 41 轮 / 82 条消息，6 张截图同样无横向溢出、无术语泄漏、0 控制台错误。取证在 `session-long-visual-matrix.json` 与 `*-long-session.png`。
+- 两组会话页截图里**发送控件是关闭的**：dev harness 没有 agent 授权可读，所以外壳按门禁拒绝发送。会话本身是真实的，取证只覆盖渲染层。
 - **原生 WebKit 矩阵**：21 / 21，dpr=2，横向溢出 0。
 - **窄窗口矩阵**：0 / 87 失败。
 - **测试**：557 / 557。

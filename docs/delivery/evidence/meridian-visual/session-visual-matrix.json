@@ -171,5 +171,5 @@
     }
   ],
   "consoleErrors": [],
-  "note": "The session surface: the conversation view opened through the host session directory."
+  "note": "The conversation surface: the conversation view is opened through the host session directory. The send control is closed because the dev harness has no agent authorisation to read; the conversation itself is real. A long conversation is in session-long-visual-matrix.json."
 }

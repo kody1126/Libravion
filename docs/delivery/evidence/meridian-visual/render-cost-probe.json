@@ -74,6 +74,7 @@
           "minMs": 0.782
         }
       ]
-    }
+    },
+    "commandNote": "The command in this file no longer reproduces the numbers above: the fixture was corrected afterwards, so a rerun today measures a host-faithful fixture. The numbers are kept as the historical record of that round and are superseded by render-cost-session-probe.json."
   }
 }

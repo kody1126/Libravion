@@ -36,6 +36,9 @@ const outDir = path.resolve(argOf('out', path.join(tmpdir(), 'libravion-visual-m
 // The surface the matrix captures. The home surface keeps the delivered
 // baseline; the session surface opens a real conversation.
 const view = argOf('view', 'home')
+// The length of the conversation. The turns belong to the selected session,
+// the only session the host reports turns for.
+const turns = Math.max(0, Number(argOf('turns', '0')) || 0)
 const sizes = argOf('sizes', '1440x900,1280x800,900x700').split(',')
   .map(item => item.split('x').map(Number))
   .filter(([w, h]) => Number.isFinite(w) && Number.isFinite(h))
@@ -171,6 +174,7 @@ const report = {
   browser: (await client.send('Browser.getVersion')).product,
   platform: process.platform,
   view,
+  turns,
   sizes,
   shots: [],
   consoleErrors: [],
@@ -205,7 +209,9 @@ try {
         source: 'try { localStorage.setItem("libravion.theme", "' + theme + '") } catch (e) {}',
       })
       await send('Page.navigate', {
-        url: origin + '/harness/index.html' + (view === 'session' ? '?view=session' : ''),
+        url: origin + '/harness/index.html' +
+          (view === 'session' ? '?view=session' : '') +
+          (turns > 0 ? '&turns=' + turns : ''),
       })
       let ready = false
       for (let i = 0; i < 80; i++) {
@@ -247,6 +253,7 @@ try {
         file,
         width, height, theme,
         view,
+        turns,
         probe,
         sha256: createHash('sha256').update(Buffer.from(data, 'base64')).digest('hex'),
       })
