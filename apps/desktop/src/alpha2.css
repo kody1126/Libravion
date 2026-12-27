@@ -127,7 +127,7 @@
 }
 
 .alpha2-topbar-title {
-  font-size: 13.5px;
+  font-size: var(--lr-type-13-5);
   font-weight: 600;
   color: var(--ink);
   white-space: nowrap;
@@ -180,7 +180,7 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  font-size: 15px;
+  font-size: var(--lr-type-15);
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--ink);
@@ -238,7 +238,7 @@
   justify-content: space-between;
   margin: 0;
   padding: 6px 6px 2px;
-  font-size: 11px;
+  font-size: var(--lr-type-11);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -284,7 +284,7 @@
 .alpha2-session-title {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--lr-type-12-5);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -297,7 +297,7 @@
   gap: 8px;
   padding: 5px 8px;
   border-radius: var(--radius-sm);
-  font-size: 12.5px;
+  font-size: var(--lr-type-12-5);
   color: var(--sub);
 }
 
@@ -314,7 +314,7 @@
 .alpha2-side-hint,
 .alpha2-side-empty {
   margin: 4px 6px;
-  font-size: 11.5px;
+  font-size: var(--lr-type-11-5);
   line-height: 1.6;
   color: var(--muted);
 }
@@ -355,7 +355,7 @@
   padding: 0 8px;
   border-radius: var(--radius-md);
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--lr-type-12-5);
 }
 
 .alpha2-dock-profile-trigger:hover,
@@ -398,7 +398,7 @@
 .alpha2-dock-profile-account {
   grid-template-columns: minmax(0, 1fr);
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--lr-type-13);
   line-height: 1.55;
   padding-top: 10px;
   border-top: 1px solid var(--line);
@@ -462,7 +462,7 @@
   margin-left: auto;
   padding: 1px 6px;
   border-radius: var(--lr-radius-pill);
-  font-size: 10.5px;
+  font-size: var(--lr-type-10-5);
   font-weight: 600;
   color: var(--warning);
   background: var(--warning-bg);
@@ -484,13 +484,13 @@
 .agent-badge-sm {
   width: 20px;
   height: 20px;
-  font-size: 9.5px;
+  font-size: var(--lr-type-9-5);
 }
 
 .agent-badge-lg {
   width: 28px;
   height: 28px;
-  font-size: 11px;
+  font-size: var(--lr-type-11);
 }
 
 /* Brand text on a brand fill stays under 4.5:1, so the badge text uses the
@@ -552,7 +552,7 @@
   border: 1px solid var(--line);
   background: var(--inset);
   color: var(--sub);
-  font-size: 12.5px;
+  font-size: var(--lr-type-12-5);
   white-space: nowrap;
 }
 
@@ -585,7 +585,7 @@
   gap: 6px;
   min-height: 24px;
   color: var(--lr-text-link);
-  font-size: 11.5px;
+  font-size: var(--lr-type-11-5);
   font-weight: 500;
 }
 
@@ -600,7 +600,7 @@
   border: 1px solid var(--line);
   background: var(--inset);
   color: var(--sub);
-  font-size: 12.5px;
+  font-size: var(--lr-type-12-5);
   max-width: 220px;
 }
 
@@ -638,7 +638,7 @@
 
 .agent-picker-group {
   margin: 4px 6px;
-  font-size: 10.5px;
+  font-size: var(--lr-type-10-5);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -686,12 +686,12 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12.5px;
+  font-size: var(--lr-type-12-5);
   color: var(--ink);
 }
 
 .agent-picker-item-text small {
-  font-size: 11px;
+  font-size: var(--lr-type-11);
   color: var(--muted);
 }
 
@@ -704,13 +704,13 @@
   border: 1px solid var(--line);
   background: var(--inset);
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--lr-type-11-5);
 }
 
 .control-thinking-option {
   padding: 2px 8px;
   border-radius: var(--lr-radius-sm);
-  font-size: 11.5px;
+  font-size: var(--lr-type-11-5);
   color: var(--muted);
 }
 
@@ -770,7 +770,7 @@
 
 .alpha2-home-head h1 {
   margin: 0;
-  font-size: 22px;
+  font-size: var(--lr-type-22);
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--ink);
@@ -778,7 +778,7 @@
 
 .alpha2-home-head p {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--lr-type-13);
   color: var(--sub);
 }
 
@@ -801,7 +801,7 @@
   max-height: 220px;
   resize: vertical;
   outline: none;
-  font-size: 14px;
+  font-size: var(--lr-type-14);
   line-height: 1.6;
   color: var(--ink);
 }
@@ -847,7 +847,7 @@
 
 .alpha2-compose-hint {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--lr-type-11-5);
   color: var(--muted);
 }
 
@@ -865,7 +865,7 @@
 
 .alpha2-session-placeholder {
   padding: 40px 24px;
-  font-size: 13px;
+  font-size: var(--lr-type-13);
   color: var(--muted);
   text-align: center;
 }
@@ -881,12 +881,12 @@
   justify-content: space-between;
   gap: 10px;
   padding: 0 2px;
-  font-size: 11.5px;
+  font-size: var(--lr-type-11-5);
   color: var(--muted);
 }
 
 .alpha2-quick-head small {
-  font-size: 11px;
+  font-size: var(--lr-type-11);
   color: var(--muted);
 }
 
@@ -913,12 +913,12 @@
 }
 
 .alpha2-quick-card strong {
-  font-size: 12.5px;
+  font-size: var(--lr-type-12-5);
   color: var(--ink);
 }
 
 .alpha2-quick-card small {
-  font-size: 11.5px;
+  font-size: var(--lr-type-11-5);
   line-height: 1.55;
   color: var(--muted);
 }
@@ -949,7 +949,7 @@
 .alpha2-stream-empty {
   margin: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--lr-type-13);
 }
 
 .alpha2-message {
@@ -968,7 +968,7 @@
   border-radius: var(--radius-lg);
   border: 1px solid var(--line);
   background: var(--inset);
-  font-size: 13.5px;
+  font-size: var(--lr-type-13-5);
   line-height: 1.7;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -978,21 +978,21 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--lr-type-12);
   color: var(--ink);
 }
 
 .alpha2-message-tag {
   padding: 1px 6px;
   border-radius: var(--lr-radius-pill);
-  font-size: 10.5px;
+  font-size: var(--lr-type-10-5);
   color: var(--muted);
   background: var(--inset);
   border: 1px solid var(--line);
 }
 
 .alpha2-message-body {
-  font-size: 13.5px;
+  font-size: var(--lr-type-13-5);
   line-height: 1.75;
   color: var(--ink);
   white-space: pre-wrap;
@@ -1013,7 +1013,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: var(--lr-type-11-5);
   color: var(--running);
 }
 
@@ -1034,18 +1034,18 @@
 }
 
 .alpha2-inline strong {
-  font-size: 13px;
+  font-size: var(--lr-type-13);
 }
 
 .alpha2-inline p {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--lr-type-12-5);
   line-height: 1.65;
   color: var(--sub);
 }
 
 .alpha2-inline small {
-  font-size: 11.5px;
+  font-size: var(--lr-type-11-5);
   color: var(--muted);
 }
 
@@ -1110,7 +1110,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--lr-type-13);
 }
 
 .alpha2-drawer-body {
@@ -1125,7 +1125,7 @@
 
 .alpha2-drawer-label {
   margin: 0 0 8px;
-  font-size: 11px;
+  font-size: var(--lr-type-11);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -1134,7 +1134,7 @@
 
 .alpha2-drawer-empty {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--lr-type-12);
   color: var(--muted);
 }
 
@@ -1157,7 +1157,7 @@
 .alpha2-activity-title {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--lr-type-12-5);
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1169,7 +1169,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11px;
+  font-size: var(--lr-type-11);
   color: var(--muted);
 }
 
@@ -1181,7 +1181,7 @@
 .alpha2-risk-badge {
   padding: 1px 6px;
   border-radius: var(--lr-radius-pill);
-  font-size: 10.5px;
+  font-size: var(--lr-type-10-5);
   font-weight: 600;
   color: var(--brass);
   background: var(--brass-bg);
@@ -1190,7 +1190,7 @@
 
 .alpha2-activity-risk {
   margin-left: auto;
-  font-size: 10.5px;
+  font-size: var(--lr-type-10-5);
   color: var(--muted);
 }
 
@@ -1215,7 +1215,7 @@
   padding: 12px 14px;
   border-top: 1px solid var(--line);
   background: var(--panel);
-  font-size: 11.5px;
+  font-size: var(--lr-type-11-5);
   line-height: 1.6;
   color: var(--muted);
 }
@@ -1257,7 +1257,7 @@
   gap: 8px;
   padding: 8px 10px;
   border-radius: var(--radius-sm);
-  font-size: 13px;
+  font-size: var(--lr-type-13);
   color: var(--sub);
 }
 
@@ -1285,13 +1285,13 @@
 
 .alpha2-settings-section h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--lr-type-16);
   font-weight: 600;
 }
 
 .alpha2-settings-section > p {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--lr-type-12-5);
   line-height: 1.7;
   color: var(--sub);
 }
@@ -1306,13 +1306,13 @@
 
 .alpha2-settings-head p {
   margin: 4px 0 0;
-  font-size: 12.5px;
+  font-size: var(--lr-type-12-5);
   color: var(--sub);
 }
 
 .alpha2-settings-note {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--lr-type-11-5);
   color: var(--muted);
 }
 
@@ -1355,7 +1355,7 @@
   display: block;
   margin-top: 4px;
   color: var(--sub);
-  font-size: 11.5px;
+  font-size: var(--lr-type-11-5);
   line-height: 1.55;
 }
 
@@ -1377,7 +1377,7 @@
   max-width: 100%;
   overflow-wrap: anywhere;
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 11px !important;
+  font-size: var(--lr-type-11) !important;
   color: var(--sub);
 }
 
@@ -1390,7 +1390,7 @@
 
 .software-update-hint {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--lr-type-11-5);
   line-height: 1.55;
 }
 
@@ -1400,7 +1400,7 @@
   border-radius: var(--radius-sm);
   background: var(--inset);
   color: var(--sub);
-  font-size: 12px;
+  font-size: var(--lr-type-12);
   line-height: 1.65;
 }
 
@@ -1433,7 +1433,7 @@
 .software-update-release-head h3 {
   margin: 3px 0 0;
   color: var(--ink);
-  font-size: 21px;
+  font-size: var(--lr-type-21);
   font-weight: 650;
   letter-spacing: -0.02em;
 }
@@ -1443,7 +1443,7 @@
   padding: 2px 7px;
   border: 1px solid transparent;
   border-radius: var(--lr-radius-pill);
-  font-size: 10.5px;
+  font-size: var(--lr-type-10-5);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -1455,7 +1455,7 @@
   gap: 8px 16px;
   color: var(--muted);
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 10.5px;
+  font-size: var(--lr-type-10-5);
 }
 
 .software-update-notes {
@@ -1466,7 +1466,7 @@
   border-radius: var(--radius-sm);
   background: var(--inset);
   color: var(--sub);
-  font-size: 12.5px;
+  font-size: var(--lr-type-12-5);
   line-height: 1.7;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1484,7 +1484,7 @@
   border-radius: var(--radius-sm);
   background: var(--brand-accent-soft);
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--lr-type-12);
 }
 
 .software-update-progress-track {
@@ -1511,7 +1511,7 @@
 .software-update-confirm {
   flex-wrap: wrap;
   justify-content: flex-end;
-  font-size: 12px;
+  font-size: var(--lr-type-12);
   color: var(--ink);
 }
 
@@ -1549,14 +1549,14 @@
 
 .alpha2-card-row strong {
   display: block;
-  font-size: 13px;
+  font-size: var(--lr-type-13);
   color: var(--ink);
 }
 
 .alpha2-card-row small {
   display: block;
   margin-top: 2px;
-  font-size: 12px;
+  font-size: var(--lr-type-12);
   color: var(--muted);
 }
 
@@ -1569,7 +1569,7 @@
 
 .alpha2-github-form label {
   flex: 1 1 100%;
-  font-size: 12px;
+  font-size: var(--lr-type-12);
   color: var(--sub);
 }
 
@@ -1582,7 +1582,7 @@
   border-radius: var(--radius-sm);
   background: var(--bg);
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--lr-type-12-5);
 }
 
 .alpha2-github-form input:focus {
@@ -1593,7 +1593,7 @@
 .alpha2-github-hint {
   display: block;
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--lr-type-11-5);
   line-height: 1.6;
   color: var(--muted);
 }
@@ -1601,7 +1601,7 @@
 .alpha2-github-error {
   margin: 0;
   color: var(--blocked);
-  font-size: 12px;
+  font-size: var(--lr-type-12);
   line-height: 1.6;
 }
 
@@ -1621,7 +1621,7 @@
 
 .alpha2-github-issues li {
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--lr-type-12-5);
   line-height: 1.6;
 }
 
@@ -1633,7 +1633,7 @@
 .alpha2-github-issues li small {
   display: block;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--lr-type-11);
 }
 
 .alpha2-agent-cards {
@@ -1655,7 +1655,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 14px;
+  font-size: var(--lr-type-14);
 }
 
 .alpha2-block-reason {
@@ -1664,7 +1664,7 @@
   border-radius: var(--radius-sm);
   border: 1px solid var(--line);
   background: var(--inset);
-  font-size: 12px;
+  font-size: var(--lr-type-12);
   line-height: 1.7;
   color: var(--sub);
 }
@@ -1677,14 +1677,14 @@
 
 .alpha2-agent-facts small {
   display: block;
-  font-size: 11px;
+  font-size: var(--lr-type-11);
   color: var(--muted);
 }
 
 .alpha2-agent-facts span {
   display: block;
   margin-top: 2px;
-  font-size: 12.5px;
+  font-size: var(--lr-type-12-5);
   color: var(--ink);
 }
 
@@ -1710,13 +1710,13 @@
 
 .alpha2-admission-row strong {
   display: block;
-  font-size: 13px;
+  font-size: var(--lr-type-13);
 }
 
 .alpha2-admission-row small {
   display: block;
   margin-top: 3px;
-  font-size: 12px;
+  font-size: var(--lr-type-12);
   line-height: 1.6;
   color: var(--muted);
 }
@@ -1736,7 +1736,7 @@
 }
 
 .alpha2-diag-section > h3 {
-  font-size: 14px;
+  font-size: var(--lr-type-14);
   font-weight: 600;
 }
 
@@ -1751,13 +1751,13 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--panel);
-  font-size: 12.5px;
+  font-size: var(--lr-type-12-5);
   line-height: 1.55;
 }
 
 .alpha2-diag-box small {
   color: var(--sub);
-  font-size: 12px;
+  font-size: var(--lr-type-12);
 }
 
 /* The diagnostic panels also run inside a full-page desktop view. Here
@@ -1861,7 +1861,7 @@
 .alpha2-agent-quick-detail {
   margin: 0;
   color: var(--sub);
-  font-size: 11.5px;
+  font-size: var(--lr-type-11-5);
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
@@ -1874,7 +1874,7 @@
   max-height: 120px;
   overflow: auto;
   color: var(--sub);
-  font-size: 11.5px;
+  font-size: var(--lr-type-11-5);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -1887,12 +1887,12 @@
 
 .alpha2-agent-popover-head strong {
   display: block;
-  font-size: 13px;
+  font-size: var(--lr-type-13);
 }
 
 .alpha2-agent-popover-head small {
   display: block;
-  font-size: 11.5px;
+  font-size: var(--lr-type-11-5);
   color: var(--muted);
 }
 
@@ -1901,7 +1901,7 @@
   padding: 9px 10px;
   border-radius: var(--radius-sm);
   background: var(--inset);
-  font-size: 11.5px;
+  font-size: var(--lr-type-11-5);
   line-height: 1.65;
   color: var(--sub);
 }
@@ -1920,14 +1920,14 @@
 
 .alpha2-agent-popover-grid small {
   display: block;
-  font-size: 10.5px;
+  font-size: var(--lr-type-10-5);
   color: var(--muted);
 }
 
 .alpha2-agent-popover-grid span {
   display: block;
   margin-top: 2px;
-  font-size: 12.5px;
+  font-size: var(--lr-type-12-5);
   color: var(--ink);
 }
 
@@ -2089,14 +2089,14 @@
 }
 
 .alpha2-home-head h1 {
-  font-size: 24px;
+  font-size: var(--lr-type-24);
   font-weight: 600;
 }
 
 /* The English subtitle stays a subtitle: quiet, tracked out, one step down. */
 .alpha2-home-subtitle {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--lr-type-11-5);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--muted);
@@ -2158,12 +2158,12 @@
 }
 
 .alpha2-recover-head strong {
-  font-size: 13px;
+  font-size: var(--lr-type-13);
   color: var(--ink);
 }
 
 .alpha2-recover-head small {
-  font-size: 11.5px;
+  font-size: var(--lr-type-11-5);
   color: var(--muted);
 }
 
@@ -2195,7 +2195,7 @@
 .alpha2-recover-title {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--lr-type-12-5);
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2204,7 +2204,7 @@
 
 .alpha2-recover-state {
   flex: 0 0 auto;
-  font-size: 11px;
+  font-size: var(--lr-type-11);
   color: var(--warning);
   white-space: nowrap;
 }

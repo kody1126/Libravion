@@ -12,7 +12,7 @@
   padding: 6px 9px;
   min-height: 30px;
   line-height: 1.35;
-  font-size: 12px;
+  font-size: var(--lr-type-12);
   color: var(--ink);
   background: var(--panel);
   border: 1px solid var(--border);
@@ -45,7 +45,7 @@
   max-width: none;
   white-space: normal;
   text-align: start;
-  font: 13px/1.6 var(--font-sans);
+  font: var(--lr-type-13)/1.6 var(--font-sans);
   overflow: hidden;
 }
 .pc-dialog::backdrop { background: var(--lr-surface-scrim); }
@@ -77,7 +77,7 @@
   white-space: nowrap;
   color: var(--sub);
 }
-.pc-dialog h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.pc-dialog h2 { margin: 0; font-size: var(--lr-type-15); font-weight: 600; }
 .pc-dialog p { margin: 0; color: var(--sub); }
 .pc-pane {
   padding: 16px;
@@ -94,7 +94,7 @@
   border-radius: var(--radius-lg);
   background: var(--inset);
 }
-.pc-empty span, .pc-dialog small, .pc-metadata { font-size: 12px; color: var(--sub); }
+.pc-empty span, .pc-dialog small, .pc-metadata { font-size: var(--lr-type-12); color: var(--sub); }
 .pc-dialog .pc-foot small { flex: 1 1 156px; }
 .pc-dialog .pc-field :is(select, textarea), .pc-dialog .pc-actions select {
   padding: 8px 10px;
@@ -128,7 +128,7 @@
   accent-color: var(--brand-primary);
 }
 .pc-entry { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.pc-metadata strong { font-size: 13px; color: var(--ink); }
+.pc-metadata strong { font-size: var(--lr-type-13); color: var(--ink); }
 .pc-metadata time { margin-inline-start: auto; }
 .pc-row-tools { justify-content: flex-end; margin-top: 4px; gap: 4px; }
 .pc-body, .pc-dialog .pc-preview {

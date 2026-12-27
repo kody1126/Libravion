@@ -124,3 +124,18 @@ Agent 的回答由 `<Markdown value={answer} />` 渲染，规则：
 | 窄窗口行为与可访问性 | `node apps/desktop/harness/narrow-window-check.mjs --out <dir>` |
 
 harness 入口必须加载与正式入口**相同的全局样式表**（`design-tokens.css` → `styles.css` → `alpha2-narrow-window.css` → `workbench.css` → `patterns.css`），否则测的是另一个产品。
+
+### 字号刻度（type scale）
+
+字号分两层：**原始刻度**与**语义名**。
+
+原始刻度在 `design-tokens.css` 的 `--lr-type-*` 里，是产品真正用到的每一个字号（9 / 9.5 / 10 / 10.5 / 11 / 11.5 / 12 / 12.5 / 13 / 13.5 / 14 / 14.5 / 15 / 16 / 17 / 19 / 20 / 21 / 22 / 24 / 30 px）。语义名（`--lr-font-size-body`、`--lr-font-size-badge`、`--lr-font-size-page-title` …）指向刻度，因此改一处尺寸，全站跟着走。
+
+规则：
+
+- **功能样式表里的每个字号都必须是 `var(--lr-type-*)`**，不允许再写 `font-size: 12.5px`。`design-tokens.test.mjs` 的「every font size in the feature sheets comes from the type scale」会逐张表扫描并失败。
+- 需要新尺寸时，**先加刻度**（`--lr-type-<值>`），再引用；不要在功能表里临时写字面量。
+- 流体字号（如首页标题的 `clamp(21px, 4.6cqi, 30px)`）两端也走刻度：`clamp(var(--lr-type-21), 4.6cqi, var(--lr-type-30))`。
+- 圆角同理走 `--lr-radius-*`；颜色只允许出现在 `design-tokens.css` / `component-tokens.css`。
+
+> 令牌化只改机制，不改观感：改造后 `visual-matrix` 的 6 张截图与改造前**逐字节一致**。

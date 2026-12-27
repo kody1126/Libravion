@@ -10,7 +10,7 @@
   background: var(--panel);
   border: 1px solid var(--line);
   color: var(--ink);
-  font: 13px/1.55 var(--font-sans);
+  font: var(--lr-type-13)/1.55 var(--font-sans);
   overflow-wrap: anywhere;
   white-space: normal;
   box-shadow: var(--lr-comp-drawer-shadow);
@@ -24,14 +24,14 @@
 .eng-panel footer button:last-child { background: var(--brand-cobalt); color: var(--lr-text-on-brand); }
 .eng-panel textarea { resize: vertical; flex: 1; min-width: 120px; background: var(--bg); color: var(--ink); padding: 9px; border-radius: var(--lr-radius-lg); border: 1px solid var(--line); }
 .eng-scroll { overflow: auto; padding: 18px; flex: 1; }
-.eng-scroll > header, .eng-panel h3 { margin: 22px 0 10px; font-size: 13px; }
+.eng-scroll > header, .eng-panel h3 { margin: 22px 0 10px; font-size: var(--lr-type-13); }
 .eng-panel :is(small, span, p) { color: var(--sub); }
 .eng-panel :is(.eng-warning, [role=alert]) { color: var(--warning); }
 .eng-tool, .eng-approval { background: var(--side); border-radius: var(--lr-radius-lg); border: 1px solid var(--line); padding: 12px; margin: 10px 0; }
 .eng-tool header { margin-bottom: 7px; }
 .eng-approval { border-color: var(--warning); }
 .eng-approval footer { justify-content: flex-end; }
-.eng-panel pre { margin: 8px 0; padding: 10px; border-radius: var(--lr-radius-md); background: var(--bg); font: 12px/1.6 Consolas, monospace; white-space: pre-wrap; overflow: auto; max-height: 34vh; }
+.eng-panel pre { margin: 8px 0; padding: 10px; border-radius: var(--lr-radius-md); background: var(--bg); font: var(--lr-type-12)/1.6 Consolas, monospace; white-space: pre-wrap; overflow: auto; max-height: 34vh; }
 .eng-panel .eng-add { color: var(--ready); }
 .eng-panel .eng-remove { color: var(--danger); }
 .eng-panel form { display: flex; gap: 6px; flex-wrap: wrap; }

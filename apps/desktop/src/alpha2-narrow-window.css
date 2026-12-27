@@ -86,7 +86,7 @@
   border-radius: var(--radius-sm);
   background: var(--inset);
   color: var(--sub);
-  font-size: 12.5px;
+  font-size: var(--lr-type-12-5);
   white-space: nowrap;
 }
 
@@ -305,7 +305,7 @@
 }
 
 /* The pending count is read at a glance; 11px is the floor of the shell. */
-.alpha2 .alpha2-inbox-badge { font-size: 11px; }
+.alpha2 .alpha2-inbox-badge { font-size: var(--lr-type-11); }
 
 /* One corner radius for the controls of the shell: the small radius of the
    scale, which the chips, the rows and Send already use. */
@@ -319,7 +319,7 @@
    themes. Meta text keeps the muted ink. Nothing is set below 11px. */
 
 .alpha2 :is(.alpha2-side-empty, .alpha2-drawer-empty, .alpha2-stream-empty) {
-  font-size: 12.5px;
+  font-size: var(--lr-type-12-5);
   line-height: 1.6;
   color: var(--sub);
 }
@@ -329,7 +329,7 @@
 }
 
 .alpha2 :is(.alpha2-drawer, .alpha2-palette) :is(.alpha2-risk-badge, .alpha2-activity-risk, .alpha2-activity-card-foot) {
-  font-size: 11px;
+  font-size: var(--lr-type-11);
 }
 
 /* Why a result is pending or a run failed is the message itself. */

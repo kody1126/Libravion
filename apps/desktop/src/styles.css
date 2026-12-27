@@ -33,9 +33,9 @@ button:disabled { opacity:.5; cursor:default }
 :focus-visible, .picker:focus-within { outline:2px solid var(--focus); outline-offset:2px }
 svg { flex-shrink:0; stroke-width:1.65 }
 svg.lucide:not([width="12"]):not([width="17"]) { width:15px; height:15px }
-code,kbd,footer:where(:not(.alpha2-agent-dock)) { font:12px/1.4 var(--mono); font-variant-numeric:tabular-nums }
+code,kbd,footer:where(:not(.alpha2-agent-dock)) { font:var(--lr-type-12)/1.4 var(--mono); font-variant-numeric:tabular-nums }
 kbd { padding:0 5px; border:1px solid var(--border); border-radius:var(--lr-radius-xs); white-space:nowrap }
-small,p { font-size:13px; color:var(--muted) }
+small,p { font-size:var(--lr-type-13); color:var(--muted) }
 /* Interactive surfaces read muted text as secondary. --lr-text-muted is 4.44:1 on
    the hover row and 4.06:1 on the selected row, both under WCAG AA, so any
    muted text inside a hovered or selected control uses the secondary
@@ -52,9 +52,9 @@ tr:hover small, tr:hover p,
 .task-row.selected small, .task-row.selected p,
 .profile-card.selected small, .profile-card.selected p { color:var(--lr-text-secondary) }
 strong,h2 { font-weight:600; color:var(--ink) }
-h1 { font-family:var(--lr-font-display); font-size:24px; line-height:1.35; letter-spacing:-.02em; overflow-wrap:anywhere }
-h2 { font-size:14px }
-h3 { margin:19px 8px 6px; color:var(--muted); font-size:12px; letter-spacing:.04em }
+h1 { font-family:var(--lr-font-display); font-size:var(--lr-type-24); line-height:1.35; letter-spacing:-.02em; overflow-wrap:anywhere }
+h2 { font-size:var(--lr-type-14) }
+h3 { margin:19px 8px 6px; color:var(--muted); font-size:var(--lr-type-12); letter-spacing:.04em }
 .between,.section-title { justify-content:space-between }
 .stack { display:grid; min-width:0; gap:2px }
 .stack > *, .tabs button span:not(.mark) { text-overflow:ellipsis; overflow:hidden; white-space:nowrap }
@@ -69,7 +69,7 @@ h3 { margin:19px 8px 6px; color:var(--muted); font-size:12px; letter-spacing:.04
 .app { --rail:238px; height:100dvh; display:grid; grid-template-columns:var(--rail) minmax(0,1fr); grid-template-rows:40px minmax(0,1fr) 26px }
 .app.collapsed { --rail:0px }
 header { grid-column:1/-1; display:flex; align-items:center; gap:8px; padding-right:12px; background:var(--bar); border-bottom:1px solid var(--line) }
-.brand { display:flex; gap:10px; align-items:center; width:var(--rail); padding:0 14px; height:100%; background:var(--side); border-right:1px solid var(--line); font-family:var(--lr-font-display); font-size:15px; font-weight:600; letter-spacing:-.02em }
+.brand { display:flex; gap:10px; align-items:center; width:var(--rail); padding:0 14px; height:100%; background:var(--side); border-right:1px solid var(--line); font-family:var(--lr-font-display); font-size:var(--lr-type-15); font-weight:600; letter-spacing:-.02em }
 .brand img { width:26px; height:26px; border:1px solid var(--border); border-radius:var(--lr-radius-sm); padding:4px }
 .brand code { margin-left:auto; color:var(--muted); padding:2px 6px; border:1px solid var(--line); border-radius:var(--lr-radius-sm) }
 .collapsed .brand { width:auto; background:none }
@@ -95,7 +95,7 @@ header { grid-column:1/-1; display:flex; align-items:center; gap:8px; padding-ri
 .side-bottom .stack { flex:1 }
 .side-bottom .outline { padding-block:9px }
 .side-bottom .outline > svg:first-child { color:var(--purple) }
-.side-bottom > :last-child small { margin-left:auto; font:12px var(--mono) }
+.side-bottom > :last-child small { margin-left:auto; font:var(--lr-type-12) var(--mono) }
 .scrim { display:none }
 .body { grid-column:2; grid-row:2; display:flex; flex-direction:column; min-height:0; min-width:0 }
 .tabs { height:36px; flex-shrink:0; background:var(--side); border-bottom:1px solid var(--line); display:flex; align-items:center; padding:0 10px; gap:6px; overflow:auto; scrollbar-width:none }
@@ -104,14 +104,14 @@ header { grid-column:1/-1; display:flex; align-items:center; gap:8px; padding-ri
 .tabs .active { box-shadow:inset 0 0 0 1px var(--border); background:var(--bg) }
 .tabs .active button { color:var(--ink) }
 .tabs span:not(.mark) { max-width:115px }
-.tabs small { margin-left:auto; font-size:12px }
+.tabs small { margin-left:auto; font-size:var(--lr-type-12) }
 main { flex:1; min-height:0; overflow:auto }
 footer:where(:not(.alpha2-agent-dock)) { grid-column:2; display:flex; gap:12px; align-items:center; padding:0 12px; background:var(--bar); border-top:1px solid var(--line); color:var(--muted); white-space:nowrap }
 footer:where(:not(.alpha2-agent-dock)) span:nth-child(3) { margin-left:auto }
 footer .badge { font-weight:bold; border-style:dashed }
-.badge,.mark { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; font-size:11.5px; line-height:17px; color:var(--sub); border:1px solid var(--line); background:var(--inset); border-radius:var(--lr-radius-sm); white-space:nowrap; padding:0 6px; gap:5px }
-.mark { width:24px; height:24px; font:bold 12px var(--mono); letter-spacing:-.06em; padding:0 }
-.tabs .mark,.picker .mark { width:16px; height:16px; font-size:10px }
+.badge,.mark { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; font-size:var(--lr-type-11-5); line-height:17px; color:var(--sub); border:1px solid var(--line); background:var(--inset); border-radius:var(--lr-radius-sm); white-space:nowrap; padding:0 6px; gap:5px }
+.mark { width:24px; height:24px; font:bold var(--lr-type-12) var(--mono); letter-spacing:-.06em; padding:0 }
+.tabs .mark,.picker .mark { width:16px; height:16px; font-size:var(--lr-type-10) }
 .blue { color:var(--cloud); background:var(--cloud-bg); border-color:var(--cloud-edge) }
 .teal { color:var(--green); background:var(--green-bg); border-color:var(--green-edge) }
 .neutral { color:var(--gray); background:var(--gray-bg); border-color:var(--gray-edge) }
@@ -124,7 +124,7 @@ footer .badge { font-weight:bold; border-style:dashed }
 .intro p { margin-top:5px; color:var(--sub) }
 .composer { border-color:var(--border); padding:14px 16px }
 .composer:focus-within { border-color:var(--focus) }
-.composer textarea { display:block; resize:none; width:100%; height:42px; padding:3px; outline:none; font-size:14px }
+.composer textarea { display:block; resize:none; width:100%; height:42px; padding:3px; outline:none; font-size:var(--lr-type-14) }
 ::placeholder { color:var(--muted); opacity:1 }
 .actions { border-top:1px solid var(--line); padding-top:10px; flex-wrap:wrap }
 .actions .primary { margin-left:auto }
@@ -151,7 +151,7 @@ footer .badge { font-weight:bold; border-style:dashed }
 .pending + .section-title { margin-top:14px }
 .compact { padding:9px 14px; color:var(--muted) }
 .compact .between { min-height:32px }
-.compact code { font-size:13px }
+.compact code { font-size:var(--lr-type-13) }
 .compact .verified { color:var(--green) }
 .compact .warning { background:none }
 .compact .unknown { border:0; border-bottom:1px dashed; color:var(--sub) }
@@ -162,13 +162,13 @@ footer .badge { font-weight:bold; border-style:dashed }
 .projects svg { color:var(--focus) }
 .tags { flex-wrap:wrap }
 .control { padding:16px 20px 28px }
-.control h1,.conversation h1 { font-size:20px }
+.control h1,.conversation h1 { font-size:var(--lr-type-20) }
 .page-heading { justify-content:flex-start; margin-bottom:14px }
 .page-heading button,.alert button { margin-left:auto }
-.alert { width:100%; padding:9px 12px; gap:12px; font-size:13px; white-space:normal; justify-content:flex-start }
+.alert { width:100%; padding:9px 12px; gap:12px; font-size:var(--lr-type-13); white-space:normal; justify-content:flex-start }
 .alert button,.alert strong { color:inherit; white-space:nowrap }
 .metrics button { gap:5px; color:var(--muted); padding:10px 13px }
-.metrics b { font-size:22px; color:var(--ink) }
+.metrics b { font-size:var(--lr-type-22); color:var(--ink) }
 .metrics small { font-weight:500 }
 .control-grid { margin-top:14px; display:grid; grid-template-columns:minmax(0,2fr) minmax(320px,1fr); gap:14px }
 .control-grid .panel { margin-bottom:12px; border-radius:var(--lr-radius-md) }
@@ -176,7 +176,7 @@ footer .badge { font-weight:bold; border-style:dashed }
 .control-grid .compact { border:none; margin:0 }
 table { width:100%; border-collapse:collapse; text-align:left }
 td,th { padding:8px 12px; color:var(--sub) }
-th { background:var(--bar); font-size:12px; font-weight:600 }
+th { background:var(--bar); font-size:var(--lr-type-12); font-weight:600 }
 td { border-top:1px solid var(--line) }
 td small,.agent-line small { display:block }
 tr:hover { background:var(--hover) }
@@ -191,7 +191,7 @@ dialog::backdrop { background:var(--lr-comp-scrim-bg) }
 .modal-body { display:grid; gap:16px; padding:clamp(12px,2.2vw,20px); grid-template-columns:minmax(0,1fr); min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain }
 .modal-body > * { min-width:0 }
 .modal-body > .between { position:sticky; top:0; z-index:var(--lr-z-sticky-header); padding:2px 0 6px; background:var(--panel) }
-.modal-body h2 { font-size:17px }
+.modal-body h2 { font-size:var(--lr-type-17) }
 .modal-body label { display:grid; gap:6px }
 .modal-body > button { justify-content:center; min-height:36px }
 dialog input,dialog select,dialog textarea,form input { border:1px solid var(--border); background:var(--bg); padding:8px 12px; border-radius:var(--lr-radius-sm); width:100% }
@@ -228,11 +228,11 @@ form .primary { min-height:37px }
 }
 @media(max-width:700px) {
   .control,.workspace,.conversation { padding:16px 12px }
-  .switch button { padding:3px 7px; font-size:12px }
+  .switch button { padding:3px 7px; font-size:var(--lr-type-12) }
   .switch button svg,.global-search kbd,footer:where(:not(.alpha2-agent-dock)) span:nth-child(2),.page-heading small,.actions .badge { display:none }
   .global-search { padding:5px }
   .intro,.alert { align-items:flex-start; flex-direction:column; gap:10px }
-  h1 { font-size:20px }
+  h1 { font-size:var(--lr-type-20) }
   .intro .outline { display:none }
   .home-grid aside { display:block }
   .home-grid .section-title { margin:12px 0 8px }
@@ -252,17 +252,17 @@ form .primary { min-height:37px }
 }
 @media(max-width:450px) {
   .brand,.collapsed .brand { display:none }
-  .switch button { padding:3px 5px; font-size:11px }
+  .switch button { padding:3px 5px; font-size:var(--lr-type-11) }
   .section-title { flex-wrap:wrap }
   .presets .between { gap:4px }
-  .presets .badge { padding:0 3px; font-size:10px }
+  .presets .badge { padding:0 3px; font-size:var(--lr-type-10) }
   .presets button { padding:10px 8px }
-  .presets small { font-size:11px }
-  .metrics b { font-size:17px }
+  .presets small { font-size:var(--lr-type-11) }
+  .metrics b { font-size:var(--lr-type-17) }
   .compact { padding:6px 8px }
-  .compact span,.compact code,footer:where(:not(.alpha2-agent-dock)) { font-size:11px }
+  .compact span,.compact code,footer:where(:not(.alpha2-agent-dock)) { font-size:var(--lr-type-11) }
   .agent-line { padding:8px; gap:6px }
-  .page-heading h1 { font-size:16px }
+  .page-heading h1 { font-size:var(--lr-type-16) }
   .control td:first-child,.control th:first-child { display:none }
   .control section .panel:nth-child(2) :is(td, th):first-child { display:table-cell }
   .control section .panel:nth-child(2) :is(td, th):nth-child(2) { display:none }
