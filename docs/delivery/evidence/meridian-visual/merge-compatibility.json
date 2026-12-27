@@ -1,56 +1,65 @@
 {
-  "schema": "libravion.merge-compatibility.v1",
-  "generatedAt": "2026-12-27T20:07:23Z",
-  "purpose": "Verify that this branch and Kody branch work together, in an independent worktree, without touching either branch.",
-  "inputs": {
-    "mine": "minimax/meridian-visual-adaptation-001",
-    "mineHead": "79f650cf0b218d22f6ab856ef99ac1ba6ebb1e93",
-    "kody": "kody1126/Libravion:collab/macos-personal-delivery-001",
-    "kodyHead": "1f0def67a4bcb18a814612e4665c9c057e0e041d",
-    "mergeBase": "a96aa91b6ac25ba6c38860958d84385b6aa65582"
+ "schema": "libravion.merge-compatibility.v2",
+ "purpose": "Verify that this branch and the Kody branch work together, in an independent worktree, without touching either branch.",
+ "inputs": {
+  "mine": "minimax/meridian-visual-adaptation-001",
+  "mineHead": "606d57833229dc49ab355731913931cbbdab710a",
+  "kody": "kody1126/Libravion:collab/macos-personal-delivery-001",
+  "kodyHead": "1f0def67a4bcb18a814612e4665c9c057e0e041d"
+ },
+ "merge": {
+  "tool": "git merge-tree --write-tree FETCH_HEAD HEAD",
+  "mergeTree": "813677e0047683164e692a725e6e8f68643a7dd5",
+  "mergeCommit": "5a6c523e9507383f6110b689a23b8646a9f1d57e",
+  "conflicts": 1,
+  "conflictingFiles": [
+   "apps/desktop/src/ProjectGitPanel.tsx"
+  ],
+  "resolution": "git checkout --theirs apps/desktop/src/ProjectGitPanel.tsx && node apps/desktop/scripts/ensure-focus-order.mjs",
+  "resolutionNote": "Kody added the worktree recovery to the same file, in the same region where this round declares the tab index of the buttons. Taking his version and declaring the missing places on the merged tree keeps both. The tool declared 66 controls in 60 files on the merged tree, among them the 38 buttons of his new src/workflow/ subtree, HumanTerminal.tsx and WorkflowPanel.tsx.",
+  "overlappingFiles": [
+   "apps/desktop/src/Desktop.tsx",
+   "apps/desktop/src/projectGit.css",
+   "apps/desktop/src/ProjectGitPanel.tsx",
+   "apps/desktop/src/AgentAccountCenter.tsx",
+   "apps/desktop/src/MacEnvironment.tsx",
+   "apps/desktop/src/ProjectFolderCard.tsx"
+  ],
+  "overlappingFilesNote": "Desktop.tsx, AgentAccountCenter.tsx, MacEnvironment.tsx and ProjectFolderCard.tsx merged by themselves. The only conflict is ProjectGitPanel.tsx."
+ },
+ "verification": {
+  "method": "Detached worktrees outside the working tree, each with the repository own node_modules by symlink. Neither branch is checked out or rewritten in place.",
+  "mineAlone": {
+   "tests": 580,
+   "pass": 580,
+   "fail": 0,
+   "typecheck": "pass",
+   "build": "pass"
   },
-  "merge": {
-    "tool": "git merge-tree --write-tree FETCH_HEAD HEAD",
-    "mergeTree": "5435103e6e21a09993d602ab4c412bfab2a2742c",
-    "mergeCommit": "6f07c928b040bb1b22a3f18fb299b818c152ecfd",
-    "conflicts": 0,
-    "overlappingFiles": [
-      "apps/desktop/src/Desktop.tsx",
-      "apps/desktop/src/projectGit.css"
-    ],
-    "overlappingFilesNote": "Kody Desktop.tsx adds workflowDestinations/dispatchWorkflow, which read the derived unified sessions. The semantics are unchanged. Kody projectGit.css sets font-size: 12px on .project-git .pg-recovery code, which trips the type-scale contract after the merge and has to become var(--lr-type-12). It is named in the PR and the issue."
+  "kodyAlone": {
+   "tests": 541,
+   "pass": 541,
+   "fail": 0,
+   "typecheck": "pass"
   },
-  "verification": {
-    "method": "Detached worktrees outside the working tree, each with the repository own node_modules by symlink. Neither branch is checked out or rewritten in place.",
-    "mineAlone": {
-      "tests": 568,
-      "pass": 568,
-      "fail": 0,
-      "typecheck": "pass",
-      "build": "pass"
-    },
-    "kodyAlone": {
-      "tests": 541,
-      "pass": 541,
-      "fail": 0,
-      "typecheck": "pass"
-    },
-    "merged": {
-      "tests": 606,
-      "pass": 606,
-      "fail": 0,
-      "typecheck": "pass",
-      "build": "pass"
-    },
-    "reading": "606 = this branch 568 plus the 38 tests Kody added on his branch. Every test on both sides passes on the merged tree; no test was skipped, removed or weakened.",
-    "verifiedAt": "79f650cf0b218d22f6ab856ef99ac1ba6ebb1e93 (the commit that makes the code block and the table of an answer reachable by the keyboard and that follows the content of a scroll surface). The commits after it change only the delivery document and the evidence files under docs/: `git diff --stat 79f650cf0b218d22f6ab856ef99ac1ba6ebb1e93..HEAD -- apps/desktop/src` is empty."
+  "merged": {
+   "tests": 618,
+   "pass": 618,
+   "fail": 0,
+   "typecheck": "pass",
+   "build": "pass"
   },
-  "reproduce": [
-    "git fetch --quiet https://github.com/kody1126/Libravion.git collab/macos-personal-delivery-001",
-    "git merge-tree --write-tree FETCH_HEAD HEAD",
-    "git commit-tree <merge-tree> -p HEAD -p FETCH_HEAD -m merge-check",
-    "git worktree add --detach /tmp/lv-merge-check <merge-commit>",
-    "ln -s <repository>/node_modules /tmp/lv-merge-check/node_modules",
-    "cd /tmp/lv-merge-check && npm test && npm run typecheck && npm run build"
-  ]
+  "reading": "618 = this branch 580 plus the 38 tests Kody added on his branch. Every test on both sides passes on the merged tree; no test was skipped, removed or weakened.",
+  "verifiedAt": "606d57833229dc49ab355731913931cbbdab710a, the head of this round."
+ },
+ "reproduce": [
+  "git fetch --quiet https://github.com/kody1126/Libravion.git collab/macos-personal-delivery-001",
+  "git merge-tree --write-tree FETCH_HEAD HEAD",
+  "git worktree add --detach /tmp/lv-merge-check HEAD",
+  "cd /tmp/lv-merge-check && git merge --no-commit --no-ff 1f0def67a4bcb18a814612e4665c9c057e0e041d",
+  "git checkout --theirs apps/desktop/src/ProjectGitPanel.tsx",
+  "node apps/desktop/scripts/ensure-focus-order.mjs",
+  "ln -s <repository>/node_modules /tmp/lv-merge-check/node_modules",
+  "cd /tmp/lv-merge-check && npm test && npm run typecheck && npm run build"
+ ]
 }
