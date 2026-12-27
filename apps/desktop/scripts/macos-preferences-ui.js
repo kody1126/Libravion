@@ -24,6 +24,15 @@
     const badRoute = await window.__TAURI_INTERNALS__.invoke('preferences_action', { destination: 'login' })
       .then(() => false, () => true)
     check('routes', badRoute)
+    for (const destination of ['enableStartup', 'sendAutomatically']) {
+      check('noSession', await window.__TAURI_INTERNALS__.invoke('preferences_action', { destination })
+        .then(() => false, () => true))
+    }
+    // Synthetic Finder launches have a fresh personal profile but no saved
+    // opt-in. Disabling twice must not toggle anything or open a dialog.
+    for (const destination of ['startupStatus', 'disableStartup', 'disableStartup', 'startupStatus']) {
+      check('staysOff', await window.__TAURI_INTERNALS__.invoke('preferences_action', { destination }) === false)
+    }
     for (let n = 0; n < 60 && document.documentElement.dataset.appearance !== 'dark'; n++) await sleep(40)
     check('firstTheme', document.documentElement.dataset.appearance === 'dark')
     for (const index of [0, 1, 2, 3, 0]) {
@@ -37,7 +46,16 @@
         tabs[index].getAttribute('aria-current') === 'page' && fit(one('.mac-preferences')) &&
         fit(one('main')) && all('nav button, section, .preferences-link').every(fit) &&
         document.documentElement.scrollWidth <= innerWidth + 1)
-      if (index === 3) check('keys', one('main').textContent.includes('⌘N') && one('main').textContent.includes('⌘,'))
+      if (index === 3) {
+        check('keys', one('main').textContent.includes('⌘N') && one('main').textContent.includes('⌘,'))
+        const options = all('[aria-label="发送快捷键"] button')
+        check('initialSendKey', options.length === 2 && options[0].getAttribute('aria-pressed') === 'true')
+        options[1].click()
+        for (let n = 0; n < 50 && options[1].getAttribute('aria-pressed') !== 'true'; n++) await sleep(40)
+        check('sendKey', options[1].getAttribute('aria-pressed') === 'true' &&
+          one('.preferences-shortcuts').textContent.includes('Enter 或 ⇧Enter') &&
+          !one('[role=alert]') && fit(one('main')))
+      }
     }
     const choices = all('.appearance-options button')
     check('options', choices.length === 3)

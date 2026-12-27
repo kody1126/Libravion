@@ -75,6 +75,7 @@
     await click('settings', () => label('设置'))
     await until('settingsRoundTrip', () => window.__prefCheck || one('.alpha2-settings'))
     expect('nativeOnly', window.__prefCheck === 'ready' && !one('.alpha2-settings') && !!one('.workbench-entry'))
+    await until('sendKeySynced', () => localStorage.getItem('libravion.composer.send') === 'modifier')
     await until('themeSynced', () => document.documentElement.dataset.appearance === 'light' &&
       localStorage.getItem('libravion.theme') === 'light')
     edit(one('.appearance-quick select'), 'system')

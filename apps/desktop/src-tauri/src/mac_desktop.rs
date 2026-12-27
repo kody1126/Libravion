@@ -375,26 +375,39 @@ pub(crate) fn startup_error(detail: &str) {
     dialog("无法安全打开 Libravion", detail, None);
 }
 
-fn preference() -> Result<()> {
+pub(crate) fn preference(allow_enable: bool) -> Result<()> {
     let profile = SESSION.get().ok_or("此操作仅适用于安装版的独立工作区。")?;
     let enabled = profile.approved();
-    if !enabled {
-        if !permits_chat() {
-            return Err("本次启动已限制连接，不能启用隔离聊天。".into());
-        }
-        native::inspect_mac_package()
-            .map_err(|_| "未通过官方 Codex 0.179.0 固定包检查。请先安装或修复受保护的独立包。")?;
+    // The secondary window may only revoke an existing preference. In
+    // particular a second click on stale UI must never re-enable anything.
+    if !enabled && !allow_enable {
+        return Ok(());
     }
+    let proof = if !enabled {
+        if !permits_chat() {
+            return Err("本次启动已限制连接。".into());
+        }
+        Some(native::inspect_mac_package()
+            .map_err(|_| "无法验证 Codex。请在「Agent 与账户」里选择或修复官方独立版。")?)
+    } else {
+        None
+    };
     let (title, detail, button) = if enabled {
         (
-            "下次启动时关闭 Codex 隔离聊天？",
-            "当前连接不会被中断。下次启动只查看本地记录，保留独立登录和历史。",
-            "下次关闭",
+            "停止在启动时自动连接 Codex？",
+            "本次连接不受影响，保留登录和会话记录。下次打开时可以手动连接。",
+            "关闭自动连接",
         )
     } else {
-        ("在这台 Mac 上启用 Codex 隔离聊天？", "下次打开时将连接已校验的官方 Codex，使用独立登录。不会读取已有 Codex 客户端的凭据，不自动发送消息。发送前仍需核对账号和额度。工具执行和终端继续关闭。", "下次启用")
+        ("允许启动时自动连接 Codex？", "下次打开时将连接已校验的官方 Codex，使用独立登录。不会读取已有 Codex 客户端的凭据，不自动发送消息。发送前仍需核对账号和额度。工具执行和终端继续关闭。", "下次启用")
     };
     if dialog(title, detail, Some(button)) {
+        if profile.approved() != enabled || proof.as_ref().is_some_and(|before| {
+            !allow_enable || !permits_chat()
+                || native::inspect_mac_package().ok().as_ref() != Some(before)
+        }) {
+            return Err("连接设置或安装已变化，请重新确认。".into());
+        }
         profile.save(!enabled)?;
         dialog(
             "偏好已保存",
@@ -495,8 +508,8 @@ pub(crate) fn install_menu(app: &tauri::App) -> tauri::Result<()> {
         "libra.b1" => {
             let window = app.get_webview_window("main");
             let _ = app.run_on_main_thread(move || {
-                if let Err(e) = preference() {
-                    dialog("无法更改 Codex 隔离聊天偏好", &e.to_string(), None);
+                if let Err(e) = preference(true) {
+                    dialog("无法更改 Codex 连接偏好", &e.to_string(), None);
                 } else if let Some(window) = window {
                     let _ =
                         window.eval("window.dispatchEvent(new Event('libravion:mac-preference'))");

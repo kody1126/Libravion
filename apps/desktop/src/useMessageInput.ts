@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
+import { useSendKey } from './sendKey'
 import {
   COMPOSER_MAX_LENGTH,
   composerPlatform,
@@ -23,6 +24,7 @@ export function useMessageInput(
   const [selecting, setSelecting] = useState(false)
   const [sending, setSending] = useState(false)
   const shortcutHint = {
+    sendKey: useSendKey(),
     id: useId(),
     platform: composerPlatform(globalThis.navigator?.platform),
     draft: value,

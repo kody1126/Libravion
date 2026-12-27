@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { resolveComposerShortcut } from '../src/composerShortcutModel.ts'
+import { composerShortcuts, resolveComposerShortcut } from '../src/composerShortcutModel.ts'
 import { React, closeComponentServer, loadDesktopModule } from './componentHarness.mjs'
 
 after(closeComponentServer)
@@ -17,6 +17,25 @@ test('Enter and native Shift+Enter work without guessing a platform', () => {
     assert.equal(press({ metaKey: true }, state), platform === 'macos' ? 'send' : 'ignore')
     assert.equal(press({ ctrlKey: true }, state), platform === 'windows' ? 'send' : 'ignore')
   }
+})
+
+test('modifier-only sending leaves plain Enter for multiline drafts and keeps IME and stale-event guards', () => {
+  for (const [platform, key] of [['macos','metaKey'], ['windows','ctrlKey']]) {
+    const state = { ...ready, platform, sendKey: 'modifier' }
+    const binding = composerShortcuts(state)
+    assert.deepEqual(binding.send.map(item => item.modifier), [key])
+    assert.equal(binding.newline.label, 'Enter')
+    assert.equal(press({}, state), 'newline')
+    assert.equal(press({ shiftKey: true }, state), 'newline')
+    assert.equal(press({ [key]: true }, state), 'send')
+    assert.equal(press({ [key]: true, repeat: true }, state), 'suppress')
+    assert.equal(press({ [key]: true, keyCode: 229 }, state), 'ignore')
+    assert.equal(press({ [key]: true, currentTarget: { value: '新输入' } }, state), 'suppress')
+    assert.equal(press({ [key]: true }, { ...state, draft: '  ' }), 'suppress')
+    assert.equal(press({}, { ...state, composing: true }), 'ignore')
+    assert.equal(press({ [key]: true }, { ...state, disabled: true }), 'ignore')
+  }
+  assert.equal(press({}, { ...ready, platform: 'unknown', sendKey: 'modifier' }), 'send')
 })
 
 test('composition latch, DOM and React IME signals always leave candidate selection untouched', () => {

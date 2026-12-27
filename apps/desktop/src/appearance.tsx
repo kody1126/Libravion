@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { currentSendKey, listenForSendKey } from './sendKey'
 import { Monitor, Moon, Sun } from 'lucide-react'
 import { useEffect, useLayoutEffect, useState } from 'react'
 
@@ -26,6 +27,7 @@ function readPreference(): Appearance {
 
 /** Persist the preference, never the current system resolution. */
 export function useAppearance() {
+  useLayoutEffect(listenForSendKey, [])
   const [mode, choose] = useState<Appearance>(readPreference)
   const [systemLight, setSystemLight] = useState(() => !!systemAppearance()?.matches)
   const light = mode === 'light' || (mode === 'system' && systemLight)
@@ -59,12 +61,12 @@ export function useAppearance() {
       if (localStorage.getItem(key) !== next) localStorage.setItem(key, next)
     } catch { /* memory only */ }
   }
-  function publish(theme: Appearance) {
-    if (nativeMac()) void invoke('sync_preferences_theme', { theme }).catch(() => {})
+  function publish(theme: Appearance, initial = false) {
+    if (nativeMac()) void invoke('sync_preferences_theme', { theme, ...(initial ? { sendKey: currentSendKey() } : {}) }).catch(() => {})
   }
   useLayoutEffect(() => {
     if (!nativeMac()) return
-    const reply = () => publish(mode)
+    const reply = () => publish(mode, true)
     window.addEventListener('libravion:read-theme', reply)
     return () => window.removeEventListener('libravion:read-theme', reply)
   }, [mode])
