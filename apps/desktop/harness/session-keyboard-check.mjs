@@ -73,6 +73,19 @@ const shotPath = argument('shot', '')
 // The key the arrow test presses. A code block scrolls sideways, the
 // conversation scrolls down.
 const arrowKey = argument('arrow', 'ArrowDown')
+// How often the arrow key is pressed. A short list stays inside the visible
+// box, so a surface that only scrolls past the fold needs more presses.
+const arrowPresses = Number(argument('arrow-presses', '5'))
+// A surface can be opened before the measurement, the way the native probe
+// does it, so both engines measure the same surface.
+const openEvent = argument('open', '')
+const expectSelector = argument('expect', '')
+// Focus a controller instead of the surface itself (the combobox pattern).
+const focusSelector = argument('focus', '')
+// A surface that only overflows with a lot of data can be constrained, so
+// its contract can be measured in the state the product is in when the data
+// is long.
+const forceOverflowSelector = argument('force-overflow', '')
 const ARROW_KEYS = {
   ArrowDown: { windows: 40, native: 125 },
   ArrowUp: { windows: 38, native: 126 },
@@ -247,8 +260,9 @@ const readFocus = () => evaluate(`(() => {
 const focusPane = selector => evaluate(`(() => {
   const el = document.querySelector(${JSON.stringify(selector)})
   if (!el) return null
+  const controller = ${focusSelector ? 'document.querySelector(' + JSON.stringify(focusSelector) + ')' : 'null'}
   const child = ${focusChild} ? el.querySelector('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])') : null
-  const target = child || el
+  const target = controller || child || el
   target.focus({ preventScroll: true })
   el.scrollTop = 0
   el.scrollLeft = 0
@@ -324,6 +338,40 @@ try {
     if (!ready) throw new Error('the page did not mount in time')
     await sleep(400)
 
+    // The surface under test is opened first, and the run refuses to go on
+    // when it did not mount: a walk on the wrong surface is not evidence.
+    let surfaceMounted = true
+    if (openEvent) {
+      await evaluate(`(() => { window.dispatchEvent(new Event(${JSON.stringify(openEvent)})); return true })()`)
+      if (expectSelector) {
+        surfaceMounted = false
+        for (let attempt = 0; attempt < 60 && !surfaceMounted; attempt += 1) {
+          surfaceMounted = await evaluate('!!document.querySelector(' + JSON.stringify(expectSelector) + ')').catch(() => false)
+          if (!surfaceMounted) await sleep(100)
+        }
+      }
+      if (!surfaceMounted) {
+        const missing = new Error('the surface did not mount: ' + expectSelector)
+        missing.code = 'SURFACE_MISSING'
+        throw missing
+      }
+      await sleep(400)
+    }
+
+    if (forceOverflowSelector) {
+      // A surface that only overflows with a lot of data can be measured by
+      // constraining it, so the contract can be checked in the state the
+      // product is in when the data is long.
+      await evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(forceOverflowSelector)})
+        if (!el) return false
+        el.style.maxHeight = '120px'
+        el.style.overflowY = 'auto'
+        return true
+      })()`)
+      await sleep(700)
+    }
+
     if (widenSelector) {
       // The surface is made to overflow on purpose, so its focus contract can
       // be measured even when the fixture fits.
@@ -339,7 +387,9 @@ try {
 
     // The walk starts from a clean slate: whatever held the focus is released
     // first, so the order that follows is the order the Tab key produces.
-    await releaseFocus()
+    // A surface with a controller keeps that focus, so both engines start
+    // the walk from the same place.
+    if (focusSelector) { await focusPane(paneSelector) } else { await releaseFocus() }
 
     const stops = []
     const panesReached = []
@@ -361,7 +411,7 @@ try {
     const before = await focusPane(arrow.selector)
     if (before && before.scrollable) {
       const key = ARROW_KEYS[arrowKey] || ARROW_KEYS.ArrowDown
-      for (let press = 0; press < 5; press += 1) {
+      for (let press = 0; press < arrowPresses; press += 1) {
         await call('Input.dispatchKeyEvent', { type: 'keyDown', key: arrowKey, code: arrowKey, windowsVirtualKeyCode: key.windows, nativeVirtualKeyCode: key.native })
         await call('Input.dispatchKeyEvent', { type: 'keyUp', key: arrowKey, code: arrowKey, windowsVirtualKeyCode: key.windows, nativeVirtualKeyCode: key.native })
         await sleep(60)
@@ -429,6 +479,18 @@ try {
       tabOrder: { presses: result.tabOrder.presses, panesReached },
       arrowScroll: { moved: arrow.moved, before: before?.scrollTop ?? null, after: arrow.after?.scrollTop ?? null },
     }))
+  }
+} catch (error) {
+  // A surface that did not mount is a finding of its own: the run says so
+  // and stops, instead of walking a page that is not the one under test.
+  if (error && error.code === 'SURFACE_MISSING') {
+    const result = { schema: 'libravion.session-keyboard.v1', mode: 'app', url, engine: 'Chromium headless',
+      surface: { expected: expectSelector, mounted: false } }
+    if (outPath) writeFileSync(outPath, JSON.stringify(result, null, 1) + '\n')
+    console.error(String(error.message || error))
+    process.exitCode = 4
+  } else {
+    throw error
   }
 } finally {
   ws.close()

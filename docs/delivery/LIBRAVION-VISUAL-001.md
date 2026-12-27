@@ -598,6 +598,8 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 
 审计覆盖 **5 个状态**（真实外壳的首页、会话、带溢出代码块的会话，离屏夹具的会话与项目），跑在**浏览器引擎**里，每个状态 3–9 个滚动容器。
 
+（审计后来扩到 **13 个状态**，并给每个状态加了「必须真的挂载」的门禁，见 §10.15.3。本节下面这句结论**只覆盖当时的 5 个状态、浏览器引擎**。）
+
 **结论（限定在这 5 个状态、浏览器引擎）**：除代码块外，外壳里没有到不了的滚动面。
 
 两条限定必须说清楚：
@@ -638,3 +640,102 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 - 与 Kody 分支合并 **606 / 606**（合并提交 `6f07c928b040bb1b22a3f18fb299b818c152ecfd`，merge tree `5435103e6e21a09993d602ab4c412bfab2a2742c`，冲突 0；在 `79f650c` 上复跑）
 
 证据：`docs/delivery/evidence/meridian-visual/scroll-surface-keyboard.json`、`session-keyboard-webkit.json`、`session-keyboard-chromium.json`。
+
+## 10.15 工作台页与额度对话框：原生引擎里键盘到不了的两个滚动面（本轮新增）
+
+### 10.15.1 问题
+
+上一轮（§10.14）的滚动面审计只覆盖 **5 个状态**，而且**只跑浏览器引擎**。本轮把审计扩到 **13 个状态**，给每个状态加了「必须真的挂载」的门禁，并在原生 WKWebView 里实测这些面。
+
+实测下来，原生引擎里**有两个滚动面键盘完全到不了**：
+
+1. **工作区页 `main.alpha2-content`**——它承载账户面板、诊断面板、软件更新、本机资源、主账户这些页。原生 Tab 走查里它**一次都没停过**：账户页的停靠点只有侧栏、主题下拉和 body，诊断页多出几个折叠项，但工作区页自己始终不在顺序里。页面有 2021 px / 5523 px 的内容而窗口只有 711 px，**用户用键盘读不到折叠以下**。
+2. **额度对话框的正文 `.quota-body`**——原生 Tab 走查里整个对话框只有两个停靠点：body 和 dialog 本身，额度列表一行都到不了。
+
+原因不是「忘了写 tabindex」这么简单，而是下面这条平台规则。
+
+### 10.15.2 原生引擎的 Tab 规则（实测，不是推断）
+
+用真实按键在 WKWebView 里走查五个面（会话、账户页、诊断页、额度对话框、会话搜索），记录焦点真正停在谁身上：
+
+| 停靠点 | 原生 WKWebView | Chromium |
+| --- | --- | --- |
+| `textarea` / `select` / `summary` | **在顺序里** | 在顺序里 |
+| 带 `tabindex="0"` 的元素 | **在顺序里** | 在顺序里 |
+| `button` | **不在顺序里** | 在顺序里 |
+
+五个面里出现的停靠点只有表单控件和带 `tabindex` 的元素，**按钮一次都没出现过**。会话搜索浮层里的「关闭搜索」按钮也一样到不了（Chromium 里可以）。
+
+这条规则解释了本轮的两个缺陷：那两个面里能聚焦的东西**全是按钮**，所以它们在原生引擎里等于不存在。
+
+三点必须说清楚：
+
+- 这是 macOS 的**平台行为**（系统「全键盘访问 / Keyboard Navigation」关闭时的 WKWebView 行为）。本机 SDK 的 WebKit 头文件只暴露了 `tabFocusesLinks`，**没有**能打开这个设置的公开接口；应用外壳是 Tauri，网页层改不了它。
+- **链接没有实测**（走查里没有链接），所以不对链接作任何断言。
+- 上轮归档的原生走查其实已经写着这件事，只是当时没有连起来看：会话页的停靠点是 `summary`、`textarea`、`select`、`body` 和两个带 tabindex 的面板，**同样一个按钮都没有**。这轮把这条规则命名、并用它解释了新的两个缺陷。
+
+### 10.15.3 审计扩到 13 个状态（浏览器引擎）
+
+`harness/scroll-container-audit.mjs` 的改动：
+
+- **挂载门禁**：每个状态声明自己要量的面（`expect`）和打开它的方式（`prepare`，用的都是外壳自己已经在监听的事件）。面没挂载就记 `mounted: false`，不算「通过」——审计报告的是走查过的面，不是走过场的面。
+- **作用域**：模态浮层（搜索、额度）会把 Tab 关在自己里面，所以这些状态只清点浮层内部的滚动面。
+- **判定收紧**：「有可聚焦后代」只数**可见、未 inert、未 disabled** 的后代（原来连隐藏节点都算）。
+- **三种机制**分开记：`tab-stop`（Tab 停在它身上）、`focusable-children`（里面有能 Tab 进去的孩子）、`aria-controller`（由一个可聚焦的控制器通过 `aria-controls` 驱动，例如 combobox）。
+
+结果：**13 个状态全部挂载，0 个到不了的滚动面**。
+
+但必须记下来：**这个审计在浏览器引擎里并没有报出本轮这两个缺陷**——在 Chromium 里这两个面都有可聚焦后代，判据「有可聚焦后代」成立，所以审计认为它们可达。**缺陷是原生探针发现的**，不是审计发现的。审计覆盖 13 个状态，缺陷来自另一个工具，两者都要说。
+
+### 10.15.4 改法
+
+- `src/useOverflowFocus.ts` 增加 `overflowsVertically`（同样的 1px 容差）、`pageScrollProps`（滚动时 `tabIndex=0`，不滚动时保持原来的 `-1`，名称一直给）和 `useVerticalOverflow`（用 ResizeObserver 跟着内容长变，用 MutationObserver 跟上后到的子节点）。
+- **工作区页**：`main.alpha2-content` 在**真的滚动时**才变成 Tab 停靠点，名称「工作区内容」。会话页里它不滚动，所以**不增加停靠点**（实测停靠点仍是 42 个，与上轮一致）。
+- **额度正文**：`.quota-body` 拿到 `role="region"` 与名称「额度明细」，溢出时 `tabIndex=0`。
+- 两个面都补上画在内缘的焦点环（外缘会被面板裁掉）。
+
+### 10.15.5 取证
+
+| 项目 | 改前 | 改后 |
+| --- | --- | --- |
+| 原生·账户页 Tab 走查 | `side-scroll → select → body → side-scroll` | `side-scroll → select → **工作区内容** → body → side-scroll` |
+| 原生·诊断页 Tab 走查 | `select → summary×7 → body → side-scroll → select` | `side-scroll → select → **工作区内容** → select → summary×7 → body → side-scroll` |
+| 原生·额度对话框 Tab 走查 | `body → dialog → body` | `dialog → **额度明细** → body → dialog` |
+| 原生·方向键 | 两个面都滚不动 | 工作区页与额度正文都**滚得动**（`arrowMoved: true`） |
+| 浏览器·账户页 / 额度 | 靠「有可聚焦后代」判为可达 | 都是**带名字的停靠点**（工作区内容 / 额度明细） |
+| 会话页停靠点 | 42 | **42**（工作区页在会话里不滚动，不加停靠点） |
+
+额度正文在夹具里**不溢出**（只有少数几个 Agent），所以它的契约是**把正文压到 120 px 强制溢出**之后量的：原生停靠点 `dialog → 额度明细 → body → dialog`，浏览器停靠点 `quota-body`（名称「额度明细」），方向键都滚得动。
+
+### 10.15.6 会话搜索浮层：滚动由 combobox 带动（两引擎同一个数）
+
+搜索结果列表是 `role="listbox"`，由输入框的 `aria-activedescendant` 驱动——它**不应该**进 Tab 顺序，滚动靠输入框的方向键。
+
+实测（60 条会话，列表 2283 px / 视口 360 px）：
+
+| | 浏览器 | 原生 |
+| --- | --- | --- |
+| ArrowDown ×12 | scrollTop 0 → **382** | scrollTop 0 → **382** |
+| ArrowUp ×12 | 382 → **0** | 382 → **0** |
+| 列表在 Tab 顺序里 | **在**（引擎默认：没有可聚焦后代的滚动容器会自己进顺序） | **不在** |
+
+前 5 次 ArrowDown 停在 0 不动，是因为前几行还在 360 px 的视口里（`scrollIntoView` 用的是 `block: 'nearest'`），第 6 次起列表才开始滚。两个引擎**滚动量完全相同**，说明这条路径在原生里也是好的。
+
+### 10.15.7 新增契约
+
+`test/scroll-surface-workspace.test.mjs`（6 条）：溢出判定规则（1px 容差）；滚动时带焦点与名称；不滚动时保持原来的焦点目标；工作区页接上这份契约；额度正文接上这份契约并是独立区域；两个面的焦点环都画在内缘。
+
+**改动前的代码上，这 6 条全部失败**（实测 6 / 6 失败，改后 6 / 6 通过）。
+
+### 10.15.8 复验
+
+- `npm run typecheck` 通过 · `npm run build` 通过 · `npm test` **574 / 574**（上轮 568，本轮 +6）
+- 像素不变：浏览器会话页与长对话矩阵 **12 / 12** 逐字节一致；原生 21 张截图逐字节一致；窄窗口矩阵 **0 / 87** 失败
+- 会话页停靠点 **42**，与上轮一致（工作区页在会话里不滚动）
+- 与 Kody 分支合并见 §10.15.9
+
+### 10.15.9 与 Kody 分支
+
+Kody 的远端仍是 `1f0def67a4bcb18a814612e4665c9c057e0e041d`（本轮没有新提交）。本轮改动的文件与他的重叠面仍是 0：上轮点名的是 `Desktop.tsx` 与 `projectGit.css`，本轮改的是 `Alpha2App.tsx`、`QuotaCenter.tsx`、`useOverflowFocus.ts`、`alpha2.css`、`quota.css`，其中 `alpha2.css` / `quota.css` 与他那一轮没有交集。
+
+证据：`docs/delivery/evidence/meridian-visual/scroll-surface-workspace.json`。

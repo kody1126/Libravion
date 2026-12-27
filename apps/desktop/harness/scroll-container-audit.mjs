@@ -10,8 +10,21 @@
 //   - the Tab key is pressed until the focus comes back to where it started,
 //   - every stop is matched against the marked containers.
 //
-// A container is reachable when the Tab key stops on it, or when it holds
-// focusable children the user can tab into.
+// A container is reachable when one of three mechanisms holds:
+//   - tab-stop: the Tab key stops on the container itself,
+//   - focusable-children: it holds children the user can really tab into
+//     (visible, not inert, not disabled),
+//   - aria-controller: a focusable controller owns it through aria-controls,
+//     which is the combobox pattern. That mechanism is only claimed by the
+//     wiring; whether the controller really scrolls the container is measured
+//     separately, by the keyboard probe.
+//
+// Every state names the surface it means to open, and the walk refuses to
+// report on a surface that did not mount:
+//   - prepare opens the surface (an event the shell already listens for),
+//   - expect must be on the page before the walk starts,
+//   - scope limits the inventory to one overlay, because a modal keeps the
+//     Tab key inside itself and the rest of the page is not reachable then.
 //
 //   node harness/scroll-container-audit.mjs --out <dir>
 //   LIBRAVION_CHECK_BROWSER=<chrome> node harness/scroll-container-audit.mjs --out <dir>
@@ -50,14 +63,80 @@ if (!browserPath) {
   process.exit(2)
 }
 
-// The states the user actually reaches.
+const openEvent = name => "window.dispatchEvent(new Event('" + name + "'))"
+
+// A long session list, so the lists of the shell really overflow. The
+// harness grows the list of the host store; the visual matrix does not use
+// this parameter, so the delivered pixels stay reproducible.
+const MANY = 'perf=60'
+
+// The states the user actually reaches. The shell answers the first five
+// states without a click; every other state opens the surface it audits.
 const STATES = [
-  { name: 'shell-home', path: '/harness/index.html' },
-  { name: 'shell-session', path: '/harness/index.html?view=session&turns=40' },
+  { name: 'shell-home', path: '/harness/index.html', expect: '.alpha2' },
+  { name: 'shell-session', path: '/harness/index.html?view=session&turns=40', expect: '.alpha2-stream' },
   // An answer with a code block and a table that overflow their own box.
-  { name: 'shell-session-wide', path: '/harness/index.html?view=session&code=1' },
-  { name: 'fixture-session', path: '/harness/narrow-window.html?view=session&drawer=open' },
-  { name: 'fixture-project', path: '/harness/narrow-window.html?view=project&drawer=open' },
+  { name: 'shell-session-wide', path: '/harness/index.html?view=session&code=1', expect: '.lr-md-pre' },
+  { name: 'fixture-session', path: '/harness/narrow-window.html?view=session&drawer=open', expect: '.alpha2-stream' },
+  { name: 'fixture-project', path: '/harness/narrow-window.html?view=project&drawer=open', expect: '.alpha2-project' },
+  {
+    name: 'shell-resources',
+    path: '/harness/index.html?' + MANY,
+    prepare: openEvent('libravion:open-resources'),
+    expect: 'section.local-resources',
+    note: '本地资源库',
+  },
+  {
+    name: 'shell-identity',
+    path: '/harness/index.html?' + MANY,
+    prepare: openEvent('libravion:open-identity'),
+    expect: 'section.identity-page',
+    note: '主账户页',
+  },
+  {
+    name: 'shell-diagnostics',
+    path: '/harness/index.html?' + MANY,
+    prepare: openEvent('libravion:open-diagnostics'),
+    expect: '.diagnostic-commands',
+    note: '开发者诊断',
+  },
+  {
+    name: 'shell-updates',
+    path: '/harness/index.html?' + MANY,
+    prepare: openEvent('libravion:open-updates'),
+    expect: '.software-update-settings-card',
+    note: '软件更新',
+  },
+  {
+    name: 'shell-agents',
+    path: '/harness/index.html?' + MANY,
+    prepare: openEvent('libravion:open-agent-settings'),
+    expect: 'section.agent-account',
+    note: 'Agent 与账户（浏览器外壳下落在设置页的 agents 标签）',
+  },
+  {
+    name: 'shell-search',
+    path: '/harness/index.html?' + MANY,
+    prepare: openEvent('libravion:open-search'),
+    expect: 'dialog.session-search[open]',
+    scope: 'dialog.session-search',
+    note: '会话搜索浮层（模态，Tab 被留在浮层内）',
+  },
+  {
+    name: 'shell-quota',
+    path: '/harness/index.html?' + MANY,
+    prepare: openEvent('libravion:open-quota'),
+    expect: 'dialog.quota-dialog[open]',
+    scope: 'dialog.quota-dialog',
+    note: '额度中心（模态）',
+  },
+  {
+    name: 'shell-activity',
+    path: '/harness/index.html?view=session&turns=40&' + MANY,
+    prepare: "(() => { const b = document.querySelector('button.alpha2-activity-pill'); if (!b) return false; b.click(); return true })()",
+    expect: 'aside.alpha2-drawer',
+    note: '全局 Agent 活动抽屉',
+  },
 ]
 
 const MARK = 'data-lv-scroll-audit'
@@ -123,12 +202,23 @@ const evaluate = async expression => {
 }
 
 // Every element the engine treats as a scroll container, marked with a number
-// the walk can read back.
-const markScript = `(() => {
+// the walk can read back. A scoped state only looks inside its overlay.
+const markScript = scope => `(() => {
   document.querySelectorAll('[' + ${JSON.stringify(MARK)} + ']').forEach(el => el.removeAttribute(${JSON.stringify(MARK)}))
+  const root = ${scope ? "document.querySelector(" + JSON.stringify(scope) + ")" : "document"}
+  if (!root) return { missingScope: true, containers: [] }
+  const focusable = node => {
+    if (node.tabIndex < 0) return false
+    if (node.hasAttribute('inert') || node.closest('[inert]')) return false
+    if (node.getAttribute('aria-hidden') === 'true') return false
+    if (typeof node.disabled === 'boolean' && node.disabled) return false
+    const style = getComputedStyle(node)
+    if (style.display === 'none' || style.visibility === 'hidden') return false
+    return node.getClientRects().length > 0
+  }
   const found = []
   let index = 0
-  for (const el of document.querySelectorAll('body *')) {
+  for (const el of root.querySelectorAll('*')) {
     const style = getComputedStyle(el)
     const scrolls = style.overflowX === 'auto' || style.overflowX === 'scroll' ||
       style.overflowY === 'auto' || style.overflowY === 'scroll'
@@ -137,11 +227,15 @@ const markScript = `(() => {
     if (el.getClientRects().length === 0) continue
     index += 1
     el.setAttribute(${JSON.stringify(MARK)}, String(index))
-    const descendants = [...el.querySelectorAll('*')].filter(child => child.tabIndex >= 0)
+    const descendants = [...el.querySelectorAll('*')].filter(focusable)
+    const controllers = el.id
+      ? [...document.querySelectorAll('[aria-controls]')].filter(node => node.getAttribute('aria-controls') === el.id)
+      : []
+    const focusableControllers = controllers.filter(focusable)
     found.push({
       index,
       tag: el.tagName.toLowerCase(),
-      cls: (typeof el.className === 'string' ? el.className : '').split(/\\s+/).filter(Boolean).slice(0, 3).join('.'),
+      cls: (typeof el.className === 'string' ? el.className : '').split(/\s+/).filter(Boolean).slice(0, 3).join('.'),
       id: el.id || null,
       scrollable: el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1,
       scrollHeight: el.scrollHeight,
@@ -152,11 +246,17 @@ const markScript = `(() => {
       focusableDescendants: descendants.length,
       focusableDescendantSample: descendants.slice(0, 3).map(child => {
         const cls = typeof child.className === 'string' ? child.className : ''
-        return child.tagName.toLowerCase() + '.' + cls.split(/\\s+/).slice(0, 2).join('.')
+        return child.tagName.toLowerCase() + '.' + cls.split(/\s+/).slice(0, 2).join('.')
+      }),
+      controllers: controllers.length,
+      focusableControllers: focusableControllers.length,
+      controllerSample: focusableControllers.slice(0, 2).map(node => {
+        const cls = typeof node.className === 'string' ? node.className : ''
+        return node.tagName.toLowerCase() + '.' + cls.split(/\s+/).slice(0, 2).join('.')
       }),
     })
   }
-  return found
+  return { missingScope: false, containers: found }
 })()`
 
 // The walk: every stop is matched against the marked containers.
@@ -169,11 +269,12 @@ const walkScript = `(() => {
   return {
     key: 'e' + store.ids.get(el),
     marked: el.getAttribute(${JSON.stringify(MARK)}),
-    cls: cls.split(/\\s+/).slice(0, 3).join('.'),
+    cls: cls.split(/\s+/).slice(0, 3).join('.'),
   }
 })()`
 
 const results = []
+const unmounted = []
 try {
   await call('Page.enable')
   await call('Runtime.enable')
@@ -191,9 +292,38 @@ try {
       if (!ready) await sleep(100)
     }
     if (!ready) throw new Error('the page did not mount: ' + state.name)
+
+    if (state.prepare) {
+      await evaluate('(() => { ' + state.prepare + ' ; return true })()').catch(() => false)
+    }
+
+    // The surface must be on the page before the walk means anything.
+    let mounted = false
+    for (let attempt = 0; attempt < 60 && !mounted; attempt += 1) {
+      mounted = await evaluate('!!document.querySelector(' + JSON.stringify(state.expect) + ')').catch(() => false)
+      if (!mounted) await sleep(100)
+    }
+    if (!mounted) {
+      unmounted.push({ name: state.name, expect: state.expect, note: state.note ?? null })
+      process.stdout.write('MISS ' + state.name + ' expected ' + state.expect + '\n')
+      results.push({
+        name: state.name,
+        path: state.path,
+        note: state.note ?? null,
+        mounted: false,
+        expect: state.expect,
+        scope: state.scope ?? null,
+        containers: [],
+        problems: [],
+        tabPresses: 0,
+      })
+      continue
+    }
     await sleep(500)
 
-    const containers = await evaluate(markScript)
+    const marked = await evaluate(markScript(state.scope ?? null))
+    if (marked.missingScope) throw new Error('the scope of ' + state.name + ' is not on the page: ' + state.scope)
+    const containers = marked.containers
 
     // The focus is released first, so the order that follows is the order the
     // Tab key produces.
@@ -226,17 +356,26 @@ try {
       return true
     })()`)
 
-    const rows = containers.map(container => ({
-      ...container,
-      inTabOrder: reached.includes(String(container.index)),
-      // A container the user can scroll with the keyboard is one the Tab key
-      // stops on, or one that holds children the user can tab into.
-      keyboardReachable: reached.includes(String(container.index)) || container.focusableDescendants > 0,
-    }))
+    const rows = containers.map(container => {
+      const mechanism = reached.includes(String(container.index)) ? 'tab-stop'
+        : container.focusableDescendants > 0 ? 'focusable-children'
+        : container.focusableControllers > 0 ? 'aria-controller'
+        : null
+      return {
+        ...container,
+        inTabOrder: reached.includes(String(container.index)),
+        mechanism,
+        keyboardReachable: mechanism !== null,
+      }
+    })
     const problems = rows.filter(row => row.scrollable && !row.keyboardReachable)
     results.push({
       name: state.name,
       path: state.path,
+      note: state.note ?? null,
+      mounted: true,
+      expect: state.expect,
+      scope: state.scope ?? null,
       containers: rows,
       problems,
       tabPresses: stops.length,
@@ -245,6 +384,9 @@ try {
     for (const problem of problems) {
       process.stdout.write(`       ! ${problem.tag}.${problem.cls} tabIndex=${problem.tabIndex} role=${problem.role} label=${problem.label}\n`)
     }
+    for (const row of rows.filter(item => item.scrollable && item.mechanism === 'aria-controller')) {
+      process.stdout.write(`       ~ ${row.tag}.${row.cls} is driven by ${row.controllerSample.join(', ')}\n`)
+    }
   }
 
   mkdirSync(outDir, { recursive: true })
@@ -252,10 +394,25 @@ try {
     schema: 'libravion.scroll-container-audit.v1',
     engine: 'Chromium headless',
     probe: 'apps/desktop/harness/scroll-container-audit.mjs',
+    mechanisms: {
+      'tab-stop': 'the Tab key stops on the container',
+      'focusable-children': 'the container holds children the user can tab into',
+      'aria-controller': 'a focusable controller owns the container through aria-controls',
+    },
+    coverage: {
+      states: STATES.length,
+      mounted: results.filter(row => row.mounted).length,
+      unmounted: unmounted.length,
+      engine: '浏览器引擎（Chromium headless）。原生 WKWebView 未跑本审计，原生缺口由 webkit-keyboard.swift 单独发现。',
+    },
+    unmounted,
     states: results,
   }, null, 1) + '\n')
   const total = results.reduce((sum, state) => sum + state.problems.length, 0)
-  console.log('SCROLL_AUDIT states=' + results.length + ' unreachable=' + total + ' out=' + outDir)
+  console.log('SCROLL_AUDIT states=' + results.length + ' unmounted=' + unmounted.length + ' unreachable=' + total + ' out=' + outDir)
+  if (unmounted.length) {
+    for (const row of unmounted) console.log('       ! ' + row.name + ' did not mount (' + row.expect + ')')
+  }
 } finally {
   ws.close()
   child.kill()

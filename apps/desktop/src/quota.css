@@ -72,6 +72,10 @@ dialog.quota-dialog {
   overscroll-behavior: contain;
 }
 
+/* The body of the dialog is a scroll surface: its ring is drawn inside, so
+   the dialog cannot cut it. */
+.quota-body:focus-visible { outline-offset: -2px; }
+
 .quota-agents {
   position: sticky;
   top: 0;

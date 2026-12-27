@@ -7,6 +7,16 @@
 // page reports afterwards. It needs no screen recording permission: the
 // window is transparent and the page is measured, not photographed.
 //
+// A surface can be opened before the measurement (--open dispatches an event
+// the shell already listens for) and the measurement refuses to run on a
+// surface that did not mount (--expect).
+//
+// The surface under test can also be driven by a controller instead of by
+// its own key handler: --focus names the element that takes the focus, and
+// the pane is still the element whose scroll position is read. That is the
+// combobox pattern of the session search: the input owns the focus, the
+// result list is what scrolls.
+//
 //   swiftc -O harness/webkit-keyboard.swift -o /tmp/webkit-keyboard
 //   /tmp/webkit-keyboard --url http://127.0.0.1:5173/harness/index.html?view=session --out /tmp/kb-native.json
 
@@ -16,15 +26,19 @@ import WebKit
 let focusPaneScript = """
 (() => {
   const el = document.querySelector('__PANE__')
-  if (!el) return JSON.stringify({ error: 'no conversation pane' })
+  if (!el) return JSON.stringify({ error: 'no pane' })
   const child = __FOCUS_CHILD__ ? el.querySelector('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])') : null
-  const target = child || el
+  const controller = __FOCUS_EXPR__
+  const target = controller || child || el
   target.focus({ preventScroll: true })
-  el.scrollTop = 400
+  el.scrollTop = __SCROLL_START__
   el.scrollLeft = 0
   const descendants = [...el.querySelectorAll('*')].filter(child => child.tabIndex >= 0)
+  const cls = typeof target.className === 'string' ? target.className : ''
   return JSON.stringify({
-    focused: document.activeElement === el,
+    focused: document.activeElement === target,
+    focusIsPane: document.activeElement === el,
+    focusClass: target.tagName.toLowerCase() + '.' + cls.split(/\\s+/).slice(0, 2).join('.'),
     tabIndex: el.tabIndex,
     role: el.getAttribute('role'),
     label: el.getAttribute('aria-label'),
@@ -58,9 +72,8 @@ let focusScript = """
   if (!el) return 'none'
   if (el === document.body) return 'body'
   const cls = typeof el.className === 'string' ? el.className : ''
-  const pane = ['.alpha2-stream', '.alpha2-side-scroll', '.alpha2-drawer-body']
-    .find(selector => el.matches(selector))
-  return (pane ? 'PANE:' : '') + el.tagName.toLowerCase() + '.' + cls.split(/\\s+/).slice(0, 2).join('.')
+  const pane = el.matches('__PANE__') ? 'PANE:' : ''
+  return pane + el.tagName.toLowerCase() + '.' + cls.split(/\\s+/).slice(0, 2).join('.')
 })()
 """
 
@@ -68,6 +81,10 @@ let focusScript = """
 // else is visible instead of guessed.
 let installLogger = """
 (() => {
+  window.__libravionErrors = []
+  window.addEventListener('error', event => {
+    window.__libravionErrors.push(String(event.message || event.error || 'error'))
+  })
   window.__libravionKeys = []
   document.addEventListener('keydown', event => {
     window.__libravionKeys.push({
@@ -87,7 +104,18 @@ let keysScript = """
 let panesScript = """
 (() => {
   const out = {}
-  for (const [name, selector] of [['conversation', '.alpha2-stream'], ['rail', '.alpha2-side-scroll'], ['activity', '.alpha2-drawer-body']]) {
+  const search = document.querySelector('dialog.session-search')
+  const quota = document.querySelector('dialog.quota-dialog')
+  out.dialogs = {
+    searchPresent: !!search,
+    searchOpenAttr: search ? search.hasAttribute('open') : null,
+    searchOpenProp: search ? search.open : null,
+    searchModal: search ? search.matches(':modal') : null,
+    quotaPresent: !!quota,
+    quotaOpenAttr: quota ? quota.hasAttribute('open') : null,
+    errors: window.__libravionErrors || [],
+  }
+  for (const [name, selector] of [['conversation', '.alpha2-stream'], ['rail', '.alpha2-side-scroll'], ['activity', '.alpha2-drawer-body'], ['search', '.session-search-list'], ['quota', '.quota-body'], ['content', 'main.alpha2-content']]) {
     const el = document.querySelector(selector)
     if (!el) { out[name] = null; continue }
     out[name] = {
@@ -95,9 +123,20 @@ let panesScript = """
       role: el.getAttribute('role'),
       label: el.getAttribute('aria-label'),
       scrollable: el.scrollHeight > el.clientHeight + 1,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
     }
   }
   return JSON.stringify(out)
+})()
+"""
+
+// The surface that the run means to measure: it is opened, and then it has
+// to be on the page.
+let openScript = """
+(() => {
+  window.dispatchEvent(new Event('__EVENT__'))
+  return true
 })()
 """
 
@@ -125,7 +164,30 @@ let widenSelector = argument("widen", "")
 let widenWidth = argument("width", "2400")
 // Focus a child of the surface instead of the surface itself.
 let focusChild = argument("focus-child", "false")
+// Focus a controller instead, when the surface is driven by one.
+let focusSelector = argument("focus", "")
+// Where the surface is put before every key, so every key starts from the
+// same position.
+let scrollStart = Double(argument("scroll-start", "400")) ?? 400
+// The surface that is opened before the measurement.
+let openEvent = argument("open", "")
+// A surface that only overflows with a lot of data can be constrained, so
+// its contract can be measured in the state the product is in when the data
+// is long.
+let forceOverflowSelector = argument("force-overflow", "")
+// The walk can start from a released focus, the way the browser probe does
+// it, so the whole cycle is visible and not only the part after the pane.
+let releaseFocus = argument("release-focus", "false")
+let expectSelector = argument("expect", "")
 let arrowPresses = Int(argument("arrows", "5")) ?? 5
+
+// A selector has to reach the page as a quoted string, or the script that
+// uses it throws and the run reports a surface that never mounted.
+func jsonLiteral(_ value: String) -> String {
+    guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]),
+          let text = String(data: data, encoding: .utf8) else { return "\"\"" }
+    return text
+}
 
 final class Run: NSObject, WKNavigationDelegate {
     let webView: WKWebView
@@ -171,6 +233,20 @@ final class Run: NSObject, WKNavigationDelegate {
         webView.navigationDelegate = self
     }
 
+    func decode(_ value: Any?) -> [String: Any] {
+        let text = (value as? String) ?? "{}"
+        return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
+    }
+
+    func evaluate(_ script: String, then: @escaping (Any?) -> Void) {
+        let prepared = script
+            .replacingOccurrences(of: "__PANE__", with: paneSelector)
+            .replacingOccurrences(of: "__FOCUS_CHILD__", with: focusChild)
+            .replacingOccurrences(of: "__FOCUS_EXPR__", with: focusSelector.isEmpty ? "null" : "document.querySelector(" + jsonLiteral(focusSelector) + ")")
+            .replacingOccurrences(of: "__SCROLL_START__", with: String(Int(scrollStart)))
+        webView.evaluateJavaScript(prepared) { value, _ in then(value) }
+    }
+
     func start() {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(60000)) {
             FileHandle.standardError.write("the run did not finish in time\n".data(using: .utf8)!)
@@ -189,10 +265,10 @@ final class Run: NSObject, WKNavigationDelegate {
     }
 
     func waitReady(remaining: Int) {
-        webView.evaluateJavaScript("document.documentElement.dataset.harnessReady === '1' || document.documentElement.dataset.harnessError !== undefined || !!document.querySelector('.alpha2-stream')") { [weak self] result, _ in
+        webView.evaluateJavaScript("document.documentElement.dataset.harnessReady === '1' || document.documentElement.dataset.harnessError !== undefined || !!document.querySelector('.alpha2-app, .alpha2-sidebar, .alpha2-stream')") { [weak self] result, _ in
             guard let self else { return }
             if (result as? Bool) == true {
-                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500)) { self.startKeys() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500)) { self.openSurface() }
                 return
             }
             if remaining <= 0 {
@@ -205,21 +281,48 @@ final class Run: NSObject, WKNavigationDelegate {
         }
     }
 
-    func evaluate(_ script: String, then: @escaping (Any?) -> Void) {
-        let prepared = script
-            .replacingOccurrences(of: "__PANE__", with: paneSelector)
-            .replacingOccurrences(of: "__FOCUS_CHILD__", with: focusChild)
-        webView.evaluateJavaScript(prepared) { value, _ in then(value) }
+    // The surface under test is opened first, and the run refuses to go on
+    // when it did not mount: a walk on the wrong surface is not evidence.
+    func openSurface() {
+        guard !openEvent.isEmpty else {
+            beginWiden()
+            return
+        }
+        let prepared = openScript.replacingOccurrences(of: "__EVENT__", with: openEvent)
+        webView.evaluateJavaScript(prepared) { [weak self] _, _ in
+            guard let self else { return }
+            if expectSelector.isEmpty {
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(600)) { self.beginWiden() }
+                return
+            }
+            self.waitForSurface(remaining: 60)
+        }
     }
 
-    func decode(_ value: Any?) -> [String: Any] {
-        let text = (value as? String) ?? "{}"
-        return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
+    func waitForSurface(remaining: Int) {
+        let script = "!!document.querySelector(" + jsonLiteral(expectSelector) + ")"
+        webView.evaluateJavaScript(script) { [weak self] result, _ in
+            guard let self else { return }
+            if (result as? Bool) == true {
+                self.result["surface"] = ["expected": expectSelector, "mounted": true]
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(600)) { self.beginWiden() }
+                return
+            }
+            if remaining <= 0 {
+                self.result["surface"] = ["expected": expectSelector, "mounted": false]
+                FileHandle.standardError.write("the surface did not mount: \(expectSelector)\n".data(using: .utf8)!)
+                self.finish()
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) {
+                self.waitForSurface(remaining: remaining - 1)
+            }
+        }
     }
 
-    func startKeys() {
+    func beginWiden() {
         if widenSelector.isEmpty {
-            self.beginKeys()
+            self.beginForceOverflow()
             return
         }
         let widenScript = """
@@ -252,7 +355,40 @@ final class Run: NSObject, WKNavigationDelegate {
         evaluate(prepared) { [weak self] value in
             guard let self else { return }
             self.result["widened"] = self.decode(value)
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(600)) { self.beginKeys() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(600)) { self.beginForceOverflow() }
+        }
+    }
+
+    // A surface that only overflows with a lot of data is constrained here,
+    // so the contract can be measured in the state the product is in when
+    // the data is long.
+    func beginForceOverflow() {
+        guard !forceOverflowSelector.isEmpty else {
+            self.beginKeys()
+            return
+        }
+        let script = """
+        (() => {
+          const el = document.querySelector('__FORCE__')
+          if (!el) return JSON.stringify({ forced: false })
+          el.style.maxHeight = '120px'
+          el.style.overflowY = 'auto'
+          return JSON.stringify({
+            forced: true,
+            scrollHeight: el.scrollHeight,
+            clientHeight: el.clientHeight,
+            tabIndex: el.tabIndex,
+            label: el.getAttribute('aria-label'),
+          })
+        })()
+        """
+        let prepared = script.replacingOccurrences(of: "__FORCE__", with: forceOverflowSelector)
+        evaluate(prepared) { [weak self] value in
+            guard let self else { return }
+            self.result["forced"] = self.decode(value)
+            // The page measures its own overflow, so the contract follows a
+            // moment later.
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(700)) { self.beginKeys() }
         }
     }
 
@@ -283,8 +419,9 @@ final class Run: NSObject, WKNavigationDelegate {
     func beginKeysNow() {
         evaluate(installLogger) { [weak self] _ in
             guard let self else { return }
-            self.evaluate(focusPaneScript) { value in
+            evaluate(focusPaneScript) { value in
                 let data = self.decode(value)
+                self.result["focusTarget"] = data
                 self.runKey(index: 0)
             }
         }
@@ -322,7 +459,7 @@ final class Run: NSObject, WKNavigationDelegate {
         sendKey(character: key.characters, keyCode: key.keyCode)
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(140)) { [weak self] in
             guard let self else { return }
-            self.evaluate(scrollScript) { value in
+            evaluate(scrollScript) { value in
                 let data = self.decode(value)
                 // The trace holds both axes: a code block scrolls sideways,
                 // the conversation scrolls down.
@@ -343,7 +480,7 @@ final class Run: NSObject, WKNavigationDelegate {
             self.arrowReadings.append([
                 "key": key.name,
                 "before": before,
-                "after": ["scrollTop": after],
+                "after": after,
                 "trace": trace,
                 "keys": log,
             ])
@@ -357,6 +494,17 @@ final class Run: NSObject, WKNavigationDelegate {
             finish()
             return
         }
+        if index == 0 && releaseFocus == "true" {
+            evaluate("(() => { const el = document.activeElement; if (el && el !== document.body && typeof el.blur === 'function') el.blur(); return true })()") { [weak self] _ in
+                guard let self else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(60)) { self.pressTabOnce() }
+            }
+            return
+        }
+        self.pressTabOnce()
+    }
+
+    func pressTabOnce() {
         sendKey(character: "\t", keyCode: 48)
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(60)) { [weak self] in
             guard let self else { return }
@@ -367,7 +515,7 @@ final class Run: NSObject, WKNavigationDelegate {
                     self.finish()
                     return
                 }
-                self.runTabWalk(index: index + 1)
+                self.runTabWalk(index: self.tabStops.count)
             }
         }
     }
@@ -397,8 +545,12 @@ final class Run: NSObject, WKNavigationDelegate {
                 "schema": "libravion.webkit-keyboard.v1",
                 "engine": "WKWebView (the engine the macOS app ships with)",
                 "url": self.url.absoluteString,
+                "surface": self.result["surface"] as? [String: Any] ?? ["expected": "", "mounted": false],
+                "focusTarget": self.result["focusTarget"] as? [String: Any] ?? [:],
                 "panes": panes,
+                "dialogs": panes["dialogs"] as? [String: Any] ?? [:],
                 "widened": self.result["widened"] as? [String: Any] ?? [:],
+                "forced": self.result["forced"] as? [String: Any] ?? [:],
                 "afterWiden": self.result["afterWiden"] as? [String: Any] ?? [:],
                 "arrowMoved": self.result["arrowMoved"] as? Bool ?? false,
                 "arrowKeys": self.arrowReadings,
@@ -417,6 +569,8 @@ final class Run: NSObject, WKNavigationDelegate {
         }
     }
 }
+
+
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)

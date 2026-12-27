@@ -17,6 +17,7 @@ import {
   type QuotaAgent, type QuotaHost, type QuotaView,
 } from './quotaModel'
 import { QuotaDetails } from './QuotaDetails'
+import { pageScrollProps, useVerticalOverflow } from './useOverflowFocus'
 import './quota.css'
 
 type Snapshot = CodexAccountSnapshot
@@ -208,6 +209,9 @@ export function QuotaCenter({ children, light, ...nativeHost }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const open = !!agent
+  // The body of the dialog scrolls, and everything in it is a button, so the
+  // keyboard can only reach it when the body itself takes the focus.
+  const quotaScrolls = useVerticalOverflow(scroll, open)
   useLayoutEffect(() => {
     const node = dialog.current
     if (!open || !node) return
@@ -239,7 +243,7 @@ export function QuotaCenter({ children, light, ...nativeHost }: Props) {
               <X size={17} aria-hidden="true" />
             </button>
           </header>
-          <div className="quota-body" ref={scroll}>
+          <div className="quota-body" ref={scroll} role="region" {...pageScrollProps(quotaScrolls, '额度明细')}>
             <nav className="quota-agents" aria-label="选择额度来源">
               {sources.map((item, index) => (
                 <button type="button" key={item.id} data-agent={item.id}

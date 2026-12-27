@@ -7,6 +7,7 @@ import type { ContextUsage } from './providers/contextUsage'
 // workspace store stay in Desktop.tsx.
 
 import { useCallback, useLayoutEffect, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { pageScrollProps, useVerticalOverflow } from './useOverflowFocus'
 import { invoke } from '@tauri-apps/api/core'
 import { nativeMac, type Appearance } from './appearance'
 import { WorkbenchEntry, IdentityPage, EmptyInbox } from './WorkbenchEntry'
@@ -192,6 +193,11 @@ export function Alpha2App(props: Alpha2AppProps) {
   const projects = useMemo(() => projectLabels(props.projects), [props.projects])
   const [manage, setManage] = useState<UnifiedSession | 'archive' | null>(null)
   const content = useRef<HTMLElement>(null)
+  // The workspace page is a scroll surface of its own. While it fits, it is
+  // no tab stop; once it scrolls, the keyboard has to reach it, because the
+  // panels it holds are buttons, and the engine the app ships with does not
+  // put a button in the Tab order.
+  const workspaceScrolls = useVerticalOverflow(content, view !== 'session')
   const focusConversation = useRef(false)
   const newConversation = useRef(props.onNewConversation)
   newConversation.current = props.onNewConversation
@@ -672,7 +678,7 @@ export function Alpha2App(props: Alpha2AppProps) {
         />
 
         <div className="alpha2-body">
-          <main className="alpha2-content" ref={content} tabIndex={-1}>
+          <main className="alpha2-content" ref={content} {...pageScrollProps(workspaceScrolls, '工作区内容')}>
             {props.navigationError && <p className="workspace-notice" role="alert">{props.navigationError}</p>}
             {(view === 'home' || (projectComposer && projectTargetValid)) && !composerAgentId && (
               <WorkbenchEntry project={projectComposer} light={props.light}

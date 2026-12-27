@@ -56,3 +56,57 @@ export function scrollSurfaceProps(overflows: boolean, label: string): {
   if (!overflows) return {}
   return { tabIndex: 0, role: 'group', 'aria-label': label }
 }
+
+// A page that scrolls has to be reachable with the keyboard as well: the user
+// has to be able to read what is below the fold. The rule is the one of the
+// reading surface, turned down the page: one pixel of slack, so a rounding
+// difference is not a scroll.
+export function overflowsVertically(box: { scrollHeight: number; clientHeight: number }): boolean {
+  return box.scrollHeight > box.clientHeight + 1
+}
+
+// The focus contract of a page. It keeps the focus target it had while it
+// fits, and takes the focus of the Tab order once it scrolls.
+export function pageScrollProps(overflows: boolean, label: string): {
+  tabIndex: number
+  'aria-label': string
+} {
+  return { tabIndex: overflows ? 0 : -1, 'aria-label': label }
+}
+
+// The measurement follows the content as well, because a page grows with what
+// it shows. The observers are only set up where the page really scrolls: the
+// conversation has a pane of its own, and that pane is on the hot path, so
+// nothing is measured there.
+export function useVerticalOverflow(ref: RefObject<HTMLElement | null>, active = true): boolean {
+  const [overflows, setOverflows] = useState(false)
+  useEffect(() => {
+    const element = ref.current
+    if (!element || !active) {
+      setOverflows(false)
+      return
+    }
+    const measure = () => setOverflows(overflowsVertically(element))
+    let observer: ResizeObserver | null = null
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(measure)
+      observer.observe(element)
+      for (const child of Array.from(element.children)) observer.observe(child)
+    }
+    // A child that arrives later is observed as well, or the page would keep
+    // the answer of a moment ago.
+    const mutation = typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(() => {
+        if (observer) for (const child of Array.from(element.children)) observer.observe(child)
+        measure()
+      })
+      : null
+    mutation?.observe(element, { childList: true })
+    measure()
+    return () => {
+      observer?.disconnect()
+      mutation?.disconnect()
+    }
+  }, [ref, active])
+  return overflows
+}

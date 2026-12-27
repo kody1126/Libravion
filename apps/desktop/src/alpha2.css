@@ -154,6 +154,10 @@
   overflow: auto;
 }
 
+/* A scroll container that takes focus fills its pane edge to edge, so its
+   focus ring is drawn inside where the pane cannot clip it. */
+.alpha2 .alpha2-content:focus-visible { outline-offset: -2px; }
+
 /* -------------------------------------------------------------- sidebar */
 
 .alpha2-sidebar {
