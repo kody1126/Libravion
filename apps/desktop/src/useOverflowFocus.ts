@@ -74,11 +74,20 @@ export function pageScrollProps(overflows: boolean, label: string): {
   return { tabIndex: overflows ? 0 : -1, 'aria-label': label }
 }
 
+// A scroll surface that overflows in either direction has to be reachable
+// with the keyboard: the user has to be able to read what is out of view. The
+// rule is the one of the reading surface, turned on both axes.
+export function overflowsEitherWay(box: {
+  scrollWidth: number; clientWidth: number; scrollHeight: number; clientHeight: number
+}): boolean {
+  return overflowsHorizontally(box) || overflowsVertically(box)
+}
+
 // The measurement follows the content as well, because a page grows with what
 // it shows. The observers are only set up where the page really scrolls: the
 // conversation has a pane of its own, and that pane is on the hot path, so
 // nothing is measured there.
-export function useVerticalOverflow(ref: RefObject<HTMLElement | null>, active = true): boolean {
+export function useScrollSurface(ref: RefObject<HTMLElement | null>, active = true): boolean {
   const [overflows, setOverflows] = useState(false)
   useEffect(() => {
     const element = ref.current
@@ -86,7 +95,7 @@ export function useVerticalOverflow(ref: RefObject<HTMLElement | null>, active =
       setOverflows(false)
       return
     }
-    const measure = () => setOverflows(overflowsVertically(element))
+    const measure = () => setOverflows(overflowsEitherWay(element))
     let observer: ResizeObserver | null = null
     if (typeof ResizeObserver !== 'undefined') {
       observer = new ResizeObserver(measure)

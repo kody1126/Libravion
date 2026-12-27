@@ -1566,6 +1566,13 @@
   gap: 16px;
 }
 
+/* A card row that holds a long text has to be able to shrink: a flex item
+   keeps its widest line otherwise, and the row grows out of the card. The
+   native engine measures a few pixels wider than the browser, which is
+   where the overflow showed up. */
+.alpha2-card-row > * { min-width: 0; }
+.alpha2-card-row :is(strong, small, p) { overflow-wrap: anywhere; }
+
 .alpha2-card-row + .alpha2-card-row {
   padding-top: 12px;
   border-top: 1px solid var(--line);

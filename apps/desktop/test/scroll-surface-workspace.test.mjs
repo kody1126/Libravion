@@ -17,7 +17,7 @@ import { loadDesktopModule } from './componentHarness.mjs'
 // Two surfaces were in that state: the workspace page, which carries the
 // account and the diagnostics panels, and the body of the quota dialog.
 
-const { overflowsVertically, pageScrollProps } = await loadDesktopModule('/src/useOverflowFocus.ts')
+const { overflowsVertically, overflowsEitherWay, pageScrollProps } = await loadDesktopModule('/src/useOverflowFocus.ts')
 
 test('a box that overflows downwards is a scroll, a box that fits is not', () => {
   assert.equal(overflowsVertically({ scrollHeight: 900, clientHeight: 480 }), true)
@@ -25,6 +25,15 @@ test('a box that overflows downwards is a scroll, a box that fits is not', () =>
   // One pixel of slack, so a rounding difference is not a scroll.
   assert.equal(overflowsVertically({ scrollHeight: 481, clientHeight: 480 }), false)
   assert.equal(overflowsVertically({ scrollHeight: 482, clientHeight: 480 }), true)
+})
+
+test('a surface that overflows in either direction is a scroll surface', () => {
+  assert.equal(overflowsEitherWay({ scrollWidth: 480, clientWidth: 480, scrollHeight: 900, clientHeight: 480 }), true)
+  assert.equal(overflowsEitherWay({ scrollWidth: 900, clientWidth: 480, scrollHeight: 480, clientHeight: 480 }), true)
+  assert.equal(overflowsEitherWay({ scrollWidth: 480, clientWidth: 480, scrollHeight: 480, clientHeight: 480 }), false)
+  // One pixel of slack, on both axes.
+  assert.equal(overflowsEitherWay({ scrollWidth: 481, clientWidth: 480, scrollHeight: 480, clientHeight: 480 }), false)
+  assert.equal(overflowsEitherWay({ scrollWidth: 480, clientWidth: 480, scrollHeight: 481, clientHeight: 480 }), false)
 })
 
 test('a page that scrolls takes the focus and says what it is', () => {
@@ -43,7 +52,7 @@ test('the workspace page uses the scroll contract', () => {
   const source = readFileSync(
     fileURLToPath(new URL('../src/Alpha2App.tsx', import.meta.url)), 'utf8',
   )
-  assert.match(source, /useVerticalOverflow\(/, 'the page measures its own overflow')
+  assert.match(source, /useScrollSurface\(/, 'the page measures its own overflow')
   assert.match(source, /<main className="alpha2-content"[\s\S]{0,200}pageScrollProps\(/,
     'the page carries the focus contract')
 })
@@ -69,6 +78,16 @@ test('the task log of the engineering panel carries the focus contract', () => {
   )
   assert.match(css, /\.eng-scroll:focus-visible[\s\S]{0,160}outline-offset:\s*-2px/,
     'the task log draws its ring inside')
+})
+
+test('a card row that holds a long text can shrink', () => {
+  const css = readFileSync(
+    fileURLToPath(new URL('../src/alpha2.css', import.meta.url)), 'utf8',
+  )
+  assert.match(css, /\.alpha2-card-row > \*\s*\{[^}]*min-width:\s*0/,
+    'the text block of a card row may shrink, or the row grows out of the card')
+  assert.match(css, /\.alpha2-card-row :is\(strong, small, p\)[^}]*overflow-wrap:\s*anywhere/,
+    'the text of a card row may break')
 })
 
 test('the focus ring of both scroll surfaces is drawn inside', () => {

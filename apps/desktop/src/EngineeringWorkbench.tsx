@@ -4,7 +4,7 @@ import { FileDiff, RefreshCw, Terminal, X } from 'lucide-react'
 import type { AccountAgentId } from './agentAccountModel'
 import type { HarnessCapabilityState } from './harness'
 import { Tier1aHostSurface } from './Tier1aHostSurface'
-import { pageScrollProps, useVerticalOverflow } from './useOverflowFocus'
+import { pageScrollProps, useScrollSurface } from './useOverflowFocus'
 import './engineering.css'
 
 type Scope = { session: number; project: number }
@@ -145,7 +145,7 @@ export function EngineeringWorkbench({ target, capabilities, port = codex }: Pro
   // above the early return below, or the component would render a different
   // number of hooks from one render to the next.
   const scroll = useRef<HTMLDivElement>(null)
-  const scrolls = useVerticalOverflow(scroll, open)
+  const scrolls = useScrollSurface(scroll, open)
 
   useEffect(() => { setOpen(false); setError(''); setData(null) }, [key])
   useEffect(() => {

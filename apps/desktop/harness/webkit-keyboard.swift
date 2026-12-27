@@ -179,6 +179,13 @@ let forceOverflowSelector = argument("force-overflow", "")
 // The walk can start from a released focus, the way the browser probe does
 // it, so the whole cycle is visible and not only the part after the pane.
 let releaseFocus = argument("release-focus", "false")
+// The inventory mode: the scroll containers of the page and whether the
+// keyboard can reach them.
+let auditMode = argument("audit", "false") == "true"
+let auditScope = argument("scope", "")
+// A script that runs before the surface is measured, for the states that
+// need a click to open their surface.
+let scriptExpression = argument("script", "")
 let expectSelector = argument("expect", "")
 let ruleMode = argument("rule", "false") == "true"
 let arrowPresses = ruleMode ? 0 : (Int(argument("arrows", "5")) ?? 5)
@@ -200,6 +207,10 @@ final class Run: NSObject, WKNavigationDelegate {
     var arrowReadings: [[String: Any]] = []
     var arrowTrace: [[Double]] = []
     var currentBefore: [String: Any] = [:]
+    var auditContainers: [[String: Any]] = []
+    var auditStops: [[String: Any]] = []
+    var auditReached: [String] = []
+    var auditEntered: [String] = []
     weak var window: NSWindow?
 
     // Every key is tried on its own and its own trace, so the result says
@@ -265,6 +276,91 @@ let ruleHTML = """
   <div class='r-div'>plain div</div>
 </body></html>
 """
+// The inventory of the scroll containers of the page, in the engine the app
+// ships with. The browser audit does the same thing in the browser engine;
+// this one is the native counterpart, so the gap between the two engines
+// is measured instead of found by accident.
+let auditScript = """
+(() => {
+  const MARK = 'data-lv-scroll-audit'
+  document.querySelectorAll('[' + MARK + ']').forEach(el => el.removeAttribute(MARK))
+  const scope = __SCOPE__
+  if (!scope) return JSON.stringify({ missingScope: true, containers: [] })
+  const focusable = node => {
+    if (node.tabIndex < 0) return false
+    if (node.hasAttribute('inert') || node.closest('[inert]')) return false
+    if (node.getAttribute('aria-hidden') === 'true') return false
+    if (typeof node.disabled === 'boolean' && node.disabled) return false
+    const style = getComputedStyle(node)
+    if (style.display === 'none' || style.visibility === 'hidden') return false
+    return node.getClientRects().length > 0
+  }
+  const containers = []
+  let index = 0
+  for (const el of scope.querySelectorAll('*')) {
+    const style = getComputedStyle(el)
+    const scrolls = style.overflowX === 'auto' || style.overflowX === 'scroll' ||
+      style.overflowY === 'auto' || style.overflowY === 'scroll'
+    if (!scrolls) continue
+    if (style.display === 'none' || style.visibility === 'hidden') continue
+    if (el.getClientRects().length === 0) continue
+    index += 1
+    el.setAttribute(MARK, String(index))
+    const descendants = [...el.querySelectorAll('*')].filter(focusable)
+    const controllers = el.id
+      ? [...document.querySelectorAll('[aria-controls]')].filter(node => node.getAttribute('aria-controls') === el.id)
+      : []
+    containers.push({
+      index,
+      tag: el.tagName.toLowerCase(),
+      cls: (typeof el.className === 'string' ? el.className : '').split(/\\s+/).filter(Boolean).slice(0, 3).join('.'),
+      id: el.id || null,
+      scrollable: el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+      tabIndex: el.tabIndex,
+      role: el.getAttribute('role'),
+      label: el.getAttribute('aria-label'),
+      focusableDescendants: descendants.length,
+      focusableControllers: controllers.filter(focusable).length,
+      trace: window.__lvTrace || null,
+    })
+  }
+  return JSON.stringify({ missingScope: false, containers })
+})()
+"""
+
+// The focus walk reads the element that holds the focus and the number the
+// inventory gave it.
+let auditFocusScript = """
+(() => {
+  const el = document.activeElement
+  if (!el) return JSON.stringify({ key: 'none', marked: null, inside: null })
+  if (el === document.body) return JSON.stringify({ key: 'body', marked: null, inside: null })
+  const store = window.__libravionAudit = window.__libravionAudit || { ids: new WeakMap(), seq: 0 }
+  if (!store.ids.has(el)) { store.seq += 1; store.ids.set(el, store.seq) }
+  const cls = typeof el.className === 'string' ? el.className : ''
+  // The container the stop stands on, and the container that holds it. The
+  // second one says that the engine really reaches into the container,
+  // which a count of focusable descendants cannot promise: the engine of
+  // this app leaves the buttons out of the Tab order.
+  let inside = null
+  let node = el.parentElement
+  while (node) {
+    const mark = node.getAttribute('data-lv-scroll-audit')
+    if (mark) { inside = mark; break }
+    node = node.parentElement
+  }
+  return JSON.stringify({
+    key: 'e' + store.ids.get(el),
+    marked: el.getAttribute('data-lv-scroll-audit'),
+    inside,
+    cls: cls.split(/\\s+/).slice(0, 3).join('.'),
+  })
+})()
+"""
     func start() {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(60000)) {
             FileHandle.standardError.write("the run did not finish in time\n".data(using: .utf8)!)
@@ -310,8 +406,24 @@ let ruleHTML = """
     // The surface under test is opened first, and the run refuses to go on
     // when it did not mount: a walk on the wrong surface is not evidence.
     func openSurface() {
+        // A state can need a click before its surface is on the page.
+        if !scriptExpression.isEmpty {
+            evaluate(scriptExpression) { [weak self] _ in
+                guard let self else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(400)) { self.openSurfaceEvent() }
+            }
+            return
+        }
+        self.openSurfaceEvent()
+    }
+
+    func openSurfaceEvent() {
         guard !openEvent.isEmpty else {
-            beginWiden()
+            if expectSelector.isEmpty {
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(600)) { self.beginWiden() }
+                return
+            }
+            self.waitForSurface(remaining: 60)
             return
         }
         let prepared = openScript.replacingOccurrences(of: "__EVENT__", with: openEvent)
@@ -418,7 +530,101 @@ let ruleHTML = """
         }
     }
 
+    // The inventory: every scroll container of the page, and whether the
+    // keyboard can reach it.
+    func beginAudit() {
+        let scopeExpression = auditScope.isEmpty ? "document" : "document.querySelector(" + jsonLiteral(auditScope) + ")"
+        let prepared = auditScript.replacingOccurrences(of: "__SCOPE__", with: scopeExpression)
+        evaluate(prepared) { [weak self] value in
+            guard let self else { return }
+            let data = self.decode(value)
+            self.auditContainers = (data["containers"] as? [[String: Any]]) ?? []
+            if (data["missingScope"] as? Bool) == true {
+                self.result["auditError"] = "the scope is not on the page: " + auditScope
+                self.finish()
+                return
+            }
+            self.auditStops = []
+            self.auditReached = []
+            self.auditEntered = []
+            // The focus is released first, so the order that follows is the
+            // order the Tab key produces.
+            evaluate("(() => { const el = document.activeElement; if (el && el !== document.body && typeof el.blur === 'function') el.blur(); return true })()") { [weak self] _ in
+                guard let self else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(80)) {
+                    self.runAuditWalk(index: 0, firstKey: nil)
+                }
+            }
+        }
+    }
+
+    func runAuditWalk(index: Int, firstKey: String?) {
+        guard index < tabPresses else {
+            self.finishAudit()
+            return
+        }
+        sendKey(character: "\t", keyCode: 48)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(60)) { [weak self] in
+            guard let self else { return }
+            self.evaluate(auditFocusScript) { value in
+                let stop = self.decode(value)
+                let key = stop["key"] as? String ?? "none"
+                let marked = stop["marked"] as? String
+                self.auditStops.append([
+                    "key": key,
+                    "marked": marked ?? NSNull(),
+                    "cls": stop["cls"] as? String ?? "",
+                ])
+                if let marked, !self.auditReached.contains(marked) { self.auditReached.append(marked) }
+                if let inside = stop["inside"] as? String, !self.auditEntered.contains(inside) {
+                    self.auditEntered.append(inside)
+                }
+                if let firstKey, key == firstKey {
+                    self.finishAudit()
+                    return
+                }
+                self.runAuditWalk(index: index + 1, firstKey: firstKey ?? key)
+            }
+        }
+    }
+
+    func finishAudit() {
+        var rows: [[String: Any]] = []
+        for container in auditContainers {
+            var row = container
+            let index = container["index"] as? Int ?? 0
+            let reached = auditReached.contains(String(index))
+            let descendants = container["focusableDescendants"] as? Int ?? 0
+            let controllers = container["focusableControllers"] as? Int ?? 0
+            let entered = self.auditEntered.contains(String(index))
+            let mechanism: String
+            if reached { mechanism = "tab-stop" }
+            else if entered { mechanism = "tab-stop-child" }
+            else if controllers > 0 { mechanism = "aria-controller" }
+            else { mechanism = "none" }
+            row["enteredByTheWalk"] = entered
+            row["domFocusableDescendants"] = descendants
+            row["inTabOrder"] = reached
+            row["mechanism"] = mechanism
+            row["keyboardReachable"] = mechanism != "none"
+            rows.append(row)
+        }
+        let problems = rows.filter { ($0["scrollable"] as? Bool) == true && ($0["keyboardReachable"] as? Bool) == false }
+        result["audit"] = [
+            "containers": rows,
+            "problems": problems,
+            "stops": auditStops,
+        ]
+        evaluate("(() => { document.querySelectorAll('[data-lv-scroll-audit]').forEach(el => el.removeAttribute('data-lv-scroll-audit')); return true })()") { [weak self] _ in
+            self?.finish()
+        }
+    }
+
     func beginKeys() {
+        if auditMode {
+            self.beginAudit()
+            return
+        }
         let afterWiden = """
         (() => {
           const wrap = document.querySelector('__PANE__')
@@ -575,6 +781,8 @@ let ruleHTML = """
                 "surface": self.result["surface"] as? [String: Any] ?? ["expected": "", "mounted": false],
                 "focusTarget": self.result["focusTarget"] as? [String: Any] ?? [:],
                 "panes": panes,
+                "audit": self.result["audit"] as? [String: Any] ?? [:],
+                "auditError": self.result["auditError"] as? String ?? "",
                 "dialogs": panes["dialogs"] as? [String: Any] ?? [:],
                 "widened": self.result["widened"] as? [String: Any] ?? [:],
                 "forced": self.result["forced"] as? [String: Any] ?? [:],

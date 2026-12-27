@@ -17,7 +17,7 @@ import {
   type QuotaAgent, type QuotaHost, type QuotaView,
 } from './quotaModel'
 import { QuotaDetails } from './QuotaDetails'
-import { pageScrollProps, useVerticalOverflow } from './useOverflowFocus'
+import { pageScrollProps, useScrollSurface } from './useOverflowFocus'
 import './quota.css'
 
 type Snapshot = CodexAccountSnapshot
@@ -211,7 +211,7 @@ export function QuotaCenter({ children, light, ...nativeHost }: Props) {
   const open = !!agent
   // The body of the dialog scrolls, and everything in it is a button, so the
   // keyboard can only reach it when the body itself takes the focus.
-  const quotaScrolls = useVerticalOverflow(scroll, open)
+  const quotaScrolls = useScrollSurface(scroll, open)
   useLayoutEffect(() => {
     const node = dialog.current
     if (!open || !node) return
