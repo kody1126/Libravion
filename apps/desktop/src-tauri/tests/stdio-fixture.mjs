@@ -212,12 +212,12 @@ for await (const line of createInterface({ input: process.stdin })) {
       }
       if (macChat) {
         const isApi = mode === 'api-key-account' || (mode === 'logout' && accounts > 2)
-        const changedAcct = mode === 'account-changed' && accounts > 2
+        const changedAcct = ['account-changed', 'silent-swap'].includes(mode) && accounts > 2
         const acctId = changedAcct ? 'acct-fixture-OTHER' : 'acct-fixture-1'
         const userId = changedAcct ? 'user-fixture-OTHER' : 'user-fixture-1'
         const origin = mode === 'third-party-origin' ? 'https://evil.example.test' : 'https://chatgpt.com'
         respond({
-          account: isApi ? { type: 'apiKey' } : { type: 'chatgpt', email: 'fixture@example.invalid', planType: 'plus' },
+          account: isApi ? { type: 'apiKey' } : { type: 'chatgpt', email: 'fixture@example.invalid', planType: mode === 'silent-plan' && accounts > 2 ? 'pro' : 'plus' },
           userId,
           requiresOpenaiAuth: true,
           workspaceRouting: {
@@ -245,7 +245,8 @@ for await (const line of createInterface({ input: process.stdin })) {
           mode === 'deny' ? false :
           (mode === 'exhaust' && resources > 1) ? false : true
         const resp = {
-          accountId: mode === 'account-mismatch' ? 'acct-WRONG' : 'acct-fixture-1',
+          accountId: mode === 'account-mismatch' ? 'acct-WRONG' :
+            mode === 'silent-swap' && accounts > 2 ? 'acct-fixture-OTHER' : 'acct-fixture-1',
           rateLimits: {
             spendControlReached: mode === 'spend-control-reached',
           },

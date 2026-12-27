@@ -1185,27 +1185,30 @@ impl Server {
         }
     }
     #[cfg(target_os = "macos")]
+    fn checked_chat_identity(&mut self, generation: i64) -> Result<chat::policy::AccountIdentity> {
+        let account = self.call("account/read", json!({"refreshToken": false}))?;
+        self.require_current_account()?;
+        chat::policy::validate_account_response(&account, generation)
+            .inspect_err(|_| self.revoke_account())
+    }
+    #[cfg(target_os = "macos")]
     pub(super) fn verify_chat_account_and_billing(
         &mut self,
         loaded_thread: Option<&str>,
     ) -> Result<chat::policy::BillingReceipt> {
-        let (generation, previous_identity, was_dirty) = {
-            let chat = self.chat.as_ref().ok_or("缺少聊天运行证据")?;
-            (chat.generation, chat.identity.clone(), chat.account_dirty)
+        self.require_current_account()?;
+        let (generation, previous_identity) = {
+            let chat = self.chat.as_mut().ok_or("缺少聊天运行证据")?;
+            // A previous turn can never supply spending consent to this one.
+            chat.billing_receipt = None;
+            (chat.generation, chat.identity.clone())
         };
-        let acct1 = self.call("account/read", json!({"refreshToken": false}))?;
-        let id1 = chat::policy::validate_account_response(&acct1, generation)?;
+        let id1 = self.checked_chat_identity(generation)?;
         if let Some(ref prev) = previous_identity {
             if !prev.matches(&id1) {
                 self.revoke_account();
                 return Err("检测到账户变更，当前会话许可已失效".into());
             }
-        }
-        if was_dirty {
-            if let Some(chat) = self.chat.as_mut() {
-                chat.billing_receipt = None;
-            }
-            return Err("收到 account/updated 通知，必须重新连接并核验账户".into());
         }
         let mut rl_params = json!({
             "supportsLunaReserve": false,
@@ -1223,9 +1226,8 @@ impl Server {
             }
         }
         // Second account read confirms no logout or account swap happened in flight.
-        let acct2 = self.call("account/read", json!({"refreshToken": false}))?;
-        let id2 = chat::policy::validate_account_response(&acct2, generation)?;
-        if id2.user_id != id1.user_id || id2.account_id != id1.account_id {
+        let id2 = self.checked_chat_identity(generation)?;
+        if !id2.matches(&id1) {
             self.revoke_account();
             return Err("账户核验期间发生变更，已拒绝发送".into());
         }
@@ -1296,6 +1298,33 @@ impl Server {
     /// `agent_account`, never the raw account payload.
     pub(crate) fn read_account_at(&mut self, read_at: u64) -> Value {
         let pending = self.events.turn.is_some() || self.stop.requested;
+        #[cfg(target_os = "macos")]
+        {
+            let generation = self.chat.as_ref().map(|chat| chat.generation);
+            let mut observed = None;
+            let view = crate::agent_account::snapshot_with_binding(
+                pending, read_at, |method, params| self.call(method, params),
+                |read| {
+                    observed = generation.and_then(|g| chat::policy::validate_account_response(read, g).ok());
+                },
+            );
+            if let Some(chat) = self.chat.as_mut().filter(|c| !pending && !c.account_dirty) {
+                // Bind only identity, never a spending receipt. A stale view
+                // must not authorize the first turn on a silently changed plan.
+                chat.billing_receipt = None;
+                if let Some(identity) = observed {
+                    if chat.identity.as_ref().is_some_and(|old| !old.matches(&identity)) {
+                        self.revoke_account();
+                        return crate::agent_account::identity_failure(read_at, "accountMismatch");
+                    }
+                    chat.identity = Some(identity);
+                } else if chat.identity.is_some() || view["account"]["failure"]["kind"] == "accountMismatch" {
+                    self.revoke_account();
+                }
+            }
+            view
+        }
+        #[cfg(not(target_os = "macos"))]
         crate::agent_account::codex_snapshot(pending, read_at, |method, params| self.call(method, params))
     }
     pub fn prepare(
