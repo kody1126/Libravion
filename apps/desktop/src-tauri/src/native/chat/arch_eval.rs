@@ -1018,8 +1018,16 @@ fn r2_arch_verify_p3a_seatbelt_restrictive_nesting_and_enforcement_limits() {
     if c1.status.code() == Some(0) {
         eprintln!("UNSANDBOXED_HOST_BRANCH_EXECUTED=true");
 
-        // C2: vacuous (allow default) inside (allow default) exits 0 on unsandboxed macOS 27.3.1.
-        // Corrects the prior over-broad "(allow default) nesting exits 71" claim.
+        // C2 is a control with two empty allow profiles. On macOS 15.8.3
+        // the second application is denied, while 27.3.1 allows it. Neither
+        // outcome changes the mandatory restrictive denials in C4, C5 and C7.
+        let system = Command::new("/usr/bin/sw_vers")
+            .arg("-productVersion")
+            .output()
+            .expect("read macOS version for C2");
+        assert!(system.status.success(), "cannot identify the C2 host");
+        let version = std::str::from_utf8(&system.stdout).expect("macOS version").trim();
+        let major: u32 = version.split('.').next().unwrap().parse().expect("macOS major version");
         let c2 = Command::new("/usr/bin/sandbox-exec")
             .args([
                 "-p",
@@ -1031,13 +1039,17 @@ fn r2_arch_verify_p3a_seatbelt_restrictive_nesting_and_enforcement_limits() {
             ])
             .output()
             .expect("invoke C2");
-        assert_eq!(
-            c2.status.code(),
-            Some(0),
-            "C2_nested_allow_allow: expected exit 0 on unsandboxed host, got {:?} stderr={}",
-            c2.status.code(),
-            String::from_utf8_lossy(&c2.stderr)
-        );
+        if major == 15 {
+            assert_apply_denied("C2_nested_allow_allow_macos15", &c2);
+        } else {
+            assert_eq!(
+                c2.status.code(),
+                Some(0),
+                "C2_nested_allow_allow: expected exit 0 on macOS {version}, got {:?} stderr={}",
+                c2.status.code(),
+                String::from_utf8_lossy(&c2.stderr)
+            );
+        }
 
         // C8: standalone deny-default profile succeeds (proves C7==71 is nesting denial).
         let c8 = Command::new("/usr/bin/sandbox-exec")
