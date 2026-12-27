@@ -165,3 +165,45 @@ LIBRAVION_CHECK_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google C
 
 - **CSS 合并**剩余两项：重复选择器（同一规则在多个文件里各写一遍，后写的覆盖先写的）与字号令牌化（216 处 `font-size` 字面量）。字号会改变版面观感，需要逐条比对视觉并配合原生窗口取证，**本轮没有做**；本轮做的是圆角（见 7.6b）与 `engineering.css` 的命名色 `white` → `var(--lr-text-on-brand)`。装载的样式表里现在没有命名色、没有 hex/rgba 颜色、也没有 px 圆角字面量。
 - **1 Hz 时钟驱动的整树重渲染**、`workbenchActivity` 每秒重建映射、`Desktop.tsx` 的派生数组记忆化：这些落在运行时会话层，与 Kody 的模块边界相邻，本轮只在前端层处理，未改 Runtime、Provider 与计费路径。
+## 8. 原生 WebKit 取证（本轮新增，解除长期阻塞）
+
+此前原生观感一直标「待验」，原因是本机终端没有「屏幕录制」权限，`screencapture` 产出全黑；而 computer-use 工具在本会话不可用。本轮换了一条**不需要屏幕录制**的路：让 **WebKit 自己**渲染产品前端并给自己拍照。
+
+### 8.1 工具
+
+- `apps/desktop/harness/webkit-snapshot.swift`：用 `WKWebView` 加载页面，等待 harness 自己宣布就绪，量测页面数字，再用 `WKWebView.takeSnapshot` 出 PNG。截图由渲染引擎自己产生，**不经过屏幕录制**。
+- `apps/desktop/harness/webkit-matrix.mjs`：起 Vite 服务，按尺寸 × 视图 × 主题 × 边界态跑完整矩阵，产出 `webkit-matrix.json` 与截图；任一状态出现横向溢出、元素越界或 harness 报错即失败退出。
+
+两处必要的工程说明：
+
+- 窗口必须**在屏幕上**：用户看不见的窗口拿不到 `requestAnimationFrame`，而 harness 的启动流程要等两帧。工具在文档起始注入一个**帧信号垫片**（`requestAnimationFrame` → 16ms 定时器），只改变帧的时序，不改变被量测与被拍摄的版面。
+- 窗口保持全透明并置于屏幕内，用户看不到任何东西。
+
+### 8.2 矩阵结果（真实 WebKit，Retina 2x）
+
+`WEBKIT_MATRIX states=21 failed=0`
+
+覆盖 **1440×900**（大窗口）、**1040×700**（应用默认窗口）、**900×700**（窄窗口）、**820×560**（应用最小窗口）四个尺寸 × 首页/会话 × 深浅主题，另加四个边界态（状态待确认 / 进程退出 / 运行时断开 / 会话加载中）与一个空会话态。
+
+每个状态都读到：
+
+| 指标 | 结果 |
+| --- | --- |
+| `devicePixelRatio` | **2**（Liquid Retina，真实高 DPI 渲染） |
+| 横向溢出（`scrollWidth > clientWidth`） | **0 / 21** |
+| 越界元素（排除可横向滚动容器） | **0 / 21** |
+| 页面字体族 | `-apple-system … PingFang SC …` → 中文由系统苹方渲染 |
+| 经典滚动条占位 | 0（该状态下无纵向滚动条） |
+| harness 启动状态 | `harnessReady=1`，0 报错 |
+
+最小窗口 820×560 下，输入区控件**换行而不挤压**：Agent、模型、思考强度分成两行，发送按钮右对齐；侧栏长标题按省略号截断。
+
+### 8.3 拖拽区与窗口参数（源码事实）
+
+- 原生窗口在 `mac_chat.rs` 创建：标题 `Libravion · Codex`、`inner_size 1040×700`、`min_inner_size 820×560`、`devtools(false)`、原生「窗口」菜单（最小化 / 全屏）。
+- 窗口使用**系统标准标题栏**（未设 `title_bar_style`），因此拖拽区由系统标题栏承担；WebKit 矩阵测得 `data-tauri-drag-region` 元素数为 **0**，与该设计一致，网页无需自行交接拖拽区。
+
+### 8.4 仍未覆盖（不隐瞒）
+
+- **打包后的原生窗口外壳**（标题栏、交通灯、窗口阴影、与系统深浅主题的联动、真实拖拽与缩放手感）仍需目标机人工看一眼：给**窗口**拍照需要「屏幕录制」权限，本会话拿不到。本轮证据覆盖的是**同一 WebKit 引擎下的网页内容渲染**（版面、字体、高 DPI、溢出），不是窗口照片。
+- **中文输入法的候选框行为**（真实按键输入时的 composition 过程）仍需人工验证；代码层面的 IME 门禁有单元测试覆盖。
