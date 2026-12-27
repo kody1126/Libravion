@@ -250,7 +250,7 @@ fn read_project_github_mcp(
 ) -> Ipc<Option<github_mcp::ProjectGithubMcp>> {
     only_main_window(&window)?;
     let db = core.db()?;
-    github_mcp::read_project_github_mcp(&db, project_id).map_err(|e| e.to_string())
+    github_mcp::read_project_github_mcp(&db, project_id).map_err(|e| e.code.to_owned())
 }
 
 #[tauri::command]
@@ -263,7 +263,7 @@ fn set_project_github_repository(
     only_main_window(&window)?;
     let mut db = core.db()?;
     github_mcp::save_project_github_repository(&mut db, project_id, &repository)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.code.to_owned())
 }
 
 #[tauri::command]
@@ -277,7 +277,7 @@ fn set_project_github_mcp_enabled(
     only_main_window(&window)?;
     let mut db = core.db()?;
     github_mcp::set_project_github_mcp_enabled(&mut db, project_id, &repository, enabled)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.code.to_owned())
 }
 
 #[tauri::command]
@@ -288,18 +288,40 @@ async fn github_mcp_call(
 ) -> Ipc<github_mcp::GithubReadResult> {
     only_main_window(&window)?;
     if provider_stats::no_provider_mode() {
-        return Err("Offline acceptance mode does not allow GitHub MCP network calls.".into());
+        return Err("offline".into());
     }
     let authorized = {
         let db = core.db()?;
-        github_mcp::authorize_call(&db, &request).map_err(|e| e.to_string())?
+        github_mcp::authorize_call(&db, &request).map_err(|e| e.code.to_owned())?
     };
+    let hold = core.updates.begin_agent_operation().map_err(|_| "busy")?;
     tauri::async_runtime::spawn_blocking(move || {
-        github_mcp::call_live_authorized(&authorized)
+        let _hold = hold;
+        let core = window.state::<Core>();
+        let recheck = || {
+            if provider_stats::no_provider_mode() {
+                return Err(github_mcp::GateError::new("offline", "离线模式"));
+            }
+            let db = core.db().map_err(|_| github_mcp::GateError::new("busy", "工作区不可用"))?;
+            github_mcp::recheck_call(&db, &request, &authorized)
+        };
+        #[cfg(target_os = "macos")]
+        {
+            recheck().map_err(|e| e.code.to_owned())?;
+            let message = format!(
+                "使用本机 GitHub CLI 登录，通过官方 GitHub MCP 只读端点读取 {}。\n本次操作为 {}，不会上传工作区文件。",
+                authorized.repository, authorized.tool,
+            );
+            let (send, receive) = std::sync::mpsc::sync_channel(1);
+            window.run_on_main_thread(move || {
+                let _ = send.send(mac_desktop::dialog("允许本次 GitHub 读取？", &message, Some("读取一次")));
+            }).map_err(|_| "busy")?;
+            if !receive.recv().unwrap_or(false) { return Err("cancelled".to_string()) }
+        }
+        github_mcp::call_live_guarded(&authorized, recheck).map_err(|e| e.code.to_owned())
     })
     .await
-    .map_err(|_| "GitHub MCP 读取中断".to_owned())?
-    .map_err(|e| e.to_string())
+    .map_err(|_| "transport_error".to_owned())?
 }
 
 #[tauri::command]

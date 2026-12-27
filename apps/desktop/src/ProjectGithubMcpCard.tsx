@@ -104,13 +104,31 @@ function normalizeRepository(value: string): string | null {
   return (owner + '/' + repo).toLowerCase()
 }
 
+// IPC failures can include internal paths or a transport's response. Render
+// only fixed messages for recognized host codes, even on older clients.
+const failures = new Map([
+  ['invalid_repository', '请输入有效的 GitHub 仓库名（owner/repo）。'],
+  ['not_bound', '请先保存 GitHub 仓库。'],
+  ['project_not_found', '项目已移除，请重新选择。'],
+  ['project_not_selected', '当前项目已变化，请返回目标项目。'],
+  ['repository_mismatch', '目标仓库与项目绑定的仓库不一致，请重新核对。'],
+  ['grant_changed', '读取期间授权已变化。请核对仓库，重新读取。'],
+  ['not_enabled', '请先为当前仓库开启只读访问。'],
+  ['github_auth_unavailable', '未能确认 GitHub CLI 登录。请先在本机完成 GitHub 官方登录。'],
+  ['github_mcp_network_error', '无法连接 GitHub MCP。请检查网络后重试。'],
+  ['github_mcp_http_error', 'GitHub 拒绝了本次请求。请检查仓库权限与登录状态。'],
+  ['invalid_response', 'GitHub 返回的数据不完整或无法识别。'],
+  ['repository_not_found', '未找到该仓库，请确认名称与访问权限。'],
+  ['cancelled', '已取消本次读取。'],
+  ['busy', '工作区忙，请稍后重试。'],
+  ['offline', '当前为离线模式，无法读取 GitHub。'],
+])
+
 function errorDetail(error: unknown): string {
-  if (typeof error === 'string' && error.trim()) return error.trim()
-  if (error && typeof error === 'object' && 'message' in error) {
-    const message = (error as { message?: unknown }).message
-    if (typeof message === 'string' && message.trim()) return message.trim()
-  }
-  return ''
+  const value = typeof error === 'string' ? error
+    : error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : ''
+  const code = /\(([a-z_]+)\)$/.exec(value)?.[1] ?? value
+  return failures.get(code) ?? ''
 }
 
 function parseBinding(value: unknown, projectId: number): GithubMcpBinding | null {
