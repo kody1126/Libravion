@@ -47,7 +47,8 @@
             440,
             440,
             467
-          ]
+          ],
+          "keySeenByThePage": "ArrowDown"
         },
         {
           "after": {
@@ -72,7 +73,8 @@
             360,
             360,
             333
-          ]
+          ],
+          "keySeenByThePage": "ArrowUp"
         },
         {
           "after": {
@@ -97,7 +99,9 @@
             31362,
             31789,
             31900
-          ]
+          ],
+          "keySeenByThePage": "End",
+          "note": "The macOS key that was sent is reported by WebKit as End, not as PageDown: macOS has no Page Down key of its own, and the Fn modifier cannot be synthesised here. The pane answers End by jumping to the end of the conversation."
         },
         {
           "after": {
@@ -122,7 +126,8 @@
             1812,
             2307,
             2775
-          ]
+          ],
+          "keySeenByThePage": " "
         }
       ],
       "tabPresses": 7,
@@ -182,7 +187,8 @@
             760,
             880,
             1000
-          ]
+          ],
+          "keySeenByThePage": "ArrowDown"
         },
         {
           "after": {
@@ -207,7 +213,8 @@
             40,
             0,
             0
-          ]
+          ],
+          "keySeenByThePage": "ArrowUp"
         },
         {
           "after": {
@@ -232,7 +239,9 @@
             31932,
             31932,
             31932
-          ]
+          ],
+          "keySeenByThePage": "End",
+          "note": "The macOS key that was sent is reported by WebKit as End, not as PageDown: macOS has no Page Down key of its own, and the Fn modifier cannot be synthesised here. The pane answers End by jumping to the end of the conversation."
         },
         {
           "after": {
@@ -257,7 +266,8 @@
             1795,
             2308,
             2795
-          ]
+          ],
+          "keySeenByThePage": " "
         }
       ],
       "tabPresses": 7,

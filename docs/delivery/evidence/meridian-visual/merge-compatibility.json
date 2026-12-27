@@ -43,7 +43,7 @@
       "build": "pass"
     },
     "reading": "601 = this branch 563 plus the 38 tests Kody added on his branch. Every test on both sides passes on the merged tree; no test was skipped, removed or weakened.",
-    "verifiedAt": "1f0c7d83c258408a78a0bd78e9a8f988654d5fca (the commit that adds the keyboard handling of the scroll panes). The commit after it changes only this file and the delivery document: `git diff --stat 1f0c7d83c258408a78a0bd78e9a8f988654d5fca..HEAD -- apps/desktop/src` is empty."
+    "verifiedAt": "1f0c7d83c258408a78a0bd78e9a8f988654d5fca (the commit that adds the keyboard handling of the scroll panes). The commits after it change only the delivery document and the evidence files under docs/: `git diff --stat 1f0c7d83c258408a78a0bd78e9a8f988654d5fca..HEAD -- apps/desktop/src` is empty."
   },
   "reproduce": [
     "git fetch --quiet https://github.com/kody1126/Libravion.git collab/macos-personal-delivery-001",

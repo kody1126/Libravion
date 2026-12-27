@@ -509,9 +509,9 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 
 ### 10.13.2 引擎规则（实测，不是推断）
 
-「滚动容器能不能进入 Tab 顺序」是**引擎决定**，本节的两条规则都是量出来的：
+「滚动容器能不能进入 Tab 顺序」是**引擎决定**。本节写的是量到的事实：
 
-- **WebKit**（macOS 版实际使用的引擎）：滚动容器**默认不进入** Tab 顺序。原生矩阵 21 个状态实测：三个面板 `tabIndex: -1`、`takesFocus: false`。
+- **WebKit**（macOS 版实际使用的引擎）：本外壳的三个面板改前**根本拿不到焦点**，因此也不在 Tab 顺序里。原生矩阵 21 个状态实测：三个面板 `tabIndex: -1`、`takesFocus: false`。WebKit 自己有没有「无可聚焦后代就自动进 Tab 顺序」这条默认规则，本轮**没有**单独测量（合成页探针只做了 Chromium 那一侧），所以这里只写量到的事实，不替引擎下结论。
 - **Chromium**：滚动容器**只有在没有可聚焦后代时**才进入 Tab 顺序。合成页探针（`harness/session-keyboard-check.mjs --rule`）实测：没有可聚焦后代的 `plain` / `container` / `flexchild` / `inner-scroller` 都在顺序里；有一个可聚焦后代的 `withbutton` 不在；外层 `nested` 因为内层滚动容器自己可聚焦，也不在。
 
 **本外壳的三个面板一直都有可聚焦后代**，所以 Chromium 的默认规则**从未**救过它们：
@@ -536,7 +536,9 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 
 会话面板**不是** live region，也不是 `role="log"`：答案正文仍然不会被朗读，回合变化依旧由既有的 `role="status"` 区域播报。
 
-另外，面板**自己处理方向键**（`UnifiedSessionView.tsx` 的 `scrollPaneWithKeyboard`）。原因是两个引擎的默认行为**不一致**：只补 `tabindex` 的中间状态实测下来，Chromium 一按方向键滚动约 33 px，WebKit 只挪约 13 px，而且**从面板顶部出发时 WebKit 一次都不动**（0 → 0）。只补 `tabindex` 的话，同一个界面在两个引擎里的滚动手感不一样，在 WebKit 上基本等于滚不动。所以面板自己把 ArrowUp / ArrowDown / PageUp / PageDown / Home / End 变成固定步长（120 px，Shift 为一屏），并 `preventDefault()` 掉引擎默认；来自面板内部控件的按键不劫持。
+另外，**会话面板**自己处理方向键（`UnifiedSessionView.tsx` 的 `scrollPaneWithKeyboard`）。原因是两个引擎的默认行为**不一致**：只补 `tabindex` 的中间状态实测下来，Chromium 按 5 次方向键滚动 167 px（约 33 px/次），WebKit 只挪约 13 px，而且**从面板顶部出发时 WebKit 一次都不动**（0 → 0）。只补 `tabindex` 的话，同一个界面在两个引擎里的滚动手感不一样，在 WebKit 上基本等于滚不动。所以会话面板把 ArrowUp / ArrowDown / PageUp / PageDown / Home / End 变成固定步长（120 px，Shift 为一屏），并 `preventDefault()` 掉引擎默认；来自面板内部控件的按键不劫持。
+
+侧栏与活动抽屉**不接管方向键**：它们里面的内容本身就是会话行、项目行与控件按钮，Tab 走过去就能用键盘滚动，引擎默认足够。会话面板是唯一需要自己滚的——它装的是长文本答案，按钮在正文之外。
 
 ### 10.13.4 取证
 
@@ -547,7 +549,7 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 | 真实外壳 `/harness/index.html?view=session&turns=40` | 40 个停靠点，**两个面板都不在** | 42 个停靠点，新增的正是 `.alpha2-side-scroll` 与 `.alpha2-stream`，其余停靠点顺序完全一致 |
 | 离屏夹具 `/harness/narrow-window.html?view=session&drawer=open`（会话里有代码块） | 154 个停靠点，**三个面板一个都不在** | 157 个停靠点，三个面板都在 |
 
-聚焦会话面板后按 5 次 ArrowDown：`scrollTop` 0 → 600（面板自己的固定步长，两个页面都是）。
+聚焦会话面板后按 5 次 ArrowDown：`scrollTop` 0 → 600（面板自己的固定步长，两个页面都是）。只补 `tabindex`、不接管按键的中间状态下，同一个探针在 Chromium 上量到 0 → 167（引擎默认，约 33 px/次），这一档也一并归档在 `session-keyboard-chromium.json` 的 `shell-tabindex-only`。
 
 **原生 WKWebView**（`harness/webkit-keyboard.swift`，向 WKWebView 送真实按键，页面记录自己收到的 `event.key`）：
 
@@ -567,13 +569,13 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 
 `test/scroll-pane-keyboard.test.mjs`（6 条）：三个面板都带 `tabIndex=0`、role 与名称；会话面板**不是** live region、也不是 `log`；样式表里三个面板的焦点环规则存在；**会话面板用方向键滚动自己**（行为断言：ArrowDown / ArrowUp / PageDown / End / Home 的位移、`preventDefault()` 被调用、来自子控件的按键不被劫持）。
 
-**在改动前的代码上，其中 4 条会失败**（面板没有 `tabIndex` / role / 名称，也没有键盘滚动）。
+**在改动前的代码上实测：6 条里恰好 4 条失败**（三个面板的 `tabIndex` / role / 名称，以及键盘滚动那条）；另 2 条（会话面板不是 live region、三个面板的焦点环样式）本来就通过。
 
 ### 10.13.6 复验
 
 - `npm run typecheck` 通过 · `npm run build` 通过 · `npm test` **563 / 563**
 - 视觉矩阵会话页 6/6、长对话 6/6，**与基线逐字节一致（12/12）**；原生 WebKit 矩阵 **21 / 21**，21 张截图逐字节一致
-- 窄窗口矩阵 **0 / 87** 失败：焦点走查的 `focus.reachable` / `focus.ringVisible` / `focus.ringNotClipped` / `focus.regionsCovered` 各 **15 / 15** 通过
+- 窄窗口矩阵 **0 / 87** 失败（本轮在当前代码上重跑，87 个状态、0 失败）：焦点走查的 `focus.reachable` / `focus.ringVisible` / `focus.ringNotClipped` / `focus.regionsCovered` 各 **15 / 15** 通过
 - 与 Kody 分支合并 **601 / 601**（合并提交 `c000838ad886448f1f82124dfe494d305c45e090`，merge tree `41831f4549d5c1422be07ad7f6919545ca12b509`，冲突 0；在 `1f0c7d8` 上复跑）。详见 `docs/delivery/evidence/meridian-visual/merge-compatibility.json`。
 
 证据：`docs/delivery/evidence/meridian-visual/scroll-pane-keyboard.json`、`session-keyboard-chromium.json`、`session-keyboard-webkit.json`、`native-keyboard-panes.json`。
