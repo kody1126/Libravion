@@ -748,9 +748,13 @@ fn main() {
         return;
     }
     #[cfg(target_os = "macos")]
-    if let Err(err) = mac_desktop::prepare() {
-        mac_desktop::startup_error(&err.to_string());
-        std::process::exit(1);
+    match mac_desktop::prepare() {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(err) => {
+            mac_desktop::startup_error(&err.to_string());
+            std::process::exit(1);
+        }
     }
     let auth_host = agent_auth::Host::default();
     let auth_for_preview = auth_host.clone();

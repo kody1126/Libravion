@@ -129,6 +129,9 @@ impl Store {
         )?;
         let version = db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
         if (1..WORKSPACE_SCHEMA_VERSION_I64).contains(&version) && path != Path::new(":memory:") {
+            #[cfg(target_os = "macos")]
+            crate::mac_desktop::check_upgrade(path, version)
+                .map_err(crate::session_lifecycle::BackupFailure)?;
             // Backup cannot read from a write transaction. EXCLUSIVE locking
             // mode retains the writer lock while making the verified copy.
             db.execute_batch("COMMIT;")?;
