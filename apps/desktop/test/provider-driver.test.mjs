@@ -39,3 +39,17 @@ test('the desktop has one provider request boundary and one owner-checked stream
   await assert.rejects(provider.acp({ op:'connect', agent:'grok' }, () => {}), /未识别/)
   assert.equal(calls.length, 4)
 })
+
+test('one reviewed workflow binding travels beside its turn and never inside provider text or selection', async () => {
+  const workflow = { projectId: 2, flow: { id: 10, revision: 1 }, nodeId: 'review', digest: 'e'.repeat(64) }
+  const input = { session: 8, runtimeId: 'r', catalogEpoch: 42, requestId: 'i', prompt: 'local fixture', model: 'fixture' }
+  const turn = { id: 'a', request: 'r-3', selection: { model: 'local', effort: null }, text: 'local fixture' }
+  await provider.codex.send(input, workflow)
+  await provider.acp({ op: 'send', agent: 'antigravity', ...turn, workflow }, () => {})
+  await provider.acp({ op: 'send', agent: 'dsh', ...turn }, () => {})
+  assert.deepEqual(calls.slice(-3).map(({ request }) => request), [
+    { provider: 'codex', action: { op: 'send', workflow, turn: { kind: 'appServer', input } } },
+    { provider: 'antigravity', action: { op: 'send', workflow, turn: { kind: 'acp', ...turn } } },
+    { provider: 'deepseek-harness', action: { op: 'send', turn: { kind: 'acp', ...turn } } },
+  ])
+})

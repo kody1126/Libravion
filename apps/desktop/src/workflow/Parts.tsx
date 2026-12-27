@@ -1,0 +1,88 @@
+import { agents, type Agent, type NodeRun, type NodeSpec, type NodeState, type RunState } from './contract'
+import { agentName, executor, layers, lengthOf } from './model'
+
+const states: Record<RunState | NodeState, [string, string]> = {
+  draft: ['草稿', 'neutral'], pending: ['未开始', 'neutral'],
+  active: ['已启动', 'running'], running: ['运行中', 'running'],
+  paused: ['已暂停', 'waiting'], waiting: ['等待中', 'waiting'],
+  stopping: ['停止中', 'waiting'], stopped: ['已停止', 'neutral'],
+  failed: ['失败', 'danger'], done: ['已完成', 'ready'],
+  blocked: ['等待上游', 'waiting'], unknown: ['状态未知', 'unknown'],
+}
+
+// The host uses blocked for unmet dependencies, waiting for a ready
+// human/approval/agent task. Only an actual approval uses governance styling.
+export function Status({ state, approval = false }: { state: RunState | NodeState; approval?: boolean }) {
+  const [label, tone] = state === 'waiting' && approval ? ['待批准', 'governance'] : states[state]
+  return <span className={'lr-status is-' + tone}>{label}</span>
+}
+
+const localDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'medium' })
+
+export function Stamp({ time }: { time: number }) {
+  const date = new Date(time)
+  return Number.isFinite(date.getTime()) ? <time dateTime={date.toISOString()}>{localDate.format(date)}</time> : '时间未知'
+}
+
+export function AgentSelect({ value, onChange, disabled = false }: {
+  value: Agent | null
+  onChange: (agent: Agent | null) => void
+  disabled?: boolean
+}) {
+  return <label>执行 Agent
+    <select value={value ?? ''} disabled={disabled} onChange={e => onChange((e.target.value || null) as Agent | null)}>
+      <option value="">待指派</option>
+      {agents.map(id => <option key={id} value={id}>{agentName(id)}</option>)}
+    </select>
+  </label>
+}
+
+type TextProps = {
+  label: string
+  value: string
+  onChange: (value: string) => void
+  rows?: number
+  limit?: number
+  hint?: string
+  disabled?: boolean
+}
+
+export function TextField({ label, value, onChange, rows, hint, limit, disabled }: TextProps) {
+  const size = lengthOf(value)
+  const invalid = !!limit && size > limit
+  const props = {
+    'aria-label': label, 'aria-invalid': invalid, value, disabled,
+    onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => onChange(event.target.value),
+  }
+  return <label>
+    <span className="wf-line">{label}
+      {limit && size >= limit * 0.8 && <small className={invalid ? 'wf-error' : ''}>{size} / {limit}</small>}
+    </span>
+    {rows ? <textarea {...props} rows={rows} /> : <input {...props} type="text" />}
+    {hint && <small>{hint}</small>}
+  </label>
+}
+
+type PickerProps = { nodes: NodeSpec[]; runs?: NodeRun[]; selected: string; choose: (id: string) => void }
+
+export function NodePicker({ nodes, runs, selected, choose }: PickerProps) {
+  const grouped = layers(nodes) ?? [nodes]
+  return <nav aria-label="节点与依赖" className="wf-stack">
+    {grouped.map((group, layer) => <div className="wf-group" key={layer}>
+      <small>第 {layer + 1} 层{group.length > 1 && ' · ' + group.length + ' 个节点'}</small>
+      {group.map(node => {
+        const run = runs?.find(item => item.id === node.id)
+        const index = nodes.indexOf(node) + 1
+        return <button type="button" key={node.id} className="lr-row" aria-pressed={selected === node.id}
+          onClick={() => choose(node.id)}>
+          <span className="wf-field">
+            <strong>{index}. {node.title.trim() || '未命名节点'}</strong>
+            <small>{executor(node)}{node.dependsOn.length > 0 &&
+              ' · 依赖 ' + node.dependsOn.map(id => nodes.findIndex(n => n.id === id) + 1).join('、')}</small>
+          </span>
+          {run && <Status state={run.state} approval={node.kind === 'approval'} />}
+        </button>
+      })}
+    </div>)}
+  </nav>
+}

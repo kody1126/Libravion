@@ -1,0 +1,738 @@
+use super::*;
+use crate::provider_driver::Provider;
+use model::Definition;
+use rusqlite::params;
+use serde_json::json;
+use std::path::Path;
+
+const T: i64 = 1_800_000_000_000;
+const REQUEST: &str = "58025684-46fb-4297-97a2-37b243641127";
+const OTHER: &str = "73bd7f41-16d3-436e-a0de-b3b92eb3c16e";
+
+fn fixture() -> Result<Store> {
+    let st = Store::open(Path::new(":memory:"))?;
+    st.0.execute_batch("INSERT INTO projects VALUES(1,'Cedar'),(2,'Birch');
+        INSERT INTO sessions VALUES(1,1,'A',NULL),(2,1,'B',NULL),(3,2,'C',NULL),(4,NULL,'Loose',NULL);
+        UPDATE selection SET project=1,session=1 WHERE id=1;")?;
+    Ok(st)
+}
+fn spec(id: &str, kind: &str, parents: &[&str]) -> Value {
+    json!({"id":id,"kind":kind,"title":id,"goal":format!("完成任务 {id}"),"acceptance":"提交可核验结果",
+        "agent":(kind=="agent").then_some("codex"),"dependsOn":parents,"priority":4,"context":"",
+        "links":["https://github.com/example/repo/pull/2","worktree:feature_1"]})
+}
+fn graph(nodes: Vec<Value>) -> Value {
+    json!({"name":"合成交付","goal":"只使用合成输入","nodes":nodes,
+        "policy":{"parallel":1,"maxAgentTurns":3,"maxRetries":1,"ttlMinutes":10,"maxDepth":8}})
+}
+fn send(st: &Store, command: Value, now: i64) -> Result<Value> {
+    execute(st, None, 1, serde_json::from_value(command)?, now)
+}
+fn save(st: &Store, def: Value) -> Result<Value> {
+    send(st, json!({"op":"save","prior":null,"definition":def}), T)
+}
+fn key(f: &Value) -> Value {
+    json!({"id":f["id"],"revision":f["revision"]})
+}
+fn read(st: &Store, f: &Value) -> Result<Value> {
+    send(st, json!({"op":"read","id":f["id"]}), T + 300)
+}
+fn control(st: &Store, f: &Value, action: &str) -> Result<Value> {
+    send(
+        st,
+        json!({"op":"control","action":action,"flow":key(f)}),
+        T + 300,
+    )
+}
+fn start(st: &Store, nodes: Vec<Value>) -> Result<Value> {
+    control(st, &save(st, graph(nodes))?, "start")
+}
+fn act(st: &Store, f: &Value, node: &str, action: &str, text: &str) -> Result<Value> {
+    send(
+        st,
+        json!({"op":"node","action":action,"nodeId":node,"flow":key(f),"text":text,
+        "agent":null,"evidence":[]}),
+        T + 300,
+    )
+}
+fn preview(st: &Store, f: &Value, node: &str, session: &str) -> Result<Value> {
+    send(
+        st,
+        json!({"op":"preview","flow":key(f),"nodeId":node,"sessionId":session,
+              "target":{"runtimeId":"run","model":"offline","effort":null,"catalogEpoch":7}}),
+        T + 300,
+    )
+}
+fn binding(f: &Value, node: &str, p: &Value) -> Result<Binding> {
+    Ok(serde_json::from_value(
+        json!({"projectId":1,"flow":key(f),"nodeId":node,"digest":p["digest"]}),
+    )?)
+}
+fn reserve(
+    st: &Store,
+    b: &Binding,
+    p: &Value,
+    session: &str,
+    request: &str,
+    now: i64,
+) -> Result<dispatch::Ticket> {
+    dispatch::reserve(
+        st,
+        b,
+        Send {
+            agent: Provider::Codex,
+            session,
+            request,
+            prompt: p["prompt"].as_str().unwrap(),
+            stamp: &hash(("run", 7, "offline", Option::<String>::None))?,
+        },
+        now,
+    )
+}
+fn dispatch_first(st: &Store, f: &Value) -> Result<Value> {
+    let p = preview(st, f, "task", "1")?;
+    reserve(st, &binding(f, "task", &p)?, &p, "1", REQUEST, T + 300)?;
+    Ok(p)
+}
+
+#[test]
+fn graph_validation_rejects_unknown_authority_cycles_overflow_and_hidden_material() -> Result<()> {
+    let st = fixture()?;
+    let good = graph(vec![spec("a", "approval", &["b"]), spec("b", "human", &[])]);
+    for (path, value) in [
+        ("/nodes/0/dependsOn", json!(["a"])),
+        ("/nodes/1/dependsOn", json!(["a"])),
+        ("/nodes/0/dependsOn", json!(["missing"])),
+        ("/nodes/0/dependsOn", json!(["b", "b"])),
+        ("/nodes/0/id", json!("b")),
+        ("/nodes/0/id", json!("../oops")),
+        ("/nodes/0/agent", json!("codex")),
+        ("/nodes/0/agent", json!("fake")),
+        ("/nodes/0/acceptance", json!(" ")),
+        ("/nodes/0/priority", json!(10)),
+        ("/nodes/1/context", json!("a".repeat(4001))),
+        (
+            "/nodes/0/context",
+            json!("<system-reminder>hidden</system-reminder>"),
+        ),
+        (
+            "/nodes/0/goal",
+            json!("authorization: Bearer not-for-display"),
+        ),
+        ("/policy/maxDepth", json!(1)),
+        ("/policy/parallel", json!(0)),
+        ("/policy/parallel", json!(5)),
+        ("/policy/maxRetries", json!(4)),
+        ("/policy/maxAgentTurns", json!(33)),
+        ("/policy/ttlMinutes", json!(4)),
+        ("/policy/ttlMinutes", json!(10081)),
+        ("/nodes", json!(Vec::<String>::new())),
+    ] {
+        let mut bad = good.clone();
+        *bad.pointer_mut(path).unwrap() = value;
+        assert!(save(&st, bad).is_err(), "{path}");
+    }
+    let mut bad = good.clone();
+    bad["nodes"][0]["state"] = json!("done");
+    assert!(save(&st, bad).is_err());
+    assert!(save(
+        &st,
+        graph(
+            (0..33)
+                .map(|i| spec(&format!("n{i}"), "human", &[]))
+                .collect()
+        )
+    )
+    .is_err());
+    for link in [
+        "https://github.com/a/b/issues/0",
+        "https://other.example/a/b/pull/5",
+        "https://github.com/a/b/pull/5?token=ineligible",
+        "https://github.com/a/../issues/1",
+        "https://github.com/a/b/issues/5#comment",
+        "worktree:../x",
+        "worktree:",
+        "a314",
+    ] {
+        assert!(!validation::valid_link(link));
+    }
+    assert!(validation::valid_link(
+        "https://github.com/org/repo/issues/23"
+    ));
+    assert!(validation::valid_link(&format!(
+        "https://github.com/org/repo/commit/{}",
+        "a".repeat(40)
+    )));
+    assert!(send(&st, json!({"op":"list"}), T)?
+        .as_array()
+        .unwrap()
+        .is_empty());
+    Ok(())
+}
+
+#[test]
+fn definitions_are_project_bound_and_only_draft_revisions_are_mutable() -> Result<()> {
+    let st = fixture()?;
+    let mut def = graph(vec![spec("task", "agent", &[])]);
+    def["policy"]["maxAgentTurns"] = json!(0);
+    let draft = save(&st, def.clone())?;
+    assert_eq!(draft["controls"], json!(["delete"]));
+    assert!(control(&st, &draft, "start").is_err());
+    def["policy"]["maxAgentTurns"] = json!(1);
+    let edit = json!({"op":"save","prior":key(&draft),"definition":def});
+    let saved = send(&st, edit.clone(), T + 20)?;
+    assert_eq!(saved["revision"], 2);
+    assert!(send(&st, edit, T + 21).is_err());
+    assert!(control(&st, &draft, "delete").is_err());
+    let f = control(&st, &saved, "start")?;
+    assert!(control(&st, &f, "delete").is_err());
+    assert!(send(
+        &st,
+        json!({"op":"save","prior":key(&f),"definition":def}),
+        T + 300
+    )
+    .is_err());
+    st.0.execute("UPDATE selection SET project=2,session=3", [])?;
+    assert!(read(&st, &f).is_err());
+    assert!(execute(&st, None, 2, Command::Read { id: 1 }, T + 301).is_err());
+    st.0.execute("UPDATE selection SET project=1,session=1", [])?;
+    let copy = save(&st, def)?;
+    assert!(control(&st, &copy, "delete")?.is_null());
+    assert!(read(&st, &copy).is_err());
+    Ok(())
+}
+
+#[test]
+fn actual_checkpoint_then_approval_rejection_correction_and_final_review() -> Result<()> {
+    let st = fixture()?;
+    let f = start(
+        &st,
+        vec![
+            spec("review", "approval", &["manual"]),
+            spec("manual", "human", &["count"]),
+            spec("count", "checkpoint", &[]),
+        ],
+    )?;
+    assert_eq!(f["nodes"][0]["state"], "blocked");
+    assert_eq!(f["nodes"][1]["state"], "waiting");
+    assert!(f["nodes"][2]["result"]
+        .as_str()
+        .unwrap()
+        .contains("会话 2 个"));
+    assert!(act(&st, &f, "review", "approve", "").is_err());
+    assert!(act(&st, &f, "manual", "complete", "").is_err());
+    assert!(act(&st, &f, "manual", "dispatch", "").is_err());
+    let f = act(&st, &f, "manual", "complete", "本机记录已核对")?;
+    assert!(act(&st, &f, "review", "reject", "").is_err());
+    let f = act(&st, &f, "review", "reject", "缺少证据")?;
+    assert_eq!(f["state"], "failed");
+    let f = act(&st, &f, "review", "correct", "补充了独立验收依据")?;
+    let f = act(&st, &f, "review", "retry", "")?;
+    assert_eq!(f["state"], "paused");
+    assert!(act(&st, &f, "review", "approve", "").is_err());
+    let f = control(&st, &f, "resume")?;
+    let done = send(
+        &st,
+        json!({"op":"node","flow":key(&f),"nodeId":"review","action":"approve","text":"验收通过",
+        "evidence":["https://github.com/example/results/issues/1"],"agent":null}),
+        T + 300,
+    )?;
+    assert_eq!(done["state"], "done");
+    assert_eq!(done["nodes"][0]["attempt"], 2);
+    assert_eq!(done["usedAgentTurns"], 0);
+    assert_eq!(done["controls"], json!([]));
+    let events = done["events"].as_array().unwrap();
+    assert!(events.iter().any(|e| e["result"] == "缺少证据"));
+    assert!(events
+        .windows(2)
+        .all(|p| p[1]["seq"].as_i64() == p[0]["seq"].as_i64().map(|s| s + 1)));
+    Ok(())
+}
+
+#[test]
+fn preview_is_local_bound_one_use_short_lived_and_reserves_atomically() -> Result<()> {
+    let st = fixture()?;
+    let f = start(
+        &st,
+        vec![spec("task", "agent", &[]), spec("next", "agent", &[])],
+    )?;
+    for bad in ["01", "3", "4", "99", "-1"] {
+        assert!(preview(&st, &f, "task", bad).is_err());
+    }
+    let mut p = preview(&st, &f, "task", "1")?;
+    let b = binding(&f, "task", &p)?;
+    assert!(reserve(&st, &b, &p, "2", REQUEST, T + 300).is_err());
+    assert!(reserve(&st, &b, &p, "1", REQUEST, T + 300_301).is_err());
+    p["prompt"] = json!("其他内容");
+    assert!(reserve(&st, &b, &p, "1", REQUEST, T + 300).is_err());
+    let p = preview(&st, &f, "task", "1")?;
+    assert!(reserve(&st, &b, &p, "1", REQUEST, T + 300).is_err());
+    let b = binding(&f, "task", &p)?;
+    st.0.execute(
+        "INSERT INTO turns(session,prompt,state) VALUES(1,'revision','note')",
+        [],
+    )?;
+    assert!(reserve(&st, &b, &p, "1", REQUEST, T + 300).is_err());
+    let p = preview(&st, &f, "task", "1")?;
+    let b = binding(&f, "task", &p)?;
+    st.0.execute_batch("CREATE TEMP TRIGGER fault BEFORE INSERT ON workflow_events BEGIN SELECT RAISE(ABORT,'fixture');END;")?;
+    assert!(reserve(&st, &b, &p, "1", REQUEST, T + 300).is_err());
+    assert_eq!(read(&st, &f)?["usedAgentTurns"], 0);
+    st.0.execute_batch("DROP TRIGGER fault")?;
+    reserve(&st, &b, &p, "1", REQUEST, T + 300)?;
+    assert!(reserve(&st, &b, &p, "1", REQUEST, T + 300).is_err());
+    let running = read(&st, &f)?;
+    assert_eq!(running["usedAgentTurns"], 1);
+    assert!(preview(&st, &running, "next", "2").is_err());
+    let paused = control(&st, &running, "pause")?;
+    assert_eq!(paused["nodes"][0]["state"], "running");
+    let waiting = control(&st, &paused, "stop")?;
+    assert_eq!(waiting["state"], "stopping");
+    assert_eq!(waiting["nodes"][1]["state"], "stopped");
+    assert!(act(&st, &waiting, "task", "complete", "伪造终态").is_err());
+    Ok(())
+}
+
+fn inject(
+    st: &Store,
+    session: i64,
+    request: &str,
+    prompt: &str,
+    reply: Option<&str>,
+) -> Result<()> {
+    st.0.execute(
+        "UPDATE sessions SET thread='thread-'||id WHERE id=?",
+        [session],
+    )?;
+    st.0.execute(
+        "INSERT INTO turns(session,prompt,reply,runtime_id,request_id,state,native_id)
+        VALUES (?,?,?,'run',?,?,?)",
+        params![
+            session,
+            prompt,
+            reply,
+            request,
+            if reply.is_some() {
+                "completed"
+            } else {
+                "unknown"
+            },
+            reply.map(|_| format!("turn-{request}"))
+        ],
+    )?;
+    attach_codex(
+        &st.0,
+        st.0.last_insert_rowid(),
+        session,
+        Some(request),
+        prompt,
+        T + 300,
+    )?;
+    Ok(())
+}
+#[test]
+fn interrupted_delivery_is_never_replayed_or_reassigned_and_exact_reply_can_reconcile() -> Result<()>
+{
+    let st = fixture()?;
+    let f = start(
+        &st,
+        vec![
+            spec("task", "agent", &[]),
+            spec("review", "approval", &["task"]),
+        ],
+    )?;
+    let p = dispatch_first(&st, &f)?;
+    inject(&st, 1, REQUEST, p["prompt"].as_str().unwrap(), None)?;
+    receipt::startup(&st.0, T + 300)?;
+    let u = read(&st, &f)?;
+    assert_eq!(u["state"], "unknown");
+    assert_eq!(u["nodes"][0]["allowed"], json!(["reconcile"]));
+    assert!(act(&st, &u, "task", "retry", "").is_err());
+    assert_eq!(act(&st, &u, "task", "reconcile", "")?, u);
+    assert_eq!(
+        st.0.query_row("SELECT count(*) FROM workflow_attempts", [], |r| r
+            .get::<_, i64>(0))?,
+        1
+    );
+    st.0.execute("UPDATE turns SET prompt='mutated',reply='bad',native_id='proof',state='completed' WHERE request_id=?",[REQUEST])?;
+    assert_eq!(act(&st, &u, "task", "reconcile", "")?, u);
+    st.0.execute(
+        "UPDATE turns SET prompt=?,reply='交接结果' WHERE request_id=?",
+        params![p["prompt"].as_str(), REQUEST],
+    )?;
+    let verified = act(&st, &u, "task", "reconcile", "")?;
+    assert_eq!(verified["state"], "paused");
+    assert_eq!(verified["nodes"][0]["result"], "交接结果");
+    let f = control(&st, &verified, "resume")?;
+    assert_eq!(act(&st, &f, "review", "approve", "")?["state"], "done");
+    Ok(())
+}
+
+#[test]
+fn recovered_stop_needs_a_proven_terminal_and_does_not_publish_hidden_reply() -> Result<()> {
+    let st = fixture()?;
+    let f = start(&st, vec![spec("task", "agent", &[])])?;
+    let p = dispatch_first(&st, &f)?;
+    inject(&st, 1, REQUEST, p["prompt"].as_str().unwrap(), None)?;
+    let stopping = control(&st, &read(&st, &f)?, "stop")?;
+    assert_eq!(stopping["state"], "stopping");
+    receipt::startup(&st.0, T + 300)?;
+    let u = read(&st, &f)?;
+    assert_eq!(u["state"], "stopping");
+    assert_eq!(u["nodes"][0]["state"], "unknown");
+    st.0.execute("UPDATE turns SET state='completed',native_id='proof',reply='<think>private fixture</think>' WHERE request_id=?",[REQUEST])?;
+    receipt::startup(&st.0, T + 300)?;
+    let stopped = read(&st, &f)?;
+    assert!(!stopped.to_string().contains("private fixture"));
+    assert_eq!(stopped["state"], "stopped");
+    assert_eq!(stopped["nodes"][0]["state"], "done");
+    assert_eq!(stopped["usedAgentTurns"], 1);
+    Ok(())
+}
+
+#[test]
+fn parallel_slots_do_not_share_sessions_or_send_indirect_results() -> Result<()> {
+    let st = fixture()?;
+    let mut d = graph(vec![
+        spec("task", "agent", &[]),
+        spec("peer", "agent", &[]),
+        spec("third", "agent", &["task"]),
+    ]);
+    d["policy"]["parallel"] = json!(2);
+    let f = control(&st, &save(&st, d)?, "start")?;
+    let first = dispatch_first(&st, &f)?;
+    let f = read(&st, &f)?;
+    assert!(preview(&st, &f, "peer", "1").is_err());
+    let p = preview(&st, &f, "peer", "2")?;
+    let b = binding(&f, "peer", &p)?;
+    assert!(reserve(&st, &b, &p, "2", REQUEST, T + 300).is_err());
+    reserve(&st, &b, &p, "2", OTHER, T + 300)?;
+    let f = read(&st, &f)?;
+    assert_eq!(f["usedAgentTurns"], 2);
+    inject(
+        &st,
+        2,
+        OTHER,
+        p["prompt"].as_str().unwrap(),
+        Some("unrelated answer"),
+    )?;
+    inject(
+        &st,
+        1,
+        REQUEST,
+        first["prompt"].as_str().unwrap(),
+        Some("direct deliverable"),
+    )?;
+    receipt::startup(&st.0, T + 300)?;
+    let r = control(&st, &read(&st, &f)?, "resume")?;
+    let p = preview(&st, &r, "third", "1")?;
+    let prompt = p["prompt"].as_str().unwrap();
+    assert!(prompt.contains("direct deliverable") && !prompt.contains("unrelated answer"));
+    assert_eq!(r["usedAgentTurns"], 2);
+    Ok(())
+}
+
+#[test]
+fn known_preflight_rejection_consumes_budget_and_retries_require_fresh_approval() -> Result<()> {
+    for budget in [1, 2] {
+        let st = fixture()?;
+        let mut d = graph(vec![spec("task", "agent", &[])]);
+        d["policy"]["maxAgentTurns"] = json!(budget);
+        d["policy"]["maxRetries"] = json!(1);
+        let f = control(&st, &save(&st, d)?, "start")?;
+        dispatch_first(&st, &f)?;
+        let mut current = Flow::load(&st.0, 1, 1)?;
+        current.settle(&st.0, None, 0, T + 300, true)?;
+        current.save(&st.0, T + 300)?;
+        let failed = read(&st, &f)?;
+        assert_eq!(failed["state"], "failed");
+        assert_eq!(failed["usedAgentTurns"], 1);
+        if budget == 1 {
+            assert!(act(&st, &failed, "task", "retry", "").is_err());
+            continue;
+        }
+        let f = act(&st, &failed, "task", "retry", "")?;
+        assert!(preview(&st, &f, "task", "1").is_err());
+        let f = control(&st, &f, "resume")?;
+        let p = preview(&st, &f, "task", "1")?;
+        let b = binding(&f, "task", &p)?;
+        assert!(reserve(&st, &b, &p, "1", REQUEST, T + 300).is_err());
+        reserve(&st, &b, &p, "1", OTHER, T + 300)?;
+        let mut f = Flow::load(&st.0, 1, 1)?;
+        f.settle(&st.0, None, 0, T + 300, true)?;
+        f.save(&st.0, T + 300)?;
+        let view = f.view(&st.0)?;
+        assert!(act(&st, &view, "task", "retry", "").is_err());
+        assert_eq!(view["usedAgentTurns"], 2);
+    }
+    Ok(())
+}
+
+#[test]
+fn expired_run_and_old_preview_cannot_be_revived_by_time_or_restart() -> Result<()> {
+    let st = fixture()?;
+    let f = start(&st, vec![spec("task", "agent", &[])])?;
+    let p = preview(&st, &f, "task", "1")?;
+    receipt::startup(&st.0, T + 300)?;
+    assert_eq!(read(&st, &f)?["state"], "paused");
+    assert!(reserve(&st, &binding(&f, "task", &p)?, &p, "1", REQUEST, T + 300).is_err());
+    let f = control(&st, &read(&st, &f)?, "resume")?;
+    let expired = send(&st, json!({"op":"read","id":f["id"]}), T + 600_300)?;
+    assert_eq!(expired["state"], "stopped");
+    assert_eq!(expired["usedAgentTurns"], 0);
+    assert!(control(&st, &expired, "resume").is_err());
+    Ok(())
+}
+
+#[test]
+fn proposals_are_editable_and_do_not_grant_tools_or_dispatch() -> Result<()> {
+    let st = fixture()?;
+    for (goal, count) in [("概括本周阅读", 1), ("修复登录问题然后测试", 6)] {
+        let p = send(&st, json!({"op":"propose","goal":goal}), T)?;
+        let d: Definition = serde_json::from_value(p["definition"].clone())?;
+        assert_eq!(d.nodes.len(), count);
+        assert!(d.nodes.iter().all(|n| n.agent.is_none()));
+        validation::validate(&d)?;
+    }
+    assert_eq!(send(&st, json!({"op":"list"}), T)?, json!([]));
+    Ok(())
+}
+
+// Real store, native validation, turn registries and transport framing. Both
+// endpoints are the repository's synthetic Node peers. Never a live CLI.
+#[cfg(target_os = "macos")]
+pub(crate) fn exercise_transports(registry: crate::native::Registry, root: &Path) -> Result<()> {
+    use std::sync::{Arc, Mutex};
+    let node = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join("node"))
+        .find(|p| p.is_file())
+        .ok_or("missing fixture runtime")?;
+    let host = Host::new(root.join("acp")).with_test_peer(
+        node,
+        std::fs::canonicalize("tests/native-preview-peer.mjs")?,
+        "normal",
+    );
+    let acp =
+        |v: Value| -> Result<Value> { Ok(host.handle_ipc(serde_json::from_value(v)?, |_| {})?) };
+    let core = Core {
+        control: Default::default(),
+        db: Mutex::new(fixture()?),
+        registry: Arc::new(Mutex::new(registry)),
+        cwd: root.join("workspace-v1/runtime"),
+        data_root: root.into(),
+        updates: crate::updates::test_service(),
+    };
+    let cmd = |command: Value| -> Result<Value> {
+        let store = core.db()?;
+        execute(
+            &store,
+            Some(&host),
+            1,
+            serde_json::from_value(command)?,
+            now_ms()?,
+        )
+    };
+    let mut review = spec("review", "agent", &["task"]);
+    review["agent"] = json!("deepseek-harness");
+    let definition = graph(vec![
+        spec("task", "agent", &[]),
+        review,
+        spec("accept", "approval", &["review"]),
+    ]);
+    let d = cmd(json!({"op":"save","definition":definition,"prior":null}))?;
+    let f = cmd(json!({"op":"control","flow":key(&d),"action":"start"}))?;
+    let plan = cmd(
+        json!({"op":"preview","nodeId":"task","sessionId":"1","flow":key(&f),
+        "target":{"model":"a","effort":"high","catalogEpoch":0,"runtimeId":"test"}}),
+    )?;
+    let req = |model: &str| crate::runtime::Request {
+        runtime_id: "test".into(),
+        catalog_epoch: 0,
+        session: 1,
+        request_id: REQUEST.into(),
+        model: model.into(),
+        effort: Some("high".into()),
+        prompt: plan["prompt"].as_str().unwrap().into(),
+    };
+    assert_eq!(core.send_checked(req("a")).unwrap_err()["notSent"], true);
+    let mut stale = Admission::new(&core, binding(&f, "task", &plan)?);
+    assert_eq!(
+        core.send_admitted(req("b"), Some(&mut stale)).unwrap_err()["notSent"],
+        true
+    );
+    stale.finish(None, true)?;
+    let mut gate = Admission::new(&core, binding(&f, "task", &plan)?);
+    core.send_admitted(req("a"), Some(&mut gate)).unwrap();
+    gate.finish(None, false)?;
+    let f = cmd(json!({"op":"read","id":d["id"]}))?;
+    assert_eq!(f["nodes"][0]["result"], "合成回复");
+    assert_eq!(f["usedAgentTurns"], 1);
+    assert_eq!(core.db()?.snapshot()?["turns"].as_array().unwrap().len(), 1);
+    acp(json!({"op":"connect","agent":"dsh"}))?;
+    let current = acp(json!({"op":"newInProject","agent":"dsh","projectId":1}))?;
+    let s = &current["sessions"][0];
+    let peer = &current["agents"]["dsh"];
+    let plan = cmd(
+        json!({"op":"preview","nodeId":"review","sessionId":s["id"],"flow":key(&f),
+        "target":{"model":s["model"],"effort":s["effort"],"catalogEpoch":null,"runtimeId":peer["runtime"]}}),
+    )?;
+    let prompt = plan["prompt"].as_str().unwrap();
+    assert!(prompt.contains("合成回复") && !prompt.contains("PRIVATE"));
+    let turn = json!({"op":"send","agent":"dsh","id":s["id"],"text":prompt,"request":peer["next"],
+        "selection":{"model":s["model"],"effort":s["effort"]}});
+    assert!(acp(turn.clone())?["notSent"].is_object());
+    let mut gate = Admission::new(&core, binding(&f, "review", &plan)?);
+    let mut events = vec![];
+    let response = host.handle_admitted(
+        serde_json::from_value(turn.clone())?,
+        |v| events.push(v),
+        Some(&mut gate),
+    )?;
+    assert!(response["notSent"].is_null(), "{}", response["reason"]);
+    assert!(events.iter().any(|e| e["kind"] == "committed"));
+    gate.finish(Some(&host), false)?;
+    let mut replay = Admission::new(&core, binding(&f, "review", &plan)?);
+    let response =
+        host.handle_admitted(serde_json::from_value(turn)?, |_| {}, Some(&mut replay))?;
+    assert!(response["notSent"].is_object());
+    replay.finish(Some(&host), true)?;
+    let f = cmd(json!({"op":"read","id":d["id"]}))?;
+    assert_eq!(f["nodes"][1]["result"], "Hello world");
+    assert_eq!(f["nodes"][1]["requestId"], peer["next"]);
+    assert_eq!(f["usedAgentTurns"], 2);
+    assert_eq!(f["nodes"][2]["state"], "waiting");
+    let approved = cmd(
+        json!({"op":"node","flow":key(&f),"nodeId":"accept","action":"approve",
+        "agent":null,"text":"合成验收","evidence":["https://github.com/example/project/issues/2"]}),
+    )?;
+    assert_eq!(approved["state"], "done");
+    assert_eq!(approved["usedAgentTurns"], 2);
+    assert!(host.close());
+    core.registry.lock().unwrap().close("user")?;
+    Ok(())
+}
+
+#[test]
+fn stop_between_preparation_and_submission_rejects_the_pending_turn_and_recovers_once() -> Result<()>
+{
+    let mut st = fixture()?;
+    let f = start(&st, vec![spec("task", "agent", &[])])?;
+    let p = dispatch_first(&st, &f)?;
+    assert!(session_clear(&st.0, "codex", "1").is_err());
+    assert!(session_clear(&st.0, "codex", "2").is_ok());
+    let stopped = control(&st, &read(&st, &f)?, "stop")?;
+    assert_eq!(stopped["state"], "stopping");
+    assert!(st
+        .reserve(
+            1,
+            "fresh",
+            "offline",
+            None,
+            None,
+            p["prompt"].as_str().unwrap(),
+            Some("run"),
+            Some(REQUEST)
+        )
+        .is_err());
+    assert!(st.thread(1)?.is_none());
+    assert_eq!(
+        st.0.query_row("SELECT count(*) FROM turns", [], |r| r.get::<_, i64>(0))?,
+        0
+    );
+    receipt::startup(&st.0, T + 300)?;
+    let final_view = read(&st, &f)?;
+    assert_eq!(final_view["state"], "stopped");
+    assert_eq!(final_view["nodes"][0]["state"], "failed");
+    assert!(session_clear(&st.0, "codex", "1").is_ok());
+    receipt::startup(&st.0, T + 300)?;
+    assert_eq!(read(&st, &f)?, final_view);
+    Ok(())
+}
+
+#[test]
+fn v12_upgrade_preserves_choices_quarantines_pending_and_recovers_after_injected_failure(
+) -> Result<()> {
+    use std::fs;
+    for fail in [false, true] {
+        let root = crate::app_data::fixture_dir("workflow-v12");
+        let path = root.join("workspace.sqlite3");
+        {
+            let db = Store::open(&path)?;
+            crate::store::prior_fixture(&db.0, 12)?;
+            db.0.execute_batch("INSERT INTO projects VALUES(1,'Only fixture');
+                INSERT INTO sessions VALUES(1,1,'One',NULL);
+                UPDATE selection SET project=1,session=1 WHERE id=1;
+                INSERT INTO turns(session,prompt,state) VALUES(1,'preserve','pending');
+                INSERT INTO project_local_resources VALUES(1,lower(hex(zeroblob(32))),lower(hex(zeroblob(32))),'');")?;
+            if fail {
+                db.0.execute_batch(
+                    "CREATE TABLE workflow_events(original TEXT);
+                INSERT INTO workflow_events VALUES ('retain untouched');",
+                )?;
+            }
+        }
+        if fail {
+            assert!(Store::open(&path).is_err());
+            let db = Connection::open(&path)?;
+            assert_eq!(
+                db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
+                12
+            );
+            assert_eq!(
+                db.query_row("SELECT original FROM workflow_events", [], |r| r
+                    .get::<_, String>(0))?,
+                "retain untouched"
+            );
+            assert!(
+                !db.table_exists(None, "workflows")?
+                    && !db.table_exists(None, "human_terminal_runs")?
+            );
+            assert_eq!(
+                db.query_row("SELECT state FROM turns", [], |r| r.get::<_, String>(0))?,
+                "pending"
+            );
+            db.execute_batch("DROP TABLE workflow_events;")?;
+        }
+        for _ in 0..2 {
+            let db = Store::open(&path)?;
+            assert_eq!(db.schema_version(), crate::store::WORKSPACE_SCHEMA_VERSION);
+            assert_eq!(db.snapshot()?["turns"][0]["state"], "unknown");
+            assert!(
+                db.0.table_exists(None, "workflows")?
+                    && db.0.table_exists(None, "human_terminal_runs")?
+            );
+            assert_eq!(
+                db.0.query_row("SELECT project_id FROM project_local_resources", [], |r| {
+                    r.get::<_, i64>(0)
+                })?,
+                1
+            );
+            assert_eq!(
+                db.0.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))?,
+                "ok"
+            );
+        }
+        let copies = fs::read_dir(&root)?
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains("pre-stage02-v12-"))
+            .collect::<Vec<_>>();
+        assert_eq!(copies.len(), if fail { 2 } else { 1 });
+        for copy in copies {
+            let old = Connection::open_with_flags(
+                copy.path(),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )?;
+            assert_eq!(
+                old.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
+                12
+            );
+            assert_eq!(
+                old.query_row("SELECT state FROM turns", [], |r| r.get::<_, String>(0))?,
+                "pending"
+            );
+            assert!(!old.table_exists(None, "workflows")?);
+        }
+        fs::remove_dir_all(&root)?;
+    }
+    Ok(())
+}

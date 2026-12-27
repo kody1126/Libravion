@@ -1,0 +1,154 @@
+import { useState } from 'react'
+import { conversationText } from '../conversationText'
+import type { Action, Agent, Flow, NodeRun, NodeSpec, SendSelection, WorkflowPanelProps } from './contract'
+import { Handoff } from './Handoff'
+import type { Mutation } from './host'
+import { agentName, executor, lengthOf, limits, lines, linkHint, linkProblem, reference } from './model'
+import { AgentSelect, Status, TextField } from './Parts'
+
+type Args = Pick<WorkflowPanelProps, 'onOpenSession' | 'sessions'> & {
+  flow: Flow
+  node: NodeSpec
+  run: NodeRun
+  disabled: boolean
+  pending: boolean
+  change: (request: Mutation) => void
+  send: (selection: SendSelection) => void
+  choose: (id: string) => void
+}
+
+export function Evidence({ items }: { items: string[] }) {
+  return <ul className="wf-evidence">{items.map((item, index) => <li key={index}><code>{conversationText(item)}</code></li>)}</ul>
+}
+
+function Actions({ flow, node, run, disabled, pending, sessions, send, change }: Args) {
+  const [note, setNote] = useState('')
+  const [proof, setProof] = useState('')
+  const [draft, setFeedback] = useState<string | null>(null)
+  const feedback = draft ?? node.context
+  const changed = feedback.trim() !== node.context.trim()
+  const [agent, setAgent] = useState(node.agent)
+  const [stop, setStop] = useState(false)
+  const allowed = (action: Action) => run.allowed.includes(action)
+  const unknown = run.state === 'unknown'
+  const evidence = lines(proof.split('\n'))
+  const invalid = linkProblem(evidence)
+  const invalidNote = !!invalid || lengthOf(note) > limits.result
+  function act(action: Exclude<Action, 'dispatch'>, text = '', refs: string[] = [], agent: Agent | null = null) {
+    if (disabled || !allowed(action) || (unknown && action !== 'reconcile')) return
+    change({ op: 'node', flow: reference(flow), nodeId: node.id, action, text, evidence: refs, agent })
+  }
+  if (unknown) return <div className="wf-note wf-stack">
+    <p>尚未确认结果，已暂停新的操作。先核对会话和事件，再读取已有请求记录。核对不会重新发送。</p>
+    <button type="button" disabled={disabled || !allowed('reconcile')} onClick={() => act('reconcile')}>核对请求结果</button>
+  </div>
+  if (flow.state === 'unknown') return null
+  if (flow.state === 'draft' || flow.state === 'done' || flow.state === 'stopped') return null
+
+  return <div className="wf-stack">
+    {allowed('assign') && node.kind === 'agent' && <div className="wf-fields">
+      <AgentSelect value={agent} onChange={setAgent} disabled={disabled} />
+      <button type="button" disabled={disabled || !agent || agent === node.agent}
+        onClick={() => act('assign', '', [], agent)}>{node.agent ? '确认改派' : '指派 Agent'}</button>
+    </div>}
+    {allowed('complete') && node.kind === 'human' && <>
+      <TextField label="交付结果" rows={4} value={note} onChange={setNote} disabled={disabled} limit={limits.result} />
+      <TextField label="交付证据（可选）" rows={2} value={proof} onChange={setProof} disabled={disabled} hint={linkHint} />
+      {invalid && <small className="wf-error">{invalid}</small>}
+      <button type="button" className="wf-primary" disabled={disabled || !note.trim() || invalidNote}
+        onClick={() => act('complete', note.trim(), evidence)}>提交交付结果</button>
+    </>}
+    {node.kind === 'approval' && (run.state === 'waiting' || allowed('approve') || allowed('reject')) && <>
+      <TextField label="审批意见（拒绝时必填）" rows={3} value={note} limit={limits.result} onChange={setNote} disabled={disabled} />
+      <TextField label="审批证据（可选）" rows={2} value={proof} onChange={setProof} disabled={disabled} hint={linkHint} />
+      {invalid && <small className="wf-error">{invalid}</small>}
+      <div className="lr-toolbar">
+        <button type="button" className="wf-primary" disabled={disabled || invalidNote || !allowed('approve')}
+          onClick={() => act('approve', note.trim(), evidence)}>批准</button>
+        <button type="button" className="wf-danger" disabled={disabled || invalidNote || !note.trim() || !allowed('reject')}
+          onClick={() => act('reject', note.trim(), evidence)}>拒绝并记录原因</button>
+      </div>
+    </>}
+    {node.kind === 'agent' && (allowed('dispatch') || run.state === 'waiting') &&
+      <>
+        {(changed || agent !== node.agent) && <small>请先保存改派或上下文修改，或恢复原值后再预览。</small>}
+        <Handoff flow={flow} node={node} sessions={sessions} send={send}
+          disabled={disabled || pending || changed || agent !== node.agent || !allowed('dispatch')} />
+      </>}
+    {pending && <small role="status">正在等待会话回执，实际状态以事件记录为准。</small>}
+    {allowed('correct') && <details>
+      <summary>补充或纠正上下文</summary>
+      <div className="wf-stack">
+        <TextField label="人工补充内容" rows={3} value={feedback} onChange={setFeedback} disabled={disabled}
+          limit={limits.context} hint="替换此节点的上下文，供后续执行参考。留空会清除原有上下文，不影响已交付的结果。" />
+        <button type="button" disabled={disabled || !changed || lengthOf(feedback) > limits.context}
+          onClick={() => act('correct', feedback.trim())}>保存人工补充</button>
+      </div>
+    </details>}
+    {run.state === 'failed' && <div className="wf-stack">
+      <small>{allowed('retry') ? '只重试当前节点。重试后请手动继续运行，Agent 任务需要重新预览和确认。' : '当前不能重试，请核对失败原因、重试上限与剩余轮次。'}</small>
+      <button type="button" disabled={disabled || pending || !allowed('retry')} onClick={() => act('retry')}>重试失败节点</button>
+    </div>}
+    {allowed('stop') && <div className="wf-stack">
+      <button type="button" className="wf-danger" disabled={disabled} onClick={() => setStop(true)}>停止所在工作流</button>
+      {stop && <div className="wf-note wf-stack">
+        <p>停止会影响整个工作流。已发出的请求仍需等待真实回执，请到关联会话取消或核对。</p>
+        <div className="lr-toolbar">
+          <button type="button" onClick={() => setStop(false)}>取消停止</button>
+          <button type="button" className="wf-danger" disabled={disabled} onClick={() => act('stop')}>确认停止整个流程</button>
+        </div>
+      </div>}
+    </div>}
+  </div>
+}
+
+export function NodeDetail(props: Args) {
+  const { flow, node, run, sessions, onOpenSession, choose } = props
+  const linked = sessions.find(item => item.id === run.sessionId && item.agent === node.agent)
+  return <section className="lr-detail wf-stack" aria-label="节点详情">
+    <div className="wf-line">
+      <strong>{node.title}</strong>
+      <Status state={run.state} approval={node.kind === 'approval'} />
+    </div>
+    <small>{node.id} · {executor(node)} · 优先级 {node.priority} · 尝试 {run.attempt} 次</small>
+    {run.detail && <p className="wf-note">{conversationText(run.detail)}</p>}
+    <div>
+      <strong>目标</strong>
+      <p className="wf-text">{node.goal}</p>
+    </div>
+    <div>
+      <strong>验收标准</strong>
+      <p className="wf-text">{node.acceptance}</p>
+    </div>
+    {(node.context || node.links.length > 0) && <details>
+      <summary>上下文与工程引用</summary>
+      {node.context && <p className="wf-text">{conversationText(node.context)}</p>}
+      {node.links.length > 0 && <Evidence items={node.links} />}
+    </details>}
+    {node.dependsOn.length > 0 && <section>
+      <strong>上游交付</strong>
+      {node.dependsOn.map(id => {
+        const dep = flow.definition.nodes.find(n => n.id === id)!
+        const status = flow.nodes.find(n => n.id === id)!
+        return <div key={id} className="wf-upstream">
+          <button type="button" className="lr-row" onClick={() => choose(id)}>
+            <span>{dep.title} · {executor(dep)}</span><Status state={status.state} approval={dep.kind === 'approval'} />
+          </button>
+          {status.result && <p className="wf-text">{conversationText(status.result)}</p>}
+          {status.evidence.length > 0 && <Evidence items={status.evidence} />}
+        </div>
+      })}
+    </section>}
+    {(run.result || run.evidence.length > 0) && <div>
+      <strong>结果与证据</strong>
+      {run.result && <p className="wf-text">{conversationText(run.result)}</p>}
+      {run.evidence.length > 0 && <Evidence items={run.evidence} />}
+    </div>}
+    {run.requestId && <small>请求 <code>{run.requestId}</code></small>}
+    {run.sessionId && <div className="wf-line">
+      <small>{linked ? agentName(linked.agent) + ' · ' + linked.title : '本项目中未找到关联会话'}（{run.sessionId}）</small>
+      <button type="button" disabled={!linked} onClick={() => linked && onOpenSession(linked.agent, linked.id)}>打开会话</button>
+    </div>}
+    <Actions {...props} key={JSON.stringify([node.id, node.agent, run.state, run.attempt])} />
+  </section>
+}

@@ -18,6 +18,7 @@ import {
 } from './stateContract.ts'
 import type { PreviewExpectedSelection } from './previewPolicy'
 import { provider } from './providers/driver'
+import type { WorkflowBinding } from './workflow/contract'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   isPreviewSnapshot,
@@ -42,7 +43,7 @@ export type PreviewOperation =
   | { op: 'reconcile'; agent: PreviewAgent; id: string; request: string }
   | { op: 'recheckConfig'; agent: PreviewAgent; id: string }
   | { op: 'select'; agent: PreviewAgent; id: string; key: string; value: string }
-  | { op: 'send'; agent: PreviewAgent; id: string; request: string; text: string; selection: PreviewExpectedSelection }
+  | { op: 'send'; agent: PreviewAgent; id: string; request: string; text: string; selection: PreviewExpectedSelection; workflow?: WorkflowBinding }
   | { op: 'cancel'; agent: PreviewAgent; id: string; request: string }
   | { op: 'quota'; agent: PreviewAgent }
 

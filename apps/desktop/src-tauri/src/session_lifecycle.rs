@@ -157,6 +157,7 @@ pub fn apply(tx: &Transaction<'_>, edit: Change) -> Result<()> {
         expected_revision,
         expected_turns,
     } = edit;
+    crate::workflow::session_clear(tx, "codex", &id.to_string())?;
     let moved = project_id != expected_project_id;
     if id <= 0 || moved != (action == Action::Move) || project_id.is_some_and(|n| n <= 0) {
         return Err("会话操作与目标项目不匹配".into());

@@ -150,7 +150,7 @@ def build(destination, package, expected):
         "首次安装时，把 Libravion 拖入 Applications。已有同名应用时，先完全退出旧版。\n"
         "升级前请完整备份 ~/Library/Application Support/com.libravion.desktop.personal，并另存旧应用。不要移动或重建原数据目录。\n"
         "确认备份后再替换应用，推出磁盘，从「应用程序」打开。升级提示中点「取消」可安全退出。\n"
-        "选「备份并升级」将校验数据库备份并升级到 v12。不要让旧版打开升级后的数据库。\n\n"
+        "选「备份并升级」将校验数据库备份并升级到 v13。不要让旧版打开升级后的数据库。\n\n"
         "在「Agent 与账户」核对 Codex。已核验的安装无需重装。可选择官方 Apple Silicon 独立版 0.179.0 的 bin/codex。\n"
         "确需安装依赖时，重新打开映像，在 Codex 文件夹中双击随附的安装包并在系统安装器中确认，再点「重新检查」。\n"
         "需要连接时，点「连接 Codex」，在系统对话框中确认。登录只通过官方流程进行，不会导入终端凭据。\n"

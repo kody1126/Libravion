@@ -49,6 +49,9 @@ import {
   type WorkspaceBindingDraft,
 } from './harness'
 import { WorkspaceIdentityCard } from './HarnessPanels'
+import { WorkflowPanel } from './WorkflowPanel'
+import { destinations, resolveDispatch } from './workflow/destination'
+import type { SendSelection, WorkflowBinding } from './workflow/contract'
 import { ProjectFolderCard } from './ProjectFolderCard'
 import { Tier1aHostSurface } from './Tier1aHostSurface'
 import { ProjectGithubMcpCard } from './ProjectGithubMcpCard'
@@ -1654,7 +1657,8 @@ export function Desktop() {
     prompt: string,
     modelOverride: string,
     effortOverride: string,
-    submitted = drafts[target.id],
+    submitted: Draft | null | undefined = drafts[target.id],
+    workflow?: WorkflowBinding,
   ) {
     const validated = validateSelection(models, modelOverride, effortOverride || null)
     const id = target.id
@@ -1676,7 +1680,7 @@ export function Desktop() {
       const owner = createCodexRequest(runtime.current, sessionId, requestId)
       codexRequest.current = owner
       setStreamingSessionId(sessionId)
-      setSubmittedMessage({ session: sessionId, request: requestId, prompt, revision: submitted })
+      setSubmittedMessage({ session: sessionId, request: requestId, prompt, revision: submitted ?? undefined })
       try {
         await provider.codex.send({
           session: sessionId,
@@ -1686,7 +1690,7 @@ export function Desktop() {
           model: modelOverride,
           effort: validated.effort,
           prompt,
-        })
+        }, workflow)
       } catch (error) {
         refusal = notSentNotice(error)
         throw refusal ?? error
@@ -2000,7 +2004,8 @@ export function Desktop() {
     target: PreviewSession,
     request: string,
     selection: PreviewExpectedSelection,
-    submitted = dshDrafts[previewDraftKey(target)],
+    submitted: Draft | null | undefined = dshDrafts[previewDraftKey(target)],
+    workflow?: WorkflowBinding,
   ): Promise<boolean> {
     if (submitted) setSubmittingPreview(submitted)
     try {
@@ -2011,6 +2016,7 @@ export function Desktop() {
         request,
         selection,
         text: prompt,
+        ...(workflow && { workflow }),
       })
       const key = previewDraftKey(target)
       const unknown = preview.pendingRequest(target.id) === request
@@ -2454,6 +2460,43 @@ export function Desktop() {
     </div>
   )
 
+  function workflowDestinations(projectId: number) {
+    return destinations({
+      projectId, sessions: unifiedSessions, manifests, snapshot: preview.snapshot, host: hostAgentOf,
+      blocked: row => !workspaceReady || changingSession.current ? '请等待会话切换完成。'
+        : composerBlock(row.agentId) || (row.agentId === 'codex' &&
+          codexIssues[Number(row.sourceId)]?.kind === 'send' ? '请先打开会话核对上次发送结果。' : ''),
+      codex: id => {
+        if (!runtime.current || catalogEpoch === null || working.current) return null
+        const choice = sessionChoice(choices, id, data?.session === id ? data.turns : [], {
+          model: first, effort: selectEffortOnModelChange(models, first),
+        })
+        const valid = validateSelection(models, choice.model, choice.effort || null)
+        return valid.ok ? { runtimeId: runtime.current, catalogEpoch,
+          model: choice.model, effort: valid.effort ?? null } : null
+      },
+    })
+  }
+
+  async function dispatchWorkflow(input: SendSelection) {
+    if (!project || selectionRef.current.projectId !== project.id) throw new Error('请重新打开项目。')
+    const { selected, target, binding } = resolveDispatch(project.id, input, workflowDestinations(project.id))
+    // A workflow has its own immutable prompt. Passing null (not a default
+    // argument) keeps the user's ordinary composer draft untouched.
+    if (selected.agent === 'codex') {
+      const row = data?.sessions.find(s => String(s.id) === selected.id)
+      if (!row || await sendToCodex({ ...row, projectId: project.id }, input.preview.prompt,
+        target.model, target.effort ?? '', null, binding) !== true) throw new Error('请核对关联会话的回执。')
+      return
+    }
+    if (selected.agent === 'cursor' || selected.agent === 'grok-build') throw new Error('该 Agent 暂不可用。')
+    const host = hostAgentOf(selected.agent)
+    const row = previewSessions.find(s => s.id === selected.id && s.agent === host && s.projectId === project.id)
+    const request = preview.snapshot?.agents[host]?.next
+    if (!row || !request || !await sendPreviewTurn(input.preview.prompt, host, row, request,
+      { model: target.model, effort: target.effort }, null, binding)) throw new Error('请核对关联会话的回执。')
+  }
+
   const projectPanel = project ? (
     <div className="alpha2-project-panel">
       <div className="alpha2-card project-overview">
@@ -2477,6 +2520,14 @@ export function Desktop() {
       </div>
 
       <ProjectFolderCard projectId={project.id} />
+      <WorkflowPanel key={project.id} projectId={project.id} sessions={workflowDestinations(project.id)}
+        onOpenSession={(agent, id) => {
+          const match = unifiedSessions.find(s => s.agentId === agent && s.sourceId === id && s.projectId === project.id)
+          if (!match) return
+          selectUnifiedSession(match)
+          setDestination({ view: 'session', projectId: project.id })
+        }}
+        onDispatch={dispatchWorkflow} />
       {!macWorkspace && projectDiagnostics}
       {!macWorkspace && <ProjectGithubMcpCard projectId={project.id} />}
 

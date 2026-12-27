@@ -1,4 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
+import type { WorkflowBinding } from '../workflow/contract'
 import type { AccountAgentId } from '../agentAccountModel'
 import type { AdapterSummary } from '../connectionLifecycle'
 import type { CancelTurnBinding } from '../harness'
@@ -53,7 +54,8 @@ export const provider = {
     connect: (receive: (event: RuntimeEvent) => void) =>
       stream<Catalog, RuntimeEvent>('codex', { op: 'connect' }, receive),
     disconnect: (runtimeId: string) => request<void>('codex', { op: 'disconnect', runtimeId }),
-    send: (input: CodexTurn) => request<void>('codex', { op: 'send', turn: { kind: 'appServer', input } }),
+    send: (input: CodexTurn, workflow?: WorkflowBinding) =>
+      request<void>('codex', { op: 'send', turn: { kind: 'appServer', input }, ...(workflow && { workflow }) }),
     cancel: (target: CancelTurnBinding) =>
       request<void>('codex', { op: 'cancel', binding: { kind: 'appServer', target } }),
     reconcile: (runtimeId: string, session: number) =>
@@ -64,9 +66,13 @@ export const provider = {
     const { agent, op, ...params } = operation
     const id = hostIds[agent]
     if (!id) return Promise.reject(new Error('未识别的 Agent。'))
+    if (operation.op === 'send') {
+      const { workflow, agent: _agent, op: _op, ...turn } = operation
+      return stream<R, PreviewStreamEvent>(id,
+        { op, turn: { kind: 'acp', ...turn }, ...(workflow && { workflow }) }, receive)
+    }
     const target = { kind: 'acp', ...params }
-    const action = op === 'send' ? { op, turn: target }
-      : op === 'cancel' ? { op, binding: target }
+    const action = op === 'cancel' ? { op, binding: target }
       : op === 'reconcile' ? { op, target } : { op, ...params }
     return stream<R, PreviewStreamEvent>(id, action, receive)
   },

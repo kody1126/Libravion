@@ -1,0 +1,641 @@
+import { test, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { act, closeComponentServer, loadDesktopModule, React, TestRenderer, textOf } from './componentHarness.mjs'
+import { templates } from '../src/workflow/templates.ts'
+import { issue, layers, linkProblem } from '../src/workflow/model.ts'
+
+globalThis.window = globalThis
+const { WorkflowPanel } = await loadDesktopModule('/src/WorkflowPanel.tsx')
+after(closeComponentServer)
+const commit = 'a'.repeat(40)
+const issueUrl = 'https://github.com/example/demo/issues/42'
+const time = 1700000000000
+const session = { id: 'session-1', title: '当前会话', agent: 'codex', available: true, reason: '' }
+
+function fixture(definition = templates[0], changes = {}) {
+  return {
+    id: 9, projectId: 7, revision: 1, name: definition.name, updatedAt: time,
+    state: 'draft', definition, expiresAt: null, usedAgentTurns: 0, events: [], controls: ['start', 'delete'],
+    nodes: definition.nodes.map(({ id }) => ({
+      id, state: 'pending', detail: '', attempt: 0, result: '', evidence: [],
+      sessionId: null, requestId: null, allowed: [],
+    })),
+    ...changes,
+  }
+}
+
+function single(changes = {}, extra = {}) {
+  const definition = {
+    ...templates[0], name: '单节点计划', policy: { ...templates[0].policy, maxAgentTurns: 2 },
+    nodes: [{ ...templates[0].nodes[0], kind: 'agent', agent: 'codex', title: '整理素材', context: '原有上下文' }],
+  }
+  const flow = fixture(definition, { state: 'active', controls: ['pause', 'stop'], revision: 3, ...extra })
+  Object.assign(flow.nodes[0], { state: 'waiting', allowed: ['dispatch', 'assign', 'correct'] }, changes)
+  return flow
+}
+
+async function mount(t, handle, overrides = {}) {
+  let renderer
+  let props = {
+    projectId: 7, sessions: [], onOpenSession: () => assert.fail('unexpected session navigation'),
+    onDispatch: () => assert.fail('unexpected dispatch'), ...overrides,
+  }
+  const calls = []
+  globalThis.__TAURI_INTERNALS__ = {
+    async invoke(command, args) {
+      calls.push({ command, ...args })
+      return handle(args.request, args.projectId)
+    },
+  }
+  t.after(async () => {
+    await act(async () => renderer.unmount())
+    delete globalThis.__TAURI_INTERNALS__
+    assert.ok(calls.every(call => call.command === 'workflow_request'))
+  })
+  const element = () => React.createElement(WorkflowPanel, props)
+  await act(async () => { renderer = TestRenderer.create(element()) })
+  const all = type => renderer.root.findAllByType(type)
+  function button(needle) {
+    const hits = all('button').filter(node => typeof needle === 'string' ? textOf(node) === needle : needle.test(textOf(node)))
+    assert.equal(hits.length, 1, 'expected one ' + needle + ', buttons: ' + all('button').map(textOf).join(', '))
+    return hits[0]
+  }
+  async function click(needle) {
+    const target = button(needle)
+    assert.ok(!target.props.disabled, 'disabled: ' + needle)
+    await act(async () => { target.props.onClick() })
+  }
+  async function input(field, value) {
+    const node = typeof field === 'string' ? renderer.root.findByProps({ 'aria-label': field }) : field
+    await act(async () => { node.props.onChange({ target: { value, checked: value } }) })
+  }
+  async function update(changes) {
+    props = { ...props, ...changes }
+    await act(async () => { renderer.update(element()) })
+  }
+  async function open() {
+    await click(/^工作流/)
+    await click(/^单节点计划#9/)
+  }
+  return { calls, text: () => textOf(renderer.root), button, click, input, all, update, open }
+}
+
+test('templates are editable, local, acyclic and have zero initial turns', () => {
+  assert.equal(templates.length, 4)
+  for (const template of templates) {
+    assert.equal(template.policy.maxAgentTurns, 0)
+    assert.equal(issue(template), '')
+  }
+  assert.deepEqual(layers(templates[2].nodes).map(group => group.map(n => n.id)),
+    [['question'], ['support', 'oppose'], ['synthesis']])
+  const cycle = structuredClone(templates[0])
+  cycle.nodes[0].dependsOn = ['review']
+  assert.match(issue(cycle), /循环/)
+  cycle.nodes[0].dependsOn = ['missing']
+  assert.equal(layers(cycle.nodes), null)
+  assert.equal(linkProblem([issueUrl, commit, 'worktree:fix_01', 'https://github.com/example/demo/pull/1',
+    'https://github.com/example/demo/commit/' + commit]), '')
+  for (const bad of ['worktree:../private', 'worktree:' + 'a'.repeat(65), 'https://example.com/sample',
+    'https://github.com/a/b/pull/0', 'https://github.com/a/b/issues/42?x=1']) assert.ok(linkProblem([bad]))
+  assert.ok(linkProblem(Array(9).fill(commit)))
+  assert.equal(issue({ ...templates[0], name: '🌙'.repeat(80) }), '')
+  assert.ok(issue({ ...templates[0], name: '🌙'.repeat(81) }))
+})
+
+test('collapsed card stays idle, draft editing prevents cycles and only saves a reviewed definition', async t => {
+  let stored
+  const ui = await mount(t, request => {
+    if (request.op === 'list') return []
+    if (request.op === 'save') return (stored = fixture(request.definition))
+    if (request.op === 'read') return stored
+  })
+  assert.deepEqual(ui.calls, [])
+  await ui.click(/^工作流/)
+  assert.deepEqual(ui.calls, [{ command: 'workflow_request', projectId: 7, request: { op: 'list' } }])
+  assert.match(ui.text(), /还没有保存/)
+  assert.equal(ui.button('生成建议计划').props.disabled, true)
+  await ui.input('想完成什么？', '整理验收材料')
+  await ui.click(/^通用交付 · 2/)
+  assert.equal(ui.all('input').find(n => n.props.type === 'checkbox').props.disabled, true)
+  await ui.input('工程引用（可选）', 'file:///private')
+  assert.equal(ui.button('保存草稿').props.disabled, true)
+  await ui.input('工程引用（可选）', issueUrl + '\n' + commit)
+  await ui.click('添加后续节点')
+  assert.equal(ui.button('保存草稿').props.disabled, true)
+  await ui.click('移除节点')
+  await ui.click('确认移除')
+  assert.equal(ui.calls.length, 1)
+  await ui.click('保存草稿')
+  assert.equal(ui.calls[1].request.prior, null)
+  assert.equal(stored.definition.goal, '整理验收材料')
+  assert.deepEqual(stored.definition.nodes[0].links, [issueUrl, commit])
+  assert.deepEqual(ui.calls.map(c => c.request.op), ['list', 'save', 'read'])
+  await ui.click('编辑草稿')
+  await ui.input('工作流名称', '新稿')
+  await ui.click('取消编辑')
+  await ui.click('继续编辑')
+  await ui.click('保存草稿')
+  assert.deepEqual(ui.calls.at(-1).request.prior, { id: 9, revision: 1 })
+  assert.match(ui.text(), /未能确认保存结果/)
+})
+
+test('goal planning comes from the host and starting an underfunded graph remains disabled', async t => {
+  let stored
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return []
+    if (req.op === 'propose') return { definition: templates[1], reasons: ['先明确变更范围'] }
+    if (req.op === 'save') return (stored = fixture(req.definition))
+    if (req.op === 'read') return stored
+  })
+  await ui.click(/^工作流/)
+  await ui.input('想完成什么？', '  整理工程计划  ')
+  await ui.click('生成建议计划')
+  assert.deepEqual(ui.calls[1].request, { op: 'propose', goal: '整理工程计划' })
+  assert.equal(ui.calls.length, 2)
+  assert.match(ui.text(), /先明确变更范围/)
+  await ui.click('保存草稿')
+  assert.equal(ui.button('启动工作流').props.disabled, true)
+  assert.match(ui.text(), /请编辑草稿并调整预算/)
+  await ui.click('编辑草稿')
+  await ui.input(ui.all('input').find(n => n.props.type === 'number'), 2)
+  assert.equal(ui.button('保存草稿').props.disabled, false)
+})
+
+test('manual completion and approval evidence stay bound to node and revision, rejection requires a reason', async t => {
+  let flow = fixture()
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return [flow]
+    if (req.op === 'read') return flow
+    flow = structuredClone(flow)
+    flow.revision++
+    if (req.action === 'start') {
+      flow.state = 'active'
+      flow.controls = ['pause', 'stop']
+      Object.assign(flow.nodes[0], { state: 'waiting', allowed: ['complete'] })
+    }
+    if (req.action === 'complete') {
+      Object.assign(flow.nodes[0], { state: 'done', allowed: [], result: req.text, evidence: req.evidence })
+      Object.assign(flow.nodes[1], { state: 'waiting', allowed: ['approve', 'reject'] })
+    }
+    if (req.action === 'reject') {
+      flow.state = 'failed'
+      Object.assign(flow.nodes[1], { state: 'failed', allowed: ['retry'], result: req.text, evidence: req.evidence })
+    }
+    return flow
+  })
+  await ui.click(/^工作流/)
+  await ui.click(/^通用交付#9/)
+  await ui.click('启动工作流')
+  assert.equal(ui.button('提交交付结果').props.disabled, true)
+  await ui.input('交付结果', '完成校对')
+  await ui.input('交付证据（可选）', issueUrl)
+  await ui.click('提交交付结果')
+  assert.deepEqual(ui.calls.at(-1).request, {
+    op: 'node', action: 'complete', flow: { id: 9, revision: 2 }, nodeId: 'prepare',
+    text: '完成校对', evidence: [issueUrl], agent: null,
+  })
+  assert.match(ui.text(), /待批准/)
+  assert.match(ui.text(), /完成校对/)
+  assert.equal(ui.button('拒绝并记录原因').props.disabled, true)
+  await ui.input('审批意见（拒绝时必填）', '遗漏附件')
+  await ui.input('审批证据（可选）', commit)
+  await ui.click('拒绝并记录原因')
+  assert.deepEqual(ui.calls.at(-1).request, {
+    op: 'node', action: 'reject', flow: { id: 9, revision: 3 }, nodeId: 'review',
+    text: '遗漏附件', evidence: [commit], agent: null,
+  })
+  assert.match(ui.text(), /遗漏附件/)
+  assert.ok(!ui.button('重试失败节点').props.disabled)
+})
+
+const handoff = { sessionId: session.id, agent: session.agent, digest: 'b'.repeat(64), prompt: '节点目标\n原有上下文\n上游交付' }
+function sessionSelect(ui) {
+  return ui.all('select').find(item => textOf(item).includes('请选择会话'))
+}
+function confirmCheck(ui) {
+  return ui.all('input').find(input => input.props.type === 'checkbox' && textOf(input.parent).includes('授权发送'))
+}
+
+test('handoff needs a matching available session and fresh review, including after a revision or identity change', async t => {
+  let flow = single()
+  let preview = handoff
+  const sent = []
+  const unavailable = { ...session, id: 'closed', available: false, reason: '暂时没有可用额度' }
+  const other = { ...session, id: 'other', agent: 'antigravity', title: '其他 Agent' }
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return [flow]
+    if (req.op === 'preview') return preview
+    if (req.op === 'read') return flow
+  }, { sessions: [unavailable, other, session], onDispatch: async item => sent.push(item) })
+  await ui.open()
+  assert.doesNotMatch(textOf(sessionSelect(ui)), /其他 Agent/)
+  assert.equal(ui.button('预览交接内容').props.disabled, true)
+  await ui.input(sessionSelect(ui), 'closed')
+  assert.match(ui.text(), /暂时没有可用额度/)
+  await ui.input(sessionSelect(ui), session.id)
+  await ui.click('预览交接内容')
+  assert.deepEqual(ui.calls.at(-1).request, { op: 'preview', flow: { id: 9, revision: 3 }, nodeId: 'prepare', sessionId: session.id })
+  assert.ok(ui.text().includes(handoff.prompt))
+  assert.equal(ui.button('确认发送一轮').props.disabled, true)
+  await ui.input(confirmCheck(ui), true)
+  await ui.update({ sessions: [{ ...session, available: false }] })
+  assert.doesNotMatch(ui.text(), /确认发送一轮/)
+  await ui.update({ sessions: [session] })
+  await ui.click('预览交接内容')
+  await ui.input(confirmCheck(ui), true)
+  flow = single({}, { revision: 4 })
+  await ui.click('刷新状态')
+  assert.doesNotMatch(ui.text(), /确认发送一轮/)
+  for (const invalid of [
+    { ...handoff, sessionId: 'wrong-session' }, { ...handoff, agent: 'grok-build' },
+    { ...handoff, prompt: '可见<system-reminder>禁止显示</system-reminder>' }, { ...handoff, digest: '' },
+  ]) {
+    preview = invalid
+    await ui.click('预览交接内容')
+    assert.match(ui.text(), /无法安全展示/)
+    assert.doesNotMatch(ui.text(), /禁止显示|确认发送一轮/)
+  }
+  assert.deepEqual(sent, [])
+})
+
+test('double confirmation dispatches once, polling only reads, pause and stop do not claim the provider has stopped', async t => {
+  const turn = Promise.withResolvers()
+  let flow = single()
+  const sent = []
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return [flow]
+    if (req.op === 'read') return flow
+    if (req.op === 'preview') return handoff
+    if (req.op === 'control') {
+      const state = { pause: 'paused', resume: 'active', stop: 'stopping' }[req.action]
+      const controls = { pause: ['resume', 'stop'], resume: ['pause', 'stop'], stop: [] }[req.action]
+      flow = { ...flow, revision: flow.revision + 1, state, controls }
+      return flow
+    }
+  }, { sessions: [session], onDispatch: item => { sent.push(item); return turn.promise } })
+  await ui.open()
+  await ui.input(sessionSelect(ui), session.id)
+  await ui.click('预览交接内容')
+  await ui.input(confirmCheck(ui), true)
+  const send = ui.button('确认发送一轮').props.onClick
+  await act(async () => { send(); send() })
+  assert.deepEqual(sent, [{ flow: { id: 9, revision: 3 }, nodeId: 'prepare', preview: handoff }])
+  assert.match(ui.text(), /等待派发回执/)
+  assert.equal(ui.button('暂停').props.disabled, true)
+  flow = single({ state: 'running', allowed: ['stop'], sessionId: session.id }, { revision: 4, usedAgentTurns: 1 })
+  await ui.click('刷新状态')
+  await ui.click('暂停')
+  assert.match(ui.text(), /已暂停/)
+  assert.match(ui.text(), /运行中/)
+  await ui.click('继续运行')
+  await ui.click('停止工作流')
+  assert.equal(ui.calls.at(-1).request.action, 'resume')
+  await ui.click('确认停止工作流')
+  assert.deepEqual(ui.calls.at(-1).request, { op: 'control', flow: { id: 9, revision: 6 }, action: 'stop' })
+  assert.match(ui.text(), /停止中/)
+  assert.doesNotMatch(ui.text(), /已停止/)
+  flow = single({ state: 'stopped', allowed: [] }, { revision: 8, controls: [], state: 'stopped' })
+  await act(async () => { turn.resolve() })
+  assert.equal(ui.calls.at(-1).request.op, 'read')
+  assert.match(ui.text(), /已停止/)
+  assert.equal(sent.length, 1)
+})
+
+test('unconfirmed dispatch invalidates consent, exposes a read-only check and never replays automatically', async t => {
+  const flow = single()
+  let submissions = 0
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return [flow]
+    if (req.op === 'read') return flow
+    if (req.op === 'preview') return handoff
+  }, { sessions: [session], onDispatch: async () => { submissions++; throw new Error('/private/raw-failure') } })
+  await ui.open()
+  await ui.input(sessionSelect(ui), session.id)
+  await ui.click('预览交接内容')
+  await ui.input(confirmCheck(ui), true)
+  await ui.click('确认发送一轮')
+  assert.match(ui.text(), /本次交接未获确认/)
+  assert.doesNotMatch(ui.text(), /raw-failure|确认发送一轮/)
+  assert.equal(ui.button('预览交接内容').props.disabled, true)
+  await ui.click('刷新状态')
+  assert.doesNotMatch(ui.text(), /确认发送一轮/)
+  assert.equal(submissions, 1)
+  assert.deepEqual(ui.calls.map(c => c.request.op), ['list', 'read', 'preview', 'read', 'read'])
+})
+
+test('unknown is reconciliation only and previous events keep historical agent, result and evidence', async t => {
+  let flow = single({
+    state: 'unknown', allowed: ['dispatch', 'retry', 'assign', 'reconcile'], requestId: 'req-7', sessionId: 'missing',
+  }, { state: 'unknown', events: [
+    { seq: 1, nodeId: 'prepare', label: '复核拒绝', state: 'failed', result: '需要修订<analysis>不可见</analysis>',
+      time, agent: 'cursor', attempt: 1, sessionId: 'prior', requestId: 'req-0', evidence: [issueUrl] },
+    { seq: 2, nodeId: 'prepare', label: '等待核对', state: 'unknown', time: time + 1000, agent: 'codex', attempt: 2, evidence: [] },
+  ] })
+  const opened = []
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return [flow]
+    if (req.op === 'read') return flow
+    if (req.action === 'reconcile') {
+      flow = single({ state: 'failed', allowed: ['retry', 'assign'] }, { state: 'failed', revision: 4 })
+      return flow
+    }
+    if (req.action === 'retry') return single({ state: 'pending', allowed: [] }, { state: 'paused', revision: 5, controls: ['resume'] })
+  }, {
+    sessions: [{ ...session, id: 'missing', agent: 'antigravity' }, { ...session, id: 'prior', agent: 'cursor', available: false }],
+    onOpenSession: (...args) => opened.push(args),
+  })
+  await ui.open()
+  assert.match(ui.text(), /状态未知/)
+  assert.match(ui.text(), /等待核对.*复核拒绝.*需要修订.*req-0/)
+  assert.doesNotMatch(ui.text(), /不可见|预览交接内容|确认改派|重试失败节点/)
+  assert.equal(ui.button('打开会话').props.disabled, true)
+  await ui.click('打开当时的会话')
+  assert.deepEqual(opened, [['cursor', 'prior']])
+  await ui.click('核对请求结果')
+  assert.deepEqual(ui.calls.at(-1).request, {
+    op: 'node', action: 'reconcile', flow: { id: 9, revision: 3 }, nodeId: 'prepare', text: '', evidence: [], agent: null,
+  })
+  await ui.click('重试失败节点')
+  assert.equal(ui.calls.at(-1).request.action, 'retry')
+  assert.match(ui.text(), /已暂停/)
+  assert.equal(ui.button('继续运行').props.disabled, false)
+})
+
+test('an unknown request can halt all admission but remains unknown until a receipt is reconciled', async t => {
+  const unresolved = { state: 'unknown', allowed: ['reconcile'], sessionId: session.id, requestId: 'req-8' }
+  let flow = single(unresolved, { state: 'unknown', controls: ['stop'] })
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return [flow]
+    if (req.op === 'read') return flow
+    if (req.action === 'stop') return (flow = single(unresolved, { revision: 4, state: 'stopping', controls: [] }))
+    if (req.action === 'reconcile') return (flow = single({ state: 'done', allowed: [] }, { revision: 5, state: 'stopped', controls: [] }))
+  })
+  await ui.open()
+  await ui.click('停止工作流')
+  await ui.click('确认停止工作流')
+  assert.match(ui.text(), /停止中/)
+  assert.match(ui.text(), /状态未知/)
+  assert.doesNotMatch(ui.text(), /已停止|重试失败节点|确认发送一轮/)
+  await ui.click('核对请求结果')
+  assert.match(ui.text(), /已停止/)
+  assert.deepEqual(ui.calls.slice(-2).map(c => c.request.action), ['stop', 'reconcile'])
+})
+
+test('a waiting approval is distinct from a dependency blocker and may accept a blank note', async t => {
+  let flow = fixture(templates[0], { state: 'active', controls: ['pause', 'stop'] })
+  Object.assign(flow.nodes[0], { state: 'waiting', allowed: ['complete'] })
+  flow.nodes[1].state = 'blocked'
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return [flow]
+    if (req.op === 'read') return flow
+    if (req.action === 'approve') {
+      flow = structuredClone(flow)
+      flow.state = 'done'
+      flow.revision++
+      Object.assign(flow.nodes[1], { state: 'done', allowed: [] })
+      return flow
+    }
+  })
+  await ui.click(/^工作流/)
+  await ui.click(/^通用交付#9/)
+  assert.match(ui.text(), /等待上游/)
+  assert.doesNotMatch(ui.text(), /待批准/)
+  flow = structuredClone(flow)
+  flow.revision++
+  Object.assign(flow.nodes[0], { state: 'done', allowed: [] })
+  Object.assign(flow.nodes[1], { state: 'waiting', allowed: ['approve', 'reject'] })
+  await ui.click('刷新状态')
+  assert.match(ui.text(), /待批准/)
+  assert.ok(ui.all('span').some(span => textOf(span) === '待批准' && span.props.className.includes('is-governance')))
+  await ui.click('批准')
+  assert.deepEqual(ui.calls.at(-1).request, { op: 'node', nodeId: 'review', action: 'approve',
+    agent: null, text: '', flow: { id: 9, revision: 2 }, evidence: [] })
+  assert.match(ui.text(), /已完成 2 \/ 2/)
+})
+
+test('a project switch or unrelated host response cannot expose an old workflow', async t => {
+  const pending = Promise.withResolvers()
+  const secret = '其他项目记录'
+  const ui = await mount(t, (req, projectId) => {
+    if (req.op === 'list' && projectId === 7) return [single()]
+    if (req.op === 'read') return pending.promise
+    return [single({}, { name: secret })]
+  })
+  await ui.open()
+  await ui.update({ projectId: 8 })
+  await act(async () => { pending.resolve(single({}, { name: secret })) })
+  assert.doesNotMatch(ui.text(), /其他项目记录|单节点计划/)
+  assert.equal(ui.calls.length, 2)
+  await ui.click(/^工作流/)
+  assert.equal(ui.calls.at(-1).projectId, 8)
+  assert.match(ui.text(), /无法读取工作流/)
+  assert.doesNotMatch(ui.text(), /其他项目记录|单节点计划/)
+})
+
+test('late reads cannot revert a newer acknowledgement, and draft copies do not inherit a turn budget', async t => {
+  const delayed = Promise.withResolvers()
+  let flow = single()
+  let first = true
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return [flow]
+    if (req.op === 'read' && first) { first = false; return flow }
+    if (req.op === 'read') return delayed.promise
+    if (req.action === 'pause') return (flow = single({}, { revision: 4, state: 'paused', controls: ['resume', 'stop'] }))
+  })
+  await ui.open()
+  await ui.click('刷新状态')
+  await ui.click('暂停')
+  assert.match(ui.text(), /已暂停/)
+  await act(async () => { delayed.resolve(single()) })
+  assert.match(ui.text(), /版本 4/)
+  await ui.click('复制为草稿')
+  assert.equal(ui.all('input').find(input => input.props.type === 'number').props.value, 0)
+  assert.match(ui.text(), /预算已归零/)
+  assert.equal(ui.calls.length, 4)
+})
+
+test('reassignment and corrections are explicit and cannot carry hidden text, evidence or a prior Agent', async t => {
+  let flow = single()
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return [flow]
+    if (req.op === 'read') return flow
+    flow = structuredClone(flow)
+    flow.revision++
+    if (req.action === 'assign') flow.definition.nodes[0].agent = req.agent
+    if (req.action === 'correct') flow.definition.nodes[0].context = req.text
+    return flow
+  })
+  await ui.open()
+  assert.equal(ui.button('确认改派').props.disabled, true)
+  await ui.input(ui.all('select').find(node => textOf(node).includes('待指派')), 'antigravity')
+  await ui.click('确认改派')
+  assert.deepEqual(ui.calls.at(-1).request, {
+    op: 'node', nodeId: 'prepare', action: 'assign', agent: 'antigravity',
+    flow: { id: 9, revision: 3 }, text: '', evidence: [],
+  })
+  assert.equal(ui.all('textarea').find(n => n.props['aria-label'] === '人工补充内容').props.value, '原有上下文')
+  await ui.input('人工补充内容', '核对附件')
+  await ui.click('刷新状态')
+  assert.equal(ui.all('textarea').find(n => n.props['aria-label'] === '人工补充内容').props.value, '核对附件')
+  await ui.click('保存人工补充')
+  assert.deepEqual(ui.calls.at(-1).request, {
+    op: 'node', nodeId: 'prepare', action: 'correct', agent: null,
+    flow: { id: 9, revision: 4 }, text: '核对附件', evidence: [],
+  })
+  await ui.input('人工补充内容', '')
+  await ui.click('保存人工补充')
+  assert.equal(ui.calls.at(-1).request.text, '')
+})
+
+test('delete is draft-only, confirmed and requires the matching null acknowledgement', async t => {
+  let flow = fixture()
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return flow ? [flow] : []
+    if (req.op === 'read') return flow
+    if (req.action === 'delete') return (flow = null)
+  })
+  await ui.click(/^工作流/)
+  await ui.click(/^通用交付#9/)
+  await ui.click('删除草稿')
+  assert.equal(ui.calls.length, 2)
+  await ui.click('确认删除草稿')
+  assert.deepEqual(ui.calls.at(-2).request, { op: 'control', flow: { id: 9, revision: 1 }, action: 'delete' })
+  assert.equal(ui.calls.at(-1).request.op, 'list')
+  assert.match(ui.text(), /还没有保存/)
+})
+
+test('the expanded running panel polls read only and the collapsed card cancels its interval', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const ui = await mount(t, req => req.op === 'list' ? [single()] : single())
+  await ui.open()
+  await act(async () => { t.mock.timers.tick(3000) })
+  assert.deepEqual(ui.calls.map(c => c.request.op), ['list', 'read', 'read'])
+  await ui.click(/^工作流/)
+  await act(async () => { t.mock.timers.tick(12000) })
+  assert.equal(ui.calls.length, 3)
+  await ui.click(/^工作流/)
+  assert.equal(ui.calls.length, 4)
+  assert.equal(ui.calls.at(-1).request.op, 'read')
+})
+
+test('consent expires even if the event loop was suspended during review', async t => {
+  let now = time
+  t.mock.method(Date, 'now', () => now)
+  const flow = single()
+  let sent = 0
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return [flow]
+    if (req.op === 'read') return flow
+    if (req.op === 'preview') return handoff
+  }, { sessions: [session], onDispatch: async () => { sent++ } })
+  await ui.open()
+  await ui.input(sessionSelect(ui), session.id)
+  await ui.click('预览交接内容')
+  await ui.input(confirmCheck(ui), true)
+  now += 300001
+  await ui.click('确认发送一轮')
+  assert.equal(sent, 0)
+  assert.match(ui.text(), /本次预览已过期/)
+  assert.doesNotMatch(ui.text(), /确认发送一轮/)
+  await ui.click('预览交接内容')
+  assert.equal(ui.button('确认发送一轮').props.disabled, true)
+})
+
+test('two independent requests require two selections, host admissions and explicit confirmations', async t => {
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const sibling = { ...session, id: 'session-2', title: '第二会话' }
+  const flow = single()
+  flow.definition.policy.parallel = 2
+  flow.definition.nodes.push({ ...flow.definition.nodes[0], id: 'parallel', title: '并行整理' })
+  flow.nodes.push({ ...flow.nodes[0], id: 'parallel' })
+  let current = flow
+  const sent = []
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return [current]
+    if (req.op === 'read') return current
+    if (req.op === 'preview') return { ...handoff, sessionId: req.sessionId }
+  }, { sessions: [session, sibling], onDispatch: item => {
+    sent.push(item)
+    return item.nodeId === 'prepare' ? first.promise : second.promise
+  } })
+  await ui.open()
+  async function sendTo(target) {
+    await ui.input(sessionSelect(ui), target.id)
+    await ui.click('预览交接内容')
+    await ui.input(confirmCheck(ui), true)
+    await ui.click('确认发送一轮')
+  }
+  await sendTo(session)
+  await ui.click(/^2\. 并行整理/)
+  assert.equal(ui.button('预览交接内容').props.disabled, true)
+  current = structuredClone(current)
+  current.revision++
+  current.usedAgentTurns++
+  Object.assign(current.nodes[0], { state: 'running', allowed: ['stop'], sessionId: session.id, requestId: 'request-1' })
+  await ui.click('刷新状态')
+  await sendTo(sibling)
+  assert.deepEqual(sent.map(item => [item.flow.revision, item.nodeId, item.preview.sessionId]),
+    [[3, 'prepare', session.id], [4, 'parallel', sibling.id]])
+  current = structuredClone(current)
+  current.revision++
+  current.usedAgentTurns++
+  Object.assign(current.nodes[1], { state: 'done', allowed: [], result: '已整理', sessionId: sibling.id, requestId: 'request-2' })
+  await act(async () => { second.resolve() })
+  assert.match(ui.text(), /已完成 1 \/ 2/)
+  assert.match(ui.text(), /运行中/)
+  current = structuredClone(current)
+  current.revision++
+  current.state = 'done'
+  current.controls = []
+  Object.assign(current.nodes[0], { state: 'done', allowed: [], result: '已归档' })
+  await act(async () => { first.resolve() })
+  assert.match(ui.text(), /已完成 2 \/ 2/)
+  assert.equal(sent.length, 2)
+})
+
+test('unsaved corrections revoke preview consent and do not let an older context travel', async t => {
+  const flow = single()
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return [flow]
+    if (req.op === 'read') return flow
+    if (req.op === 'preview') return handoff
+  }, { sessions: [session] })
+  await ui.open()
+  await ui.input(sessionSelect(ui), session.id)
+  await ui.click('预览交接内容')
+  await ui.input(confirmCheck(ui), true)
+  await ui.input('人工补充内容', '新的范围说明')
+  assert.doesNotMatch(ui.text(), /确认发送一轮/)
+  assert.equal(ui.button('预览交接内容').props.disabled, true)
+  await ui.input('人工补充内容', '原有上下文')
+  await ui.click('预览交接内容')
+  assert.equal(ui.button('确认发送一轮').props.disabled, true)
+  await ui.input(ui.all('select').find(node => textOf(node).includes('待指派')), 'antigravity')
+  assert.doesNotMatch(ui.text(), /确认发送一轮/)
+  assert.equal(ui.button('预览交接内容').props.disabled, true)
+})
+
+test('correcting an active human node preserves the unsaved delivery and evidence', async t => {
+  let flow = fixture(templates[0], { state: 'active', controls: ['pause', 'stop'] })
+  Object.assign(flow.nodes[0], { state: 'waiting', allowed: ['complete', 'correct'] })
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return [flow]
+    if (req.op === 'read') return flow
+    if (req.action === 'correct') {
+      flow = structuredClone(flow)
+      flow.revision++
+      flow.definition.nodes[0].context = req.text
+      return flow
+    }
+  })
+  await ui.click(/^工作流/)
+  await ui.click(/^通用交付#9/)
+  await ui.input('交付结果', '尚未提交的交付')
+  await ui.input('交付证据（可选）', commit)
+  await ui.input('人工补充内容', '新的范围说明')
+  await ui.click('保存人工补充')
+  assert.equal(ui.button('保存人工补充').props.disabled, true)
+  assert.equal(ui.all('textarea').find(node => node.props['aria-label'] === '交付结果').props.value, '尚未提交的交付')
+  assert.equal(ui.all('textarea').find(node => node.props['aria-label'] === '交付证据（可选）').props.value, commit)
+})

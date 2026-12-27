@@ -21,6 +21,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod project_context_access;
+mod workflow_access;
 pub(crate) use session_lifecycle::Action as LifecycleAction;
 mod session_lifecycle;
 use session_lifecycle::Lifecycle;
@@ -1693,14 +1694,19 @@ impl Host {
 
     // A rejected invoke alone never proves non-delivery. Registration is
     // synchronous here, even if the WebView never receives its channel event.
-    pub fn handle_ipc(&self, request: Request, mut emit: impl FnMut(Value)) -> Result<Value, String> {
+    pub fn handle_ipc(&self, request: Request, emit: impl FnMut(Value)) -> Result<Value, String> {
+        self.handle_admitted(request, emit, None)
+    }
+
+    pub(crate) fn handle_admitted(&self, request: Request, mut emit: impl FnMut(Value),
+        admission: Option<&mut crate::workflow::Admission>) -> Result<Value, String> {
         let identity = match &request {
             Request::Send { agent, id, request, .. } =>
                 Some(json!({"notSent": {"agent":agent, "id":id, "request":request}})),
             _ => None,
         };
         let mut not_sent = true;
-        let result = self.handle(request, |event| {
+        let result = self.handle_inner(request, admission, |event| {
             not_sent = event["kind"] == "notSent";
             emit(event);
         });
@@ -1713,7 +1719,12 @@ impl Host {
         }
     }
 
-    pub fn handle(&self, request: Request, mut emit: impl FnMut(Value)) -> Result<Value, String> {
+    pub fn handle(&self, request: Request, emit: impl FnMut(Value)) -> Result<Value, String> {
+        self.handle_inner(request, None, emit)
+    }
+
+    fn handle_inner(&self, request: Request, admission: Option<&mut crate::workflow::Admission>,
+        mut emit: impl FnMut(Value)) -> Result<Value, String> {
         if let Request::Cancel { agent, id, request } = request {
             let mut slot = self.active.lock().map_err(|_| UNKNOWN)?;
             let active = slot
@@ -1773,7 +1784,7 @@ impl Host {
                     Request::Resume { agent, id } => self.resume(&mut inner, agent, &id)?,
                     Request::Select { agent, id, key, value } => self.select(&mut inner, agent, &id, &key, &value)?,
                     Request::RecheckConfig { agent, id } => self.recheck_config(&mut inner, agent, &id)?,
-                    Request::Send { agent, id, request, text, selection } => self.send(&mut inner, agent, &id, &request, &text, &selection, &mut emit)?,
+                    Request::Send { agent, id, request, text, selection } => self.send(&mut inner, agent, &id, &request, &text, &selection, &mut emit, admission)?,
                     Request::Reconcile { agent, id, request } => self.reconcile(&mut inner, agent, &id, &request)?,
                     Request::Quota { agent } => self.read_quota(&mut inner, agent)?,
                     Request::SessionLifecycle { .. } | Request::Cancel { .. } | Request::Connect { .. }
@@ -2904,7 +2915,11 @@ impl Host {
         text: &str,
         selection: &ExpectedSelection,
         emit: &mut dyn FnMut(Value),
+        admission: Option<&mut crate::workflow::Admission>,
     ) -> Result<(), String> {
+        if text.trim().starts_with(crate::workflow::HEADER) != admission.is_some() {
+            return Err(crate::workflow::CHANGED.into());
+        }
         self.check_context_dispatch(inner, agent, id, &selection.model, text)?;
         let key = agent.key().to_string();
         if let Some(error) = &inner.store_error {
@@ -3022,6 +3037,9 @@ impl Host {
             let mut slot = self.active.lock().map_err(|_| UNKNOWN)?;
             if slot.is_some() {
                 return Err("已有一个 Preview 轮次正在运行，请等待或取消".into());
+            }
+            if let Some(gate) = admission {
+                workflow_access::admit(inner, gate, agent, id, request, text)?;
             }
             *slot = Some(Active { agent: key.clone(), id: id.to_string(), request: request.to_string(), cancel: false });
         }

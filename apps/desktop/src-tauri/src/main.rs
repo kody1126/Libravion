@@ -45,6 +45,7 @@ mod tier1a_ipc;
 mod session_lifecycle;
 mod project_folder;
 mod project_git;
+mod workflow;
 mod project_folder_git;
 mod github_mcp;
 mod google_identity;
@@ -787,6 +788,7 @@ fn main() {
             local_resources::reveal_local_resource,
             project_context::project_context_request,
             project_git::project_git_request,
+            workflow::workflow_request,
             workspace,
             pick_project_folder,
             read_project_folder,
@@ -1070,7 +1072,7 @@ mod tests {
 #[cfg(test)]
 #[test]
 fn secondary_window_cannot_invoke_host_operations() {
-    for cmd in ["workspace", "provider_request", "provider_stream", "request_mac_chat", "updater_check", "google_identity_status", "google_client_preferences", "project_context_request", "local_resources_snapshot", "reveal_local_resource", "choose_local_cli", "reveal_codex_installer", "open_preferences", "sync_preferences_theme", "drag_workbench"] {
+    for cmd in ["workspace", "workflow_request", "provider_request", "provider_stream", "request_mac_chat", "updater_check", "google_identity_status", "google_client_preferences", "project_context_request", "local_resources_snapshot", "reveal_local_resource", "choose_local_cli", "reveal_codex_installer", "open_preferences", "sync_preferences_theme", "drag_workbench"] {
         assert!(!command_allowed("settings", cmd));
         assert!(!command_allowed("other", cmd));
         assert!(command_allowed("main", cmd));

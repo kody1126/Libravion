@@ -1,0 +1,88 @@
+import { ACCOUNT_AGENT_FACTS } from '../agentAccountModel.ts'
+import type { Agent, Definition, Flow, NodeKind, NodeSpec, Policy, Ref } from './contract.ts'
+
+export const kinds: Record<NodeKind, string> = {
+  human: '人工交付', approval: '人工审批', agent: 'Agent 任务', checkpoint: '本地快照',
+}
+export const agentName = (id: Agent | null) =>
+  id ? ACCOUNT_AGENT_FACTS.find(item => item.id === id)?.displayName ?? id : '待指派'
+export const executor = (node: NodeSpec) => node.kind === 'agent' ? agentName(node.agent) : kinds[node.kind]
+export const reference = ({ id, revision }: Flow): Ref => ({ id, revision })
+
+export const policyFields: Array<[keyof Policy, string, number, number]> = [
+  ['maxAgentTurns', 'Agent 总轮次', 0, 32],
+  ['parallel', 'Agent 并发上限', 1, 4],
+  ['maxRetries', '每个节点可重试', 0, 3],
+  ['ttlMinutes', '运行时限（分钟）', 5, 10080],
+  ['maxDepth', '依赖层数上限', 1, 16],
+]
+export const limits = { name: 80, goal: 2000, context: 4000, acceptance: 1000, result: 4000, nodes: 32, links: 8 }
+export const lengthOf = (text: string) => Array.from(text).length
+export const lines = (values: string[]) => values.map(line => line.trim()).filter(Boolean)
+export const linkHint = '每行一条，最多 8 条。支持 GitHub Issue、PR 或提交网址、40 位提交号、worktree:名称（1 到 64 位英数字、下划线或短横线）。'
+export function linkProblem(raw: string[]): string {
+  const refs = lines(raw)
+  if (refs.length > limits.links) return '最多可添加 8 条引用。'
+  if (new Set(refs).size !== refs.length) return '请去掉重复引用。'
+  const github = /^https:\/\/github\.com\/[\w-]{1,39}\/([\w.-]{1,100})\/(?:(?:issues|pull)\/([1-9]\d*)|commit\/[a-fA-F\d]{40})$/
+  if (refs.some(ref => {
+    if (/^[a-f\d]{40}$/i.test(ref) || /^worktree:[\w-]{1,64}$/.test(ref)) return false
+    const match = github.exec(ref)
+    return !match || match[1] === '.' || match[1] === '..' || (!!match[2] && !Number.isSafeInteger(Number(match[2])))
+  })) {
+    return '请检查引用格式。' + linkHint
+  }
+  return ''
+}
+
+// A layer describes prerequisites, never actual concurrency. Preserve input
+// order for nodes with equal priority, and refuse dangling or cyclic graphs.
+export function layers(nodes: NodeSpec[]): NodeSpec[][] | null {
+  const pending = new Map(nodes.map(node => [node.id, node]))
+  if (pending.size !== nodes.length) return null
+  const done = new Set<string>()
+  const result: NodeSpec[][] = []
+  while (pending.size) {
+    const ready = [...pending.values()].filter(node => node.dependsOn.every(id => done.has(id)))
+    if (!ready.length) return null
+    result.push(ready.sort((a, b) => b.priority - a.priority))
+    for (const node of ready) {
+      done.add(node.id)
+      pending.delete(node.id)
+    }
+  }
+  return result
+}
+
+export function newNode(nodes: NodeSpec[], after?: string): NodeSpec {
+  let index = nodes.length + 1
+  while (nodes.some(item => item.id === 'step' + index)) index++
+  return {
+    id: 'step' + index, title: '', kind: 'human', agent: null, dependsOn: after ? [after] : [],
+    goal: '', context: '', acceptance: '', priority: 5, links: [],
+  }
+}
+
+export function issue(def: Definition): string {
+  if (!def.name.trim() || lengthOf(def.name) > limits.name) return '请填写工作流名称，最多 80 字。'
+  if (!def.goal.trim() || lengthOf(def.goal) > limits.goal) return '请填写工作流目标，最多 2000 字。'
+  if (!def.nodes.length || def.nodes.length > limits.nodes) return '工作流需要 1 到 32 个节点。'
+  for (const [key, label, min, max] of policyFields) {
+    const value = def.policy[key]
+    if (!Number.isInteger(value) || value < min || value > max) return label + '应为 ' + min + ' 到 ' + max + ' 的整数。'
+  }
+  const grouped = layers(def.nodes)
+  if (!grouped) return '请检查节点依赖，移除循环、重复编号或不存在的节点。'
+  if (grouped.length > def.policy.maxDepth) return '依赖共 ' + grouped.length + ' 层，请调整层数上限或精简依赖。'
+  for (const [index, node] of def.nodes.entries()) {
+    const prefix = '节点 ' + (index + 1) + ' · '
+    if (!node.title.trim() || lengthOf(node.title) > limits.name) return prefix + '请填写标题，最多 80 字。'
+    if (!node.goal.trim() || lengthOf(node.goal) > limits.goal) return prefix + '请填写目标，最多 2000 字。'
+    if (lengthOf(node.context) > limits.context) return prefix + '上下文最多 4000 字。'
+    if (!node.acceptance.trim() || lengthOf(node.acceptance) > limits.acceptance) return prefix + '请填写验收标准，最多 1000 字。'
+    if (!Number.isInteger(node.priority) || node.priority < 0 || node.priority > 9) return prefix + '优先级应为 0 到 9 的整数。'
+    const problem = linkProblem(node.links)
+    if (problem) return prefix + problem
+  }
+  return ''
+}

@@ -5674,6 +5674,36 @@ fn mac_b1_initialization_failure_retains_residual_and_unknown() -> Result<()> {
 }
 
 #[test]
+fn mac_b1_workflow_across_two_synthetic_transports() -> Result<()> {
+    if std::env::var_os("LIBRAVION_TEST_WORKFLOW_PAIR").is_none() {
+        let status = Command::new(std::env::current_exe()?)
+            .args(["--exact", "native::chat::tests::mac_b1_workflow_across_two_synthetic_transports"])
+            .env("LIBRAVION_TEST_WORKFLOW_PAIR", "1")
+            .env("LIBRAVION_PERSONAL_MVP_MAC_CHAT_B1", "1")
+            .env_remove("LIBRAVION_GUI_NO_PROVIDER")
+            .status()?;
+        assert!(status.success());
+        return Ok(());
+    }
+    let base = Sandbox(crate::app_data::fixture_dir("workflow-pair"));
+    let home = home::ExclusiveHome::prepare(&base.0, None)?;
+    let cwd = home.prepare_empty_cwd(&base.0, 1)?;
+    let mut cmd = Command::new("node");
+    cmd.arg(fs::canonicalize("tests/stdio-fixture.mjs")?).arg("workflow-stream")
+        .process_group(0).current_dir(&cwd).env("CODEX_HOME", &home.codex_home);
+    let mut server = Server::spawn(cmd)?;
+    server.chat = Some(Evidence {
+        cwd: Some(cwd), codex_home: Some(home.codex_home.clone()), generation: 1, ..Default::default()
+    });
+    let mut registry = b1_registry();
+    registry.initialize_b1(server)?;
+    registry.connection.as_mut().unwrap().events = Events::new("test".into(), move |v| {
+        assert!(!v.to_string().contains("PRIVATE"));
+    });
+    crate::workflow::tests::exercise_transports(registry, &base.0)
+}
+
+#[test]
 fn mac_b1_checked_send_uses_isolated_cwd_and_preserves_receipts() -> Result<()> {
     // Keep B1 flags confined to this single offline fixture process.
     if std::env::var_os("LIBRAVION_TEST_B1_CHECKED").is_none() {

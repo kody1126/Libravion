@@ -38,7 +38,7 @@ impl Provider {
             Self::Cursor | Self::GrokBuild => Err(UNSUPPORTED.into()),
         }
     }
-    fn acp(self) -> Ipc<native_preview::PreviewAgent> {
+    pub(crate) fn acp(self) -> Ipc<native_preview::PreviewAgent> {
         use native_preview::PreviewAgent as Agent;
         match self {
             Self::DeepSeekHarness => Ok(Agent::Dsh),
@@ -116,6 +116,7 @@ enum Operation {
     },
     Send {
         turn: Turn,
+        workflow: Option<crate::workflow::Binding>,
     },
     Cancel {
         binding: Cancellation,
@@ -170,6 +171,7 @@ enum Route {
     Auth(agent_auth::Request),
     Codex(codex::Command),
     Acp(Option<Provider>, native_preview::Request),
+    WorkflowAcp(Provider, native_preview::Request, crate::workflow::Binding),
     WindowsDsh(dsh_live::Request),
 }
 
@@ -205,8 +207,9 @@ impl Request {
                 Some(Codex),
                 Op::Send {
                     turn: Turn::AppServer { input },
+                    workflow,
                 },
-            ) => Route::Codex(Native::Send(input)),
+            ) => Route::Codex(Native::Send(input, workflow)),
             (
                 Some(Codex),
                 Op::Cancel {
@@ -237,6 +240,7 @@ impl Request {
                 {
                     return Err(UNSUPPORTED.into());
                 }
+                let provider_owner = id;
                 let request = match op {
                     Op::Connect {} => Acp::Connect { agent },
                     Op::Disconnect { runtime_id: None } => Acp::Disconnect { agent },
@@ -276,13 +280,20 @@ impl Request {
                                 text,
                                 selection,
                             },
-                    } => Acp::Send {
-                        agent,
-                        id,
-                        request,
-                        text,
-                        selection,
-                    },
+                        workflow,
+                    } => {
+                        let cmd = Acp::Send {
+                            agent,
+                            id,
+                            request,
+                            text,
+                            selection,
+                        };
+                        if let Some(binding) = workflow {
+                            return Ok(Route::WorkflowAcp(provider_owner, cmd, binding));
+                        }
+                        cmd
+                    }
                     Op::Cancel {
                         binding: Cancellation::Acp { id, request },
                     } => Acp::Cancel { agent, id, request },
@@ -330,6 +341,7 @@ impl Route {
         match self {
             Self::Codex(codex::Command::Connect) => Some(Some(Provider::Codex)),
             Self::Acp(id, _) => Some(*id),
+            Self::WorkflowAcp(id, ..) => Some(Some(*id)),
             Self::WindowsDsh(_) => Some(Some(Provider::DeepSeekHarness)),
             _ => None,
         }
@@ -349,6 +361,9 @@ impl Route {
             Self::Codex(command) => codex::AppServer::execute(app, command, stream).await,
             Self::ReconnectLost => acp::reconnect_lost(app).await,
             Self::Acp(_, command) => acp::Acp::execute(app, command, stream).await,
+            Self::WorkflowAcp(_, command, binding) => {
+                acp::send_workflow(app, command, stream, binding).await
+            }
             Self::WindowsDsh(command) => acp::WindowsDsh::execute(app, command, stream).await,
         }
     }

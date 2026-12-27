@@ -52,6 +52,15 @@ impl ProviderDriver for Acp {
             needs_admission(&command),
             events,
             move |app, stream| {
+                if let Command::SessionLifecycle { agent, id, .. } = &command {
+                    let key = if *agent == native_preview::PreviewAgent::Dsh {
+                        "deepseek-harness"
+                    } else {
+                        agent.key()
+                    };
+                    crate::workflow::session_clear(&app.state::<Core>().db()?.0, key, id)
+                        .map_err(|_| "请先核对关联的工作流请求。")?;
+                }
                 match &command {
                     Command::NewInProject { project_id, .. }
                     | Command::SessionLifecycle {
@@ -71,6 +80,28 @@ impl ProviderDriver for Acp {
         )
         .await
     }
+}
+
+pub(super) async fn send_workflow(
+    app: AppHandle,
+    command: Command,
+    events: Option<Stream>,
+    binding: crate::workflow::Binding,
+) -> Reply {
+    if !matches!(command, Command::Send { .. }) {
+        return Err(json!(INVALID));
+    }
+    run(app, true, events, move |app, stream| {
+        let core = app.state::<Core>();
+        let host = app.state::<native_preview::Host>();
+        let mut gate = crate::workflow::Admission::new(&core, binding);
+        let result = host.handle_admitted(command, |event| stream.emit(event), Some(&mut gate));
+        let not_sent = result.as_ref().is_ok_and(|v| v.get("notSent").is_some());
+        gate.finish(Some(&host), not_sent)
+            .map_err(|_| crate::workflow::UNCONFIRMED)?;
+        result
+    })
+    .await
 }
 
 impl ProviderDriver for WindowsDsh {

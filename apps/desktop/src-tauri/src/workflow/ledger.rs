@@ -1,0 +1,250 @@
+//! A revision contains the current snapshot and all events created by that
+//! transition. Callers hold a single transaction through admission/settlement.
+use super::{
+    model::*,
+    validation::{links, text, validate},
+};
+use crate::Result;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
+
+pub(super) const STALE: &str = "工作流或项目已变更，请重新读取并核对。";
+const INVALID: &str = "工作流记录不一致，已禁用操作。请保留数据并检查备份。";
+
+pub(super) fn selected(db: &Connection, project: i64) -> Result<()> {
+    if !(1..=9_007_199_254_740_991).contains(&project) || !db.query_row(
+      "SELECT EXISTS(SELECT 1 FROM selection s JOIN projects p ON p.id=s.project WHERE s.id=1 AND p.id=?)",
+      [project],|r|r.get::<_,bool>(0))? {return Err(STALE.into())}
+    Ok(())
+}
+
+pub(super) fn list(db: &Connection, project: i64) -> Result<Value> {
+    let mut q=db.prepare("SELECT id,revision,name,state,updated FROM workflows WHERE project=? ORDER BY updated DESC,id DESC")?;
+    let rows = q.query_map([project], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, i64>(4)?,
+        ))
+    })?;
+    let mut out = vec![];
+    for row in rows {
+        let (id, revision, name, state, updated) = row?;
+        text(&name, 80, false)?;
+        out.push(json!({"id":id,"projectId":project,"revision":revision,"name":name,"state":state,"updatedAt":updated}));
+    }
+    Ok(Value::Array(out))
+}
+
+impl Flow {
+    pub(super) fn load(db: &Connection, project: i64, id: i64) -> Result<Self> {
+        let (name,revision,updated,state,snapshot):(String,i64,i64,String,String)=db.query_row(
+            "SELECT name,revision,updated,state,snapshot FROM workflows WHERE project=? AND id=?",
+            params![project,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))
+            .optional()?.ok_or(STALE)?;
+        let state: Status = serde_json::from_value(Value::String(state))?;
+        let data: Snapshot = serde_json::from_str(&snapshot)?;
+        validate(&data.definition)?;
+        if name != data.definition.name
+            || data.definition.nodes.len() != data.nodes.len()
+            || (state == Status::Draft) != data.expires_at.is_none()
+            || data.stop_requested != matches!(state, Status::Stopped | Status::Stopping)
+            || data.used_agent_turns > data.definition.policy.max_agent_turns
+            || i64::from(data.used_agent_turns)
+                != db.query_row(
+                    "SELECT count(*) FROM workflow_attempts WHERE flow=?",
+                    [id],
+                    |r| r.get::<_, i64>(0),
+                )?
+        {
+            return Err(INVALID.into());
+        }
+        let mut unsettled = 0;
+        for (spec, node) in data.definition.nodes.iter().zip(&data.nodes) {
+            if node.id != spec.id
+                || node.attempt > data.definition.policy.max_retries + 1
+                || node.request_id.is_some() != node.session_id.is_some()
+            {
+                return Err(INVALID.into());
+            }
+            text(&node.result, 4000, true)?;
+            text(&node.detail, 512, true)?;
+            links(&node.evidence)?;
+            if node.state.unsettled() {
+                unsettled += 1;
+                if spec.kind!=Kind::Agent || spec.agent.is_none() || !db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM workflow_attempts WHERE flow=? AND project=? AND node=? AND attempt=?
+                     AND request=? AND session=? AND agent=? AND outcome=? AND settled IS NULL)",
+                    params![id,project,node.id,node.attempt,node.request_id,node.session_id,
+                        serde_json::to_value(spec.agent)?.as_str(),serde_json::to_value(node.state)?.as_str()],
+                    |r|r.get::<_,bool>(0))? {
+                    return Err(INVALID.into())
+                }
+            }
+        }
+        if unsettled
+            != db.query_row(
+                "SELECT count(*) FROM workflow_attempts WHERE flow=? AND settled IS NULL",
+                [id],
+                |r| r.get::<_, i64>(0),
+            )?
+        {
+            return Err(INVALID.into());
+        }
+        Ok(Self {
+            project,
+            id,
+            revision,
+            updated,
+            state,
+            data,
+            changes: vec![],
+        })
+    }
+    pub(super) fn current(db: &Connection, project: i64, key: Ref, now: i64) -> Result<Self> {
+        let flow = Self::load(db, project, key.id)?;
+        if flow.revision != key.revision || flow.updated > now {
+            return Err(STALE.into());
+        }
+        Ok(flow)
+    }
+    pub(super) fn save(&mut self, db: &Connection, now: i64) -> Result<()> {
+        if self.changes.is_empty() {
+            return Ok(());
+        }
+        let state = serde_json::to_value(self.state)?;
+        let snapshot = serde_json::to_string(&self.data)?;
+        let ts = now.max(self.updated);
+        if self.id == 0 {
+            db.execute(
+                "INSERT INTO workflows(project,revision,name,updated,state,snapshot)
+                VALUES (?,1,?,?,?,?)",
+                params![
+                    self.project,
+                    self.data.definition.name,
+                    ts,
+                    state.as_str(),
+                    snapshot
+                ],
+            )?;
+            self.id = db.last_insert_rowid();
+        } else {
+            if db.execute(
+                "UPDATE workflows SET name=?,updated=?,state=?,snapshot=?,revision=revision+1
+                WHERE id=? AND project=? AND revision=?",
+                params![
+                    self.data.definition.name,
+                    ts,
+                    state.as_str(),
+                    snapshot,
+                    self.id,
+                    self.project,
+                    self.revision
+                ],
+            )? != 1
+            {
+                return Err(STALE.into());
+            }
+            db.execute("DELETE FROM workflow_previews WHERE flow=?", [self.id])?;
+        }
+        self.revision += 1;
+        self.updated = ts;
+        let mut seq: i64 = db.query_row(
+            "SELECT coalesce(max(seq),0) FROM workflow_events WHERE flow=?",
+            [self.id],
+            |r| r.get(0),
+        )?;
+        for mut event in self.changes.drain(..) {
+            seq += 1;
+            event.time = ts;
+            event.seq = seq;
+            db.execute(
+                "INSERT INTO workflow_events(flow,seq,revision,event) VALUES(?,?,?,?)",
+                params![self.id, seq, self.revision, serde_json::to_string(&event)?],
+            )?;
+        }
+        Ok(())
+    }
+    pub(super) fn view(&self, db: &Connection) -> Result<Value> {
+        let mut out = serde_json::to_value(&self.data)?;
+        let fields = out.as_object_mut().ok_or(INVALID)?;
+        fields.remove("stopRequested");
+        fields.extend([
+            ("id".into(), json!(self.id)),
+            ("revision".into(), json!(self.revision)),
+            ("state".into(), json!(self.state)),
+            ("updatedAt".into(), json!(self.updated)),
+            ("projectId".into(), json!(self.project)),
+            ("name".into(), json!(self.data.definition.name)),
+            ("controls".into(), json!(self.controls())),
+        ]);
+        for (i, n) in out["nodes"]
+            .as_array_mut()
+            .ok_or(INVALID)?
+            .iter_mut()
+            .enumerate()
+        {
+            n["allowed"] = json!(self.allowed(i));
+        }
+        out["events"] = events(db, self.id, None)?;
+        Ok(out)
+    }
+}
+
+pub(super) fn events(db: &Connection, id: i64, before: Option<i64>) -> Result<Value> {
+    let mut query = db.prepare(
+        "SELECT seq,event FROM workflow_events WHERE flow=? AND seq<? ORDER BY seq DESC LIMIT 128",
+    )?;
+    let rows = query.query_map(params![id, before.unwrap_or(i64::MAX)], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+    })?;
+    let mut recent = Vec::new();
+    for row in rows {
+        let (seq, raw) = row?;
+        let event: Event = serde_json::from_str(&raw)?;
+        if seq != event.seq {
+            return Err(INVALID.into());
+        }
+        text(&event.label, 512, false)?;
+        text(&event.result, 4000, true)?;
+        links(&event.evidence)?;
+        recent.push(event);
+    }
+    recent.reverse();
+    Ok(json!(recent))
+}
+
+pub(crate) fn session_clear(db: &Connection, agent: &str, session: &str) -> Result<()> {
+    let locked:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM workflow_attempts WHERE agent=? AND session=? AND settled IS NULL)",
+        params![agent,session],|r|r.get(0))?;
+    if locked {
+        return Err("这段会话仍有关联的工作流请求，请先核对。".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn attach_codex(
+    db: &Connection,
+    id: i64,
+    session: i64,
+    request: Option<&str>,
+    prompt: &str,
+    now: i64,
+) -> Result<()> {
+    if !prompt.trim().starts_with(super::HEADER) {
+        return Ok(());
+    }
+    let affected=db.execute(
+        "UPDATE workflow_attempts SET turn_id=?1 WHERE agent='codex' AND session=?2 AND request=?3 AND proof=?4
+         AND outcome='running' AND turn_id IS NULL AND started<=?5 AND EXISTS(
+           SELECT 1 FROM workflows w JOIN sessions s ON s.project=w.project AND s.id=?6
+           WHERE w.id=workflow_attempts.flow AND w.state IN ('active','paused','failed','unknown')
+           AND json_extract(w.snapshot,'$.expiresAt')>?5 AND NOT json_extract(w.snapshot,'$.stopRequested'))",
+        params![id,session.to_string(),request,super::hash(prompt)?,now,session])?;
+    if affected != 1 {
+        return Err(super::CHANGED.into());
+    }
+    Ok(())
+}

@@ -1,0 +1,76 @@
+// Versioned workflow boundary. The host, never the editor, owns observed state.
+export const agents = ['codex', 'deepseek-harness', 'antigravity', 'minimax-code', 'cursor', 'grok-build'] as const
+export type Agent = typeof agents[number]
+export type NodeKind = 'human' | 'approval' | 'agent' | 'checkpoint'
+export type NodeState = 'pending' | 'running' | 'waiting' | 'done' | 'failed' | 'blocked' | 'unknown' | 'stopped'
+export type RunState = 'draft' | 'active' | 'paused' | 'stopping' | 'stopped' | 'done' | 'failed' | 'unknown'
+export type NodeSpec = {
+  id: string // local [A-Za-z][A-Za-z0-9_-]{0,39}
+  title: string
+  kind: NodeKind
+  agent: Agent | null // agent only, null means ask for assignment
+  dependsOn: string[]
+  goal: string
+  context: string // human reviewed, node-local
+  acceptance: string
+  priority: number // 0..9
+  links: string[] // GitHub issue, PR, commit URL, 40-hex commit or worktree:<safe label>
+}
+export type Policy = {
+  parallel: number // 1..4
+  maxAgentTurns: number // 0..32, 0 is manual-only
+  maxRetries: number // per node 0..3
+  ttlMinutes: number // 5..10080
+  maxDepth: number // 1..16
+}
+export type Definition = { name: string; goal: string; nodes: NodeSpec[]; policy: Policy }
+export type Action = 'complete' | 'approve' | 'reject' | 'retry' | 'assign' | 'correct' | 'dispatch' | 'reconcile' | 'stop'
+export type NodeRun = {
+  id: string
+  state: NodeState
+  detail: string
+  attempt: number
+  result: string
+  evidence: string[]
+  sessionId: string | null
+  requestId: string | null
+  allowed: Action[]
+}
+export type WorkflowEvent = {
+  seq: number; time: number; nodeId: string | null; label: string; state: NodeState | RunState
+  attempt: number; agent: Agent | null; evidence: string[]; requestId?: string | null; sessionId?: string | null; result?: string
+}
+export type Summary = {
+  id: number; projectId: number; revision: number; name: string; state: RunState; updatedAt: number
+}
+export type Flow = Summary & {
+  definition: Definition
+  nodes: NodeRun[]
+  events: WorkflowEvent[]
+  usedAgentTurns: number
+  expiresAt: number | null
+  controls: Array<'start' | 'pause' | 'resume' | 'stop' | 'delete'>
+}
+export type Ref = { id: number; revision: number }
+export type Proposal = { definition: Definition; reasons: string[] }
+export type Destination = { runtimeId: string; model: string; effort: string | null; catalogEpoch: number | null }
+export type WorkflowBinding = { projectId: number; flow: Ref; nodeId: string; digest: string }
+export type SessionChoice = { id: string; agent: Agent; title: string; available: boolean; reason: string; target?: Destination }
+export type DispatchPreview = { prompt: string; digest: string; agent: Agent; sessionId: string; target?: Destination }
+export type Command =
+  | { op: 'list' }
+  | { op: 'read'; id: number }
+  | { op: 'propose'; goal: string }
+  | { op: 'save'; prior: Ref | null; definition: Definition }
+  | { op: 'control'; flow: Ref; action: 'start' | 'pause' | 'resume' | 'stop' | 'delete' }
+  | { op: 'node'; flow: Ref; nodeId: string; action: Exclude<Action,'dispatch'>; text: string; evidence: string[]; agent: Agent | null }
+  | { op: 'preview'; flow: Ref; nodeId: string; sessionId: string; target?: Destination }
+export type SendSelection = {
+  flow: Ref; nodeId: string; preview: DispatchPreview
+}
+export type WorkflowPanelProps = {
+  projectId: number
+  sessions: readonly SessionChoice[]
+  onOpenSession: (agent: Agent, sessionId: string) => void
+  onDispatch: (selection: SendSelection) => Promise<void>
+}

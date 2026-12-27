@@ -31,6 +31,11 @@ impl Registry {
 
 impl Core {
     pub(crate) fn send_checked(&self, req: Request) -> std::result::Result<(), serde_json::Value> {
+        self.send_admitted(req, None)
+    }
+
+    pub(crate) fn send_admitted(&self, req: Request, admission: Option<&mut crate::workflow::Admission>)
+        -> std::result::Result<(), serde_json::Value> {
         use serde_json::json;
         self.guard().map_err(|e| {
             let reason = if e == "Codex 正忙" { "busy" } else { "runtime" };
@@ -39,7 +44,7 @@ impl Core {
         // Only the host can attest that execution failed before reservation.
         // A dropped IPC response or any failure after it remains uncertain.
         let mut reserved = false;
-        self.execute_tracked(req, &mut reserved).map_err(|e| {
+        self.execute_tracked(req, &mut reserved, admission).map_err(|e| {
             if reserved {
                 return json!(e.to_string());
             }
@@ -59,10 +64,14 @@ impl Core {
 
     #[cfg(test)]
     pub fn execute(&self, req: Request) -> Result<()> {
-        self.execute_tracked(req, &mut false)
+        self.execute_tracked(req, &mut false, None)
     }
 
-    fn execute_tracked(&self, req: Request, reserved: &mut bool) -> Result<()> {
+    fn execute_tracked(&self, req: Request, reserved: &mut bool,
+        admission: Option<&mut crate::workflow::Admission>) -> Result<()> {
+        if req.prompt.trim().starts_with(crate::workflow::HEADER) != admission.is_some() {
+            return Err(crate::workflow::CHANGED.into());
+        }
         let mut registry = self.registry.try_lock().map_err(|_| "Codex 正忙，未排队")?;
         registry.identify(&req.runtime_id)?;
         let s = registry.connection(req.catalog_epoch)?;
@@ -71,6 +80,15 @@ impl Core {
             db.check_request(&req.request_id, &req.prompt)?;
             (db.thread(req.session)?, db.last_turn(req.session)?)
         };
+        if let Some(gate) = admission {
+            gate.admit(crate::workflow::Send {
+                agent: crate::provider_driver::Provider::Codex,
+                session: &req.session.to_string(),
+                request: &req.request_id,
+                prompt: &req.prompt,
+                stamp: &crate::workflow::hash((&req.runtime_id, req.catalog_epoch, &req.model, &req.effort))?,
+            })?;
+        }
         s.events.scope(req.session, &req.request_id);
         s.events.thread = thread.clone();
         s.events.emit("session.checking");

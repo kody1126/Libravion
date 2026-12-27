@@ -7,7 +7,7 @@ use std::path::Path;
 /// Highest `PRAGMA user_version` this build can open. The updater manifest
 /// records the same number; rollback is allowed only when the target release
 /// declares it can open the database that is currently on disk.
-pub const WORKSPACE_SCHEMA_VERSION: u32 = 12;
+pub const WORKSPACE_SCHEMA_VERSION: u32 = 13;
 const WORKSPACE_SCHEMA_VERSION_I64: i64 = WORKSPACE_SCHEMA_VERSION as i64;
 
 pub struct Store(pub(crate) Connection);
@@ -16,9 +16,13 @@ pub struct Store(pub(crate) Connection);
 /// tests. Keep the exact table sets together as the production schema grows.
 #[cfg(test)]
 pub(crate) fn prior_fixture(db: &Connection, version: u32) -> Result<()> {
-    assert!((8..=11).contains(&version));
+    assert!((8..=12).contains(&version));
     let tx = db.unchecked_transaction()?;
-    tx.execute_batch("DROP TABLE local_cli_bindings; DROP TABLE project_local_resources;")?;
+    tx.execute_batch("DROP TABLE workflow_previews; DROP TABLE workflow_attempts;
+        DROP TABLE workflow_events; DROP TABLE workflows; DROP TABLE human_terminal_runs;")?;
+    if version < 12 {
+        tx.execute_batch("DROP TABLE local_cli_bindings; DROP TABLE project_local_resources;")?;
+    }
     if version < 11 {
         tx.execute_batch("DROP TABLE google_desktop_client; DROP TABLE project_context_revisions;")?;
     }
@@ -201,8 +205,13 @@ impl Store {
         if version < 12 {
             db.execute_batch(include_str!("personal_v12.sql"))?;
         }
+        if version < 13 {
+            db.execute_batch(include_str!("human_terminal_v13.sql"))?;
+            db.execute_batch(include_str!("workflow_v13.sql"))?;
+        }
         crate::project_context::initialize(&db)?;
         crate::continuity::startup(&db)?;
+        crate::workflow::startup(&db)?;
         let integrity: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
         let violations: i64 =
             db.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0))?;
@@ -502,6 +511,9 @@ impl Store {
             params![session, model, req_effort, eff_effort, valid(text, 32768)?,runtime,request],
         )?;
         let id = tx.last_insert_rowid();
+        if text.trim().starts_with(crate::workflow::HEADER) {
+            crate::workflow::attach_codex(&tx, id, session, request, text, crate::workflow::now_ms()?)?;
+        }
         tx.commit()?;
         Ok(id)
     }
