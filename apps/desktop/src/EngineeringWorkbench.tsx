@@ -101,7 +101,7 @@ function ToolCard({ tool }: { tool: Tool }) {
     {tool.decision && <small>{tool.decision === 'accept' ? '已选择允许一次' :
       tool.decision === 'decline' ? '已拒绝或过期' : '请求已撤回'}</small>}
     {tool.command && <pre dir="ltr">{tool.command}</pre>}
-    {tool.changes.map((file, index) => <section key={index}>
+    {tool.changes.map(file => <section key={file.path}>
       <bdi>{{ add: '新增', delete: '删除', update: '修改' }[file.kind]} · {file.path}</bdi>
       <pre dir="ltr">{file.diff.split('\n').map((line, n) =>
         <span key={n} className={line.startsWith('+') ? 'eng-add' : line.startsWith('-') ? 'eng-remove' : ''}>{line}{'\n'}</span>)}</pre>

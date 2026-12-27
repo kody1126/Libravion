@@ -1,7 +1,7 @@
 // Renders an answer as Markdown. Every element comes from React, so the
 // answer text can never inject markup into the shell.
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { copyToClipboard } from './clipboard'
 import { inlineText, parseMarkdown, type Block, type Inline } from './markdownParser'
@@ -125,13 +125,16 @@ function renderBlock(block: Block, key: string): ReactNode {
   }
 }
 
-export function Markdown({ value }: { value: string }) {
-  const blocks = parseMarkdown(value)
+// The parse is the expensive part of an answer, and a long conversation
+// re-renders on every streamed chunk. The result is kept per value, and an
+// answer that did not change is not rendered again at all.
+export const Markdown = memo(function Markdown({ value }: { value: string }) {
+  const blocks = useMemo(() => parseMarkdown(value), [value])
   return (
     <div className="lr-md">
       {blocks.map((block, index) => renderBlock(block, 'b' + index))}
     </div>
   )
-}
+})
 
 export { inlineText }

@@ -6,7 +6,7 @@ import type { ContextUsage } from './providers/contextUsage'
 // settings) lives here; the Codex runtime, the multi-agent host and the
 // workspace store stay in Desktop.tsx.
 
-import { useLayoutEffect, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useLayoutEffect, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { nativeMac, type Appearance } from './appearance'
 import { WorkbenchEntry, IdentityPage, EmptyInbox } from './WorkbenchEntry'
@@ -26,6 +26,7 @@ import { Alpha2Topbar } from './Alpha2Topbar'
 import { EngineeringWorkbench } from './EngineeringWorkbench'
 import { GlobalActivityDrawer, type PendingDecision } from './GlobalActivityDrawer'
 import { HomeComposer } from './HomeComposer'
+import { trapOverlayFocus } from './overlayFocus'
 import { CodexContextControls } from './CodexContextControls'
 import { SettingsView, type SettingsTab } from './SettingsView'
 import { UnifiedSessionView } from './UnifiedSessionView'
@@ -229,12 +230,14 @@ export function Alpha2App(props: Alpha2AppProps) {
   }
   const [preferredComposerAgent, setPreferredComposerAgent] = useState<AgentId | null>(null)
   const [composerFailure, setComposerFailure] = useState<{ agentId: AgentId; scope: string } | null>(null)
-  const availableAgents = props.manifests.filter(manifest =>
-    props.noProviderMode !== true && !composerUnavailable(manifest, props.codexAccountRequired))
+  const availableAgents = useMemo(() => props.manifests.filter(manifest =>
+    props.noProviderMode !== true && !composerUnavailable(manifest, props.codexAccountRequired)),
+  [props.manifests, props.noProviderMode, props.codexAccountRequired])
   // Never silently move a draft or a chosen connection to a different provider.
-  const choices = preferredComposerAgent ? availableAgents :
-    availableAgents.filter(m => !props.composerBlock?.(m.agentId))
-  const candidates = choices.length ? choices : availableAgents
+  const choices = useMemo(() => preferredComposerAgent ? availableAgents :
+    availableAgents.filter(m => !props.composerBlock?.(m.agentId)),
+  [preferredComposerAgent, availableAgents, props.composerBlock])
+  const candidates = useMemo(() => choices.length ? choices : availableAgents, [choices, availableAgents])
   const preferredReady = candidates.find(m => m.agentId === (preferredComposerAgent ?? 'deepseek-harness'))
   const composerAgentId = preferredReady?.agentId ?? (preferredComposerAgent ? null : candidates[0]?.agentId ?? null)
   const [composerModelId, setComposerModelId] = useState('')
@@ -305,14 +308,17 @@ export function Alpha2App(props: Alpha2AppProps) {
   const codexContextSession = props.sessions.find(session => session.key === props.activeSessionKey && session.agentId === 'codex')
   const codexContextProject = projects.find(project => project.id === codexContextSession?.projectId)
 
-  const taskFor = (item: UnifiedSession) => props.workbench?.bySession.get(item.key)
-  const isActive = (item: UnifiedSession) => {
+  const taskFor = useCallback(
+    (item: UnifiedSession) => props.workbench?.bySession.get(item.key),
+    [props.workbench],
+  )
+  const isActive = useCallback((item: UnifiedSession) => {
     const state = taskFor(item)?.status
     if (state === undefined) return item.status === 'running'
     return state === 'RUNNING' || state === 'WAITING' || state === 'STOPPING' ||
       item.activity?.stage === 'submitting'
-  }
-  const runningSessions = props.sessions.filter(isActive)
+  }, [taskFor])
+  const runningSessions = useMemo(() => props.sessions.filter(isActive), [props.sessions, isActive])
   const activeSession = props.sessions.find(item => item.key === props.activeSessionKey)
   const stopReady = !!activeSession && props.workbench?.canStop(activeSession) === true
 
@@ -323,9 +329,13 @@ export function Alpha2App(props: Alpha2AppProps) {
       props.onStopPreview(session.agentId, session.sourceId, session.stopToken)
     }
   }
-  const pendingKeys = new Set(props.pendingDecisions.map(item => item.id))
-  const recentSessions = props.sessions.filter(item => !isActive(item) && !pendingKeys.has(item.key) &&
-    (taskFor(item) || item.activity || item.status === 'error'))
+  const pendingKeys = useMemo(
+    () => new Set(props.pendingDecisions.map(item => item.id)),
+    [props.pendingDecisions],
+  )
+  const recentSessions = useMemo(() => props.sessions.filter(item => !isActive(item) && !pendingKeys.has(item.key) &&
+    (taskFor(item) || item.activity || item.status === 'error')),
+  [props.sessions, isActive, pendingKeys, taskFor])
 
 
   const composerManifest = composerAgentId ? findComposerManifest(props.manifests, composerAgentId) : undefined
@@ -340,20 +350,27 @@ export function Alpha2App(props: Alpha2AppProps) {
     if (nativeShell) navigate('agents')
     else { setSettingsTab('agents'); navigate('settings') }
   }
-  function openPreferences() {
+  // The identity of this handler reaches the bottom dock, which keeps its
+  // window listeners on it. A new function on every render would take the
+  // listeners down and set them up again on every render.
+  const openPreferences = useCallback(() => {
     if (manage) return
     setPreferencesFailure(false)
     if (!nativeShell) {
       setSettingsTab('general')
-      navigate('settings')
+      setSearchOpen(false)
+      setInboxOpen(false)
+      setView('settings')
       return
     }
     void invoke('open_preferences').catch(() => {
       setPreferencesFailure(true)
       setSettingsTab('general')
-      navigate('settings')
+      setSearchOpen(false)
+      setInboxOpen(false)
+      setView('settings')
     })
-  }
+  }, [manage, nativeShell])
   function openNav(next: 'agents' | 'resources' | 'quota') {
     if (next === 'quota') window.dispatchEvent(new Event('libravion:open-quota'))
     else if (next === 'agents') openAgents()
@@ -846,7 +863,7 @@ export function Alpha2App(props: Alpha2AppProps) {
               />
             )}
             {view === 'session' && !props.navigationError && !props.codexView && !previewView && (
-              <p className="alpha2-session-placeholder">正在打开会话…</p>
+              <p className="alpha2-session-placeholder" role="status">正在打开会话…</p>
             )}
             {view === 'project' && !props.navigationError && <div className="alpha2-project">{projectSelectionMatches ? props.projectPanel : <p>正在切换项目…</p>}</div>}
             {view === 'agents' && <section className="workbench-page workbench-agents">{props.agentAccountPanel}</section>}
@@ -921,8 +938,13 @@ export function Alpha2App(props: Alpha2AppProps) {
           role="dialog"
           aria-modal="true"
           aria-label="收件箱"
+          tabIndex={-1}
           onClick={event => { if (event.target === event.currentTarget) closeInboxOverlay() }}
-          onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); closeInboxOverlay() } }}
+          onKeyDown={event => {
+            if (event.key === 'Escape') { event.stopPropagation(); closeInboxOverlay(); return }
+            // The overlay claims to be modal, so the keyboard stays inside it.
+            trapOverlayFocus(event.currentTarget, event)
+          }}
         >
           <div className="alpha2-palette">
             <div className="alpha2-palette-head">

@@ -88,10 +88,12 @@ export function Alpha2Sidebar({
 
       {collapsed ? (
         <div className="alpha2-rail-collapsed">
-          <button type="button" className="icon" aria-label="新建会话" onClick={onNewSession}>
+          <button type="button" className="icon" aria-label="新建会话"
+            aria-keyshortcuts="Meta+N Control+N" onClick={onNewSession}>
             <Plus />
           </button>
-          <button type="button" className="icon" aria-label="搜索" onClick={onOpenSearch}>
+          <button type="button" className="icon" aria-label="搜索"
+            aria-keyshortcuts="Meta+K Control+K" onClick={onOpenSearch}>
             <Search />
           </button>
           <button
@@ -107,13 +109,15 @@ export function Alpha2Sidebar({
       ) : (
         <>
           <div className="alpha2-side-actions">
-            <button type="button" className="primary alpha2-new-session" aria-current={activeView === 'home' ? 'page' : undefined} onClick={onNewSession}>
+            <button type="button" className="primary alpha2-new-session" aria-current={activeView === 'home' ? 'page' : undefined}
+              aria-keyshortcuts="Meta+N Control+N" onClick={onNewSession}>
               <Plus />
               <span>新建会话</span>
               <kbd>{typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) ? '⌘N' : 'Ctrl N'}</kbd>
             </button>
             <div className="alpha2-side-actions-row">
-              <button type="button" className="control-chip" onClick={onOpenSearch}>
+              <button type="button" className="control-chip" aria-keyshortcuts="Meta+K Control+K"
+                title="搜索会话（⌘K / Ctrl K）" onClick={onOpenSearch}>
                 <Search size={13} />
                 <span>搜索</span>
               </button>

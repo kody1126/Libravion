@@ -634,7 +634,26 @@ async function pageFlows(L) {
     await click(inboxButton)
     const box = dialog()
     out.inboxOpen = box ? box.getAttribute('aria-label') : null
-    if (box) { key(box, 'Escape'); await frame() }
+    if (box) {
+      // The overlay claims to be modal, so the keyboard may not reach the page
+      // behind it. The last control of the overlay has to hand the focus back
+      // to its first control instead of letting the browser walk out.
+      const focusables = [...box.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      )].filter(el => el.getClientRects().length > 0)
+      const last = focusables[focusables.length - 1]
+      if (last) {
+        last.focus()
+        const tab = new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', bubbles: true, cancelable: true })
+        box.dispatchEvent(tab)
+        await frame()
+        const active = document.activeElement
+        out.inboxFocusStayed = !!active && box.contains(active)
+        out.inboxTrapOwnsTab = tab.defaultPrevented === true
+      }
+      key(box, 'Escape')
+      await frame()
+    }
     out.inboxEscapeClosed = !dialog()
   }
   const pill = q('.alpha2-activity-pill')
@@ -911,6 +930,8 @@ function evaluateChecks(m, end, focus, flows, controls, state) {
     set('flow.emptySearchExplainsItself', f.searchResultPresent === false ? f.searchEmptyExplains === true : undefined)
     set('flow.escapeClosesSearch', f.searchEscapeClosed === true)
     set('flow.escapeClosesInbox', !!f.inboxOpen && f.inboxEscapeClosed === true)
+    set('focus.inboxKeepsFocus', f.inboxFocusStayed === undefined ? undefined :
+      f.inboxFocusStayed === true && f.inboxTrapOwnsTab === true)
     set('flow.pickerOpensAndEscapeCloses', !!f.picker && f.picker.open && f.picker.escapeClosed === true && f.picker.items.length >= 1 &&
       f.picker.items.every(item => item.rect.h >= 23.5 && item.v >= 0.99 && onTop(item)))
     if (f.projectPicker) {

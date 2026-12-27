@@ -14,8 +14,8 @@ import { ExecutionVisibilityPanel } from './ExecutionVisibilityPanel'
 import { conversationText } from './conversationText'
 import type { ConversationExecution } from './workbenchActivity'
 import './composer.css'
-import { useEffect, useRef, type ReactNode } from 'react'
-import { AlertTriangle, ArrowUp, Info, Square, XOctagon } from 'lucide-react'
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
+import { AlertTriangle, ArrowUp, Square, XOctagon } from 'lucide-react'
 import { AgentBadge, AgentPicker } from './AgentPicker'
 import { Markdown } from './Markdown'
 import type { AgentCapabilityManifest, AgentId } from './agentCapability'
@@ -59,6 +59,40 @@ export type UnifiedSessionViewProps = {
   /** A blocked host operation, in fixed user copy. */
   notice?: string
 }
+
+// A message only changes when its own text changes. Keeping it out of the
+// thread render means a streamed answer no longer re-renders every earlier
+// message of the conversation.
+const Message = memo(function Message({
+  message,
+  manifest,
+}: {
+  message: UnifiedMessage
+  manifest: AgentCapabilityManifest
+}) {
+  const text = message.role === 'user' ? message.text : conversationText(message.text)
+  if (!text.trim()) return null
+  const className = 'alpha2-message is-' + message.role + (message.state === 'not_sent' ? ' is-not-sent' : '')
+  return (
+    <article className={className}>
+      {message.role === 'user' ? (
+        <div className="alpha2-bubble">{message.text}</div>
+      ) : (
+        <>
+          <div className="alpha2-message-head">
+            <AgentBadge manifest={manifest} size="lg" />
+            <strong>{manifest.displayName}</strong>
+            {message.state === 'not_sent' && (
+              <span className="alpha2-message-tag">未发送</span>
+            )}
+          </div>
+          <div className="alpha2-message-body is-markdown"><Markdown value={text} /></div>
+          {message.contextUsage && <ContextMeter usage={message.contextUsage} />}
+        </>
+      )}
+    </article>
+  )
+})
 
 function ContextMeter({ usage }: { usage: ContextUsage }) {
   return <small className="message-context" title="Agent 返回的本轮上下文占用，与订阅额度分开计算">
@@ -104,6 +138,21 @@ export function UnifiedSessionView({
     draft, onDraftChange, canSend && !streaming, onSend, disabled,
   )
   const end = useRef<HTMLDivElement>(null)
+  const [liveStatus, setLiveStatus] = useState('')
+  const streamingRef = useRef(false)
+  // The answer itself is never announced: the whole reply would be read out
+  // on every chunk. Only the turn changes are.
+  useEffect(() => {
+    if (streaming) {
+      streamingRef.current = true
+      setLiveStatus('正在回复…')
+      return
+    }
+    if (streamingRef.current) {
+      streamingRef.current = false
+      setLiveStatus('已收到回复')
+    }
+  }, [streaming])
 
   const follow = useRef(true)
   const lastMessage = messages.at(-1)
@@ -116,11 +165,9 @@ export function UnifiedSessionView({
     }
   }, [lastMessage?.id, lastMessage?.text, streamingText, execution?.request, execution?.stage])
 
-  const messageClass = (message: UnifiedMessage) =>
-    'alpha2-message is-' + message.role + (message.state === 'not_sent' ? ' is-not-sent' : '')
-
   return (
     <div className="alpha2-session" aria-label={title}>
+      <p className="sr-only" role="status" aria-live="polite">{liveStatus}</p>
       <div className="alpha2-stream" onScroll={({ currentTarget }) => {
         follow.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 64
       }}>
@@ -130,27 +177,7 @@ export function UnifiedSessionView({
           )}
           {messages.map(message => {
             if (message.role === 'system') return null
-            const text = message.role === 'user' ? message.text : conversationText(message.text)
-            if (!text.trim()) return null
-            return (
-              <article key={message.id} className={messageClass(message)}>
-                {message.role === 'user' ? (
-                  <div className="alpha2-bubble">{message.text}</div>
-                ) : (
-                  <>
-                    <div className="alpha2-message-head">
-                      <AgentBadge manifest={manifest} size="lg" />
-                      <strong>{manifest.displayName}</strong>
-                      {message.state === 'not_sent' && (
-                        <span className="alpha2-message-tag">未发送</span>
-                      )}
-                    </div>
-                    <div className="alpha2-message-body is-markdown"><Markdown value={text} /></div>
-                    {message.contextUsage && <ContextMeter usage={message.contextUsage} />}
-                  </>
-                )}
-              </article>
-            )
+            return <Message key={message.id} message={message} manifest={manifest} />
           })}
 
           {execution && <ExecutionVisibilityPanel key={execution.request} input={execution.input} conversation={execution} />}
@@ -243,13 +270,6 @@ export function UnifiedSessionView({
             {projectRecords}
             <span className="alpha2-controlbar-spacer" />
             <div className="alpha2-controlbar-tail">
-              <span
-                className="alpha2-scope-note"
-                title="纯文本对话；不会修改本地文件或自动执行任务"
-              >
-                <Info size={12} />
-                对话模式
-              </span>
               {streaming && onStop ? (
                 <button
                   type="button"
@@ -277,7 +297,11 @@ export function UnifiedSessionView({
           {composerContext}
           {lockedNotice && <p className="alpha2-compose-hint is-warning">{lockedNotice}</p>}
           {notice && <p role="status" className="alpha2-compose-hint is-warning">{notice}</p>}
-          {actions && <div className="alpha2-session-actions">{actions}</div>}
+          {actions && (
+            <div className="alpha2-session-actions" role="group" aria-label="会话状态操作">
+              {actions}
+            </div>
+          )}
         </div>
       </div>
     </div>
