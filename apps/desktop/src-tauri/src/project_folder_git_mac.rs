@@ -85,6 +85,90 @@ fn lookup(git: &File, reference: &str) -> io::Result<Option<String>> {
         .transpose()
 }
 
+#[derive(Clone, Debug, serde::Serialize)]
+pub(super) struct LocalStatus {
+    markers: Vec<&'static str>,
+    linked: Vec<LinkedHead>,
+    partial: bool,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+struct LinkedHead {
+    branch: Option<String>,
+    detached: Option<String>,
+}
+
+// Observe only the main repository's own administrative records. Never
+// follow "gitdir", "commondir", the other worktree or any of its files.
+// A stored HEAD is a registration, not evidence of a live checkout.
+fn local_status(git: &File) -> LocalStatus {
+    let mut status = LocalStatus {
+        markers: Vec::new(),
+        linked: Vec::new(),
+        partial: false,
+    };
+    for (name, dir, label) in [
+        ("MERGE_HEAD", false, "merge"),
+        ("REBASE_HEAD", false, "rebase"),
+        ("rebase-apply", true, "apply"),
+        ("rebase-merge", true, "rebase"),
+        ("CHERRY_PICK_HEAD", false, "cherryPick"),
+        ("REVERT_HEAD", false, "revert"),
+        ("BISECT_START", false, "bisect"),
+        ("index.lock", false, "indexLock"),
+    ] {
+        match entry(git, name, dir) {
+            Ok(Some(_)) if !status.markers.contains(&label) => status.markers.push(label),
+            Err(_) => status.partial = true,
+            _ => (),
+        }
+    }
+    let listing = match entry(git, "worktrees", true) {
+        Ok(Some(root)) => root,
+        Ok(None) => return status,
+        Err(_) => {
+            status.partial = true;
+            return status;
+        }
+    };
+    let Ok(stream) = listing.try_clone() else {
+        status.partial = true;
+        return status;
+    };
+    let complete = crate::mac_directory::scan(stream, 128, |item, kind| {
+        if status.linked.len() >= 32 {
+            return false;
+        }
+        let head = (|| {
+            if !matches!(kind, libc::DT_DIR | libc::DT_UNKNOWN) {
+                return None;
+            }
+            let name = item.to_str().ok().filter(|value| safe_component(value))?;
+            let directory = entry(&listing, name, true).ok()??;
+            parse_head(&read(&directory, "HEAD", 1024).ok()??)
+        })();
+        match head {
+            Some(id) if is_oid(&id) => status.linked.push(LinkedHead {
+                branch: None,
+                detached: Some(id),
+            }),
+            Some(reference) => status.linked.push(LinkedHead {
+                branch: reference.strip_prefix("refs/heads/").map(str::to_owned),
+                detached: None,
+            }),
+            None => status.partial = true,
+        }
+        true
+    });
+    if !matches!(complete, Ok(true)) {
+        status.partial = true;
+    }
+    status
+        .linked
+        .sort_by(|a, b| (&a.branch, &a.detached).cmp(&(&b.branch, &b.detached)));
+    status
+}
+
 pub(super) fn inspect(path: &Path) -> io::Result<GitMetadata> {
     if !path.is_absolute()
         || path
@@ -119,8 +203,10 @@ pub(super) fn inspect(path: &Path) -> io::Result<GitMetadata> {
         .ok()
         .flatten()
         .and_then(|s| find_origin(&s));
+    let local = Some(local_status(&git));
     if is_oid(&head) {
         return Ok(GitMetadata {
+            local,
             state: "detached",
             branch: None,
             head: Some(head),
@@ -132,6 +218,7 @@ pub(super) fn inspect(path: &Path) -> io::Result<GitMetadata> {
         None => read(&git, "packed-refs", 1024 * 1024)?.and_then(|s| packed_ref(&s, &head)),
     };
     Ok(GitMetadata {
+        local,
         state: if oid.is_some() {
             "branch"
         } else {
@@ -146,6 +233,58 @@ pub(super) fn inspect(path: &Path) -> io::Result<GitMetadata> {
 #[cfg(test)]
 mod tests {
     use std::{fs, os::unix::fs::symlink};
+    #[test]
+    fn worktree_registrations_are_bounded_and_do_not_follow_external_locations() {
+        let root = crate::app_data::fixture_dir("git-status-offline")
+            .canonicalize()
+            .unwrap();
+        let git = root.join(".git");
+        let trees = git.join("worktrees");
+        let sha = "b".repeat(40);
+        fs::create_dir_all(trees.join("w1")).unwrap();
+        fs::create_dir_all(trees.join("w2")).unwrap();
+        fs::write(git.join("HEAD"), &sha).unwrap();
+        fs::write(trees.join("w1/HEAD"), "ref: refs/heads/feature/docs\n").unwrap();
+        fs::write(trees.join("w2/HEAD"), &sha).unwrap();
+        fs::write(
+            trees.join("w2/gitdir"),
+            "/private/never-resolve-elsewhere/.git",
+        )
+        .unwrap();
+        fs::write(git.join("MERGE_HEAD"), &sha).unwrap();
+        fs::write(git.join("index.lock"), "").unwrap();
+        let inspect = || super::inspect(&root).unwrap().local.unwrap();
+        let first = inspect();
+        assert_eq!(first.markers, ["merge", "indexLock"]);
+        assert_eq!(first.linked.len(), 2);
+        assert_eq!(first.linked[0].detached.as_deref(), Some(sha.as_str()));
+        assert_eq!(first.linked[1].branch.as_deref(), Some("feature/docs"));
+        assert!(!first.partial);
+        assert!(!serde_json::to_string(&first)
+            .unwrap()
+            .contains("never-resolve"));
+        symlink(&git, trees.join("w3")).unwrap();
+        fs::create_dir(trees.join("w4")).unwrap();
+        symlink(git.join("HEAD"), trees.join("w4/HEAD")).unwrap();
+        fs::create_dir(trees.join("w5")).unwrap();
+        fs::hard_link(git.join("MERGE_HEAD"), trees.join("w5/HEAD")).unwrap();
+        fs::create_dir(trees.join("w6")).unwrap();
+        fs::write(trees.join("w6/HEAD"), "ref: refs/heads/../../private").unwrap();
+        let partial = inspect();
+        assert!(partial.partial);
+        assert_eq!(partial.linked.len(), 2);
+        assert_eq!(partial.markers, ["indexLock"]);
+        for n in 0..40 {
+            let base = trees.join(format!("wt{n}"));
+            fs::create_dir(&base).unwrap();
+            fs::write(base.join("HEAD"), &sha).unwrap();
+        }
+        let many = inspect();
+        assert!(many.partial);
+        assert_eq!(many.linked.len(), 32);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn mac_git_pins_branch_and_rejects_detours() {
         let scratch = std::env::temp_dir()

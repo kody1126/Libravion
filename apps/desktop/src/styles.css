@@ -33,7 +33,7 @@ button:disabled { opacity:.5; cursor:default }
 :focus-visible, .picker:focus-within { outline:2px solid var(--focus); outline-offset:2px }
 svg { flex-shrink:0; stroke-width:1.65 }
 svg.lucide:not([width="12"]):not([width="17"]) { width:15px; height:15px }
-code,kbd,footer { font:12px/1.4 var(--mono); font-variant-numeric:tabular-nums }
+code,kbd,footer:where(:not(.alpha2-agent-dock)) { font:12px/1.4 var(--mono); font-variant-numeric:tabular-nums }
 kbd { padding:0 5px; border:1px solid var(--border); border-radius:3px; white-space:nowrap }
 small,p { font-size:13px; color:var(--muted) }
 /* Interactive surfaces read muted text as secondary. --lr-text-muted is 4.44:1 on
@@ -106,8 +106,8 @@ header { grid-column:1/-1; display:flex; align-items:center; gap:8px; padding-ri
 .tabs span:not(.mark) { max-width:115px }
 .tabs small { margin-left:auto; font-size:12px }
 main { flex:1; min-height:0; overflow:auto }
-footer { grid-column:2; display:flex; gap:12px; align-items:center; padding:0 12px; background:var(--bar); border-top:1px solid var(--line); color:var(--muted); white-space:nowrap }
-footer span:nth-child(3) { margin-left:auto }
+footer:where(:not(.alpha2-agent-dock)) { grid-column:2; display:flex; gap:12px; align-items:center; padding:0 12px; background:var(--bar); border-top:1px solid var(--line); color:var(--muted); white-space:nowrap }
+footer:where(:not(.alpha2-agent-dock)) span:nth-child(3) { margin-left:auto }
 footer .badge { font-weight:bold; border-style:dashed }
 .badge,.mark { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; font-size:11.5px; line-height:17px; color:var(--sub); border:1px solid var(--line); background:var(--inset); border-radius:4px; white-space:nowrap; padding:0 6px; gap:5px }
 .mark { width:24px; height:24px; font:bold 12px var(--mono); letter-spacing:-.06em; padding:0 }
@@ -217,7 +217,7 @@ form .primary { min-height:37px }
   .sidebar { position:fixed; top:40px; width:238px; bottom:0; z-index:var(--lr-z-sidebar) }
   .scrim { display:block; position:fixed; inset:40px 0 0; background:var(--lr-comp-scrim-bg); z-index:var(--lr-z-sticky-header) }
   .brand,.collapsed .brand { width:auto; background:none; font-size:0; gap:0; padding:0 8px }
-  .brand code,.notice,footer span:last-child,.global-search span { display:none }
+  .brand code,.notice,footer:where(:not(.alpha2-agent-dock)) span:last-child,.global-search span { display:none }
   .global-search { width:auto; margin:0 0 0 auto }
   .home-grid,.control-grid { grid-template-columns:minmax(0,1fr) }
   .home-grid aside { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
@@ -229,7 +229,7 @@ form .primary { min-height:37px }
 @media(max-width:700px) {
   .control,.workspace,.conversation { padding:16px 12px }
   .switch button { padding:3px 7px; font-size:12px }
-  .switch button svg,.global-search kbd,footer span:nth-child(2),.page-heading small,.actions .badge { display:none }
+  .switch button svg,.global-search kbd,footer:where(:not(.alpha2-agent-dock)) span:nth-child(2),.page-heading small,.actions .badge { display:none }
   .global-search { padding:5px }
   .intro,.alert { align-items:flex-start; flex-direction:column; gap:10px }
   h1 { font-size:20px }
@@ -260,7 +260,7 @@ form .primary { min-height:37px }
   .presets small { font-size:11px }
   .metrics b { font-size:17px }
   .compact { padding:6px 8px }
-  .compact span,.compact code,footer { font-size:11px }
+  .compact span,.compact code,footer:where(:not(.alpha2-agent-dock)) { font-size:11px }
   .agent-line { padding:8px; gap:6px }
   .page-heading h1 { font-size:16px }
   .control td:first-child,.control th:first-child { display:none }

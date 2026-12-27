@@ -8,6 +8,8 @@ pub(crate) mod tier1a_runtime;
 #[cfg(all(target_os = "macos", test))]
 mod tier1a_host_contract_tests;
 mod terminal;
+#[cfg(all(target_os = "macos", test))]
+mod darwin_pty_offline;
 mod login;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -333,6 +335,17 @@ impl Registry {
         });
         match self.connection.as_mut() {
             Some(server) if live => {
+                // A passive account/updated event invalidates this catalog
+                // even if consecutive identity reads look identical. Login's
+                // direct Server readback does not represent a live catalog.
+                #[cfg(target_os = "macos")]
+                let mut snapshot = {
+                    let dirty = |s: &Server| s.chat.as_ref().is_some_and(|c| c.account_dirty);
+                    (!dirty(server)).then(|| server.read_account_at(read_at))
+                        .filter(|_| !dirty(server))
+                        .unwrap_or_else(|| crate::agent_account::identity_failure(read_at, "accountMismatch"))
+                };
+                #[cfg(not(target_os = "macos"))]
                 let mut snapshot = server.read_account_at(read_at);
                 snapshot["catalogEpoch"] = json!(self.catalog_epoch);
                 snapshot
@@ -631,14 +644,16 @@ pub(crate) fn mac_package_root() -> &'static str {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn verify_mac_package() -> Result<()> {
-    chat::inspect_official_b1().map(|_| ())
+pub(crate) fn inspect_mac_package() -> Result<(PathBuf, String)> {
+    chat::inspect_official_b1()
 }
 
 #[cfg(target_os = "macos")]
 pub(crate) fn personal_mac_b1_chat_enabled() -> bool {
-    !crate::provider_stats::no_provider_mode()
-        && std::env::var_os("LIBRAVION_PERSONAL_MVP_MAC_CHAT_B1").is_some_and(|v| v == "1")
+    crate::mac_desktop::active().unwrap_or_else(|| {
+        !crate::provider_stats::no_provider_mode()
+            && std::env::var_os("LIBRAVION_PERSONAL_MVP_MAC_CHAT_B1").is_some_and(|v| v == "1")
+    })
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -2450,6 +2465,39 @@ mod tests {
         restore("LIBRAVION_CODEX_EXE", &prev_exe);
         restore("CODEX_APP_RUNTIME_CLI_PATH", &prev_cli);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_quota_catalog_rejects_an_account_notification_before_or_during_a_read() -> Result<()> {
+        for mode in ["chatgpt", "notifyChange"] {
+            let mut cmd = Command::new("node");
+            cmd.args(["tests/account-fixture.mjs", mode]);
+            let mut server = Server::spawn(cmd)?;
+            server.chat = Some(chat::Evidence::default());
+            let mut registry = Registry {
+                codex: None, connection: Some(server), catalog_epoch: 3, mac_pin: None, mac_generation: 1,
+            };
+            let result = registry.read_account_at(1_700_000_000);
+            assert_eq!(result["catalogEpoch"], 3);
+            let server = registry.connection.as_mut().unwrap();
+            if mode == "chatgpt" {
+                assert_eq!(result["quota"]["ordinaryUsageAllowed"], true);
+                assert_eq!(result["usage"]["failure"]["kind"], "readRestricted");
+                assert!(!server.chat.as_ref().unwrap().account_dirty);
+            } else {
+                assert!(server.chat.as_ref().unwrap().account_dirty);
+                assert_eq!(result["account"]["failure"]["kind"], "accountMismatch");
+                assert!(result["quota"]["ordinaryUsageAllowed"].is_null());
+                assert_eq!(result["quota"]["buckets"], json!([]));
+                assert!(result["accountRevision"].is_null());
+                let seq = server.seq;
+                let retry = registry.read_account_at(1_700_000_010);
+                assert_eq!(retry["account"]["failure"]["kind"], "accountMismatch");
+                assert_eq!(registry.connection.as_ref().unwrap().seq, seq, "a dirty catalog must not issue another RPC");
+            }
+        }
+        Ok(())
     }
 
     #[cfg(target_os = "macos")]

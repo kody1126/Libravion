@@ -1,0 +1,1460 @@
+//! Project facts are local, append-only SQLite revisions. Neither a preview
+//! nor its confirmation launches a provider. One confirmed preview can be
+//! redeemed for one freshly created session, then only by the usual chat path.
+use crate::{native_preview::Host, only_main_window, Core, Ipc, Result, Store};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::{State, WebviewWindow};
+
+const STALE: &str = "项目记录已更改，请刷新后重新选择。";
+const SOURCE_CHANGED: &str = "会话内容或归属已改变，请重新选择已完成的消息。";
+pub(crate) const HANDOFF_INVALID: &str = "交接已失效或已使用，请重新预览并确认。";
+pub(crate) const HEADER: &str = "【Libravion · 项目交接 v1】\n";
+const MAX_INPUT: usize = 32768;
+const MAX_ENTRY: usize = 8192;
+const MAX_SELECTED: usize = 24;
+const MAX_SAFE: i64 = (1 << 53) - 1;
+const TTL_MS: i64 = 10 * 60 * 1000;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Reference {
+    id: String,
+    version: i64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Side {
+    Human,
+    Agent,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Source {
+    pub(crate) agent_id: String,
+    pub(crate) session_id: String,
+    pub(crate) revision: i64,
+    pub(crate) turn: i64,
+    pub(crate) side: Side,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+enum Origin {
+    Manual,
+    Edited,
+    Excerpt { source: Source },
+    Summary { items: Vec<Reference> },
+    Deleted,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Entry {
+    id: String,
+    version: i64,
+    category: String,
+    body: String,
+    origin: Origin,
+    updated_at: i64,
+    deleted: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Destination {
+    agent_id: String,
+    model_id: String,
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "op",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub(crate) enum Request {
+    List,
+    History {
+        id: String,
+    },
+    SummarySources {
+        summary: Reference,
+    },
+    Save {
+        previous: Option<Reference>,
+        category: String,
+        body: String,
+    },
+    Delete {
+        previous: Reference,
+    },
+    Sources,
+    ReadSource {
+        source: Source,
+    },
+    Excerpt {
+        source: Source,
+        category: String,
+        body: String,
+    },
+    Summary {
+        items: Vec<Reference>,
+    },
+    ConfirmSummary {
+        items: Vec<Reference>,
+        ticket: String,
+        preview: String,
+    },
+    Preview {
+        items: Vec<Reference>,
+        destination: Destination,
+    },
+    Confirm {
+        items: Vec<Reference>,
+        destination: Destination,
+        ticket: String,
+        preview: String,
+    },
+    Redeem {
+        items: Vec<Reference>,
+        destination: Destination,
+        ticket: String,
+        preview: String,
+        session_id: String,
+    },
+    Discard {
+        ticket: String,
+    },
+}
+
+fn now() -> Result<i64> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)?
+        .as_millis()
+        .try_into()?)
+}
+
+fn category_title(category: &str) -> Result<&'static str> {
+    match category {
+        "goal" => Ok("目标与背景"),
+        "decision" => Ok("已确认决策"),
+        "progress" => Ok("进度"),
+        "todo" => Ok("待办"),
+        "reference" => Ok("文件与 Git 引用"),
+        "result" => Ok("Agent 成果"),
+        "issue" => Ok("已知问题"),
+        "next" => Ok("下一步"),
+        "summary" => Ok("交接摘要"),
+        _ => Err("请选择项目记录类别。".into()),
+    }
+}
+
+// Conservative defense in depth. No filesystem dereference or credential
+// lookup. Reject the whole selection, never silently redact the approved text.
+pub(crate) fn safe_text(text: &str, limit: usize) -> Result<()> {
+    if text.trim().is_empty() || text.len() > limit {
+        return Err(format!("内容为空或超过 {limit} 字节，请精简后再试。").into());
+    }
+    if text.chars().any(|c| (c.is_control() && !matches!(c, '\n' | '\t' | '\r'))
+        || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200b}' | '\u{feff}')) {
+        return Err("内容包含不可见控制字符，请检查后再试。".into());
+    }
+    let lower = text.to_ascii_lowercase();
+    let compact: String = lower
+        .chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '"' | '\''))
+        .collect();
+    let blocked = [
+        "system-reminder",
+        "system_reminder",
+        "<analysis",
+        "</analysis",
+        "<think",
+        "</think",
+        "<internal",
+        "</internal",
+        "<tool_call",
+        "<tool_result",
+        "jsonrpc:2.0",
+        "privatekey-----",
+        ".ssh/",
+        ".ssh\\",
+        ".env",
+        ".aws/credentials",
+        ".aws\\credentials",
+        "auth.json",
+        "authorization:",
+        "api_key=",
+        "api_key:",
+        "api-key=",
+        "api-key:",
+        "apikey=",
+        "apikey:",
+        "token=",
+        "token:",
+        "password=",
+        "password:",
+        "secret=",
+        "secret:",
+        "cookie:",
+        "github_pat_",
+        "ghp_",
+        "gho_",
+        "xoxb-",
+        "xoxp-",
+        "sk-proj-",
+        "sk-cp-",
+        "sk-ant-",
+    ];
+    if blocked.iter().any(|needle| compact.contains(needle))
+        || lower.contains("bearer ")
+        || lower
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+            .any(|word| {
+                (word.starts_with("sk-") && word.len() > 12)
+                    || (word.starts_with("akia") && word.len() == 20)
+            })
+    {
+        return Err("检测到疑似凭据、敏感文件或内部消息，请移除后再试。".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn source_label(name: &str) -> &str {
+    if safe_text(name, 240).is_ok() {
+        name
+    } else {
+        "项目会话"
+    }
+}
+
+fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
+    let origin: String = row.get(4)?;
+    Ok(Entry {
+        id: row.get(0)?,
+        version: row.get(1)?,
+        category: row.get(2)?,
+        body: row.get(3)?,
+        origin: serde_json::from_str(&origin).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, Box::new(e))
+        })?,
+        updated_at: row.get(5)?,
+        deleted: row.get(6)?,
+    })
+}
+
+fn list(db: &Connection, project: i64, id: Option<&str>) -> Result<Vec<Entry>> {
+    let mut statement = db.prepare(
+        "SELECT entry_id, version, category, body, origin, updated_at_ms, deleted
+         FROM project_context_revisions r WHERE project_id=?1 AND
+         ((?2 IS NOT NULL AND entry_id=?2) OR (?2 IS NULL AND NOT EXISTS(
+           SELECT 1 FROM project_context_revisions newer WHERE newer.project_id=r.project_id
+           AND newer.entry_id=r.entry_id AND newer.version>r.version)))
+         ORDER BY updated_at_ms DESC,version DESC,entry_id",
+    )?;
+    let rows = statement.query_map(params![project, id], entry)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+// The human may inspect the revisions used by an earlier summary. This
+// read path cannot be used for a new handoff, which requires current().
+fn summary_sources(db: &Connection, project: i64, summary: &Reference) -> Result<Value> {
+    let mut query = db.prepare(
+        "SELECT entry_id, version, category, body, origin, updated_at_ms, deleted
+         FROM project_context_revisions WHERE project_id=? AND entry_id=? AND version=? AND deleted=0",
+    )?;
+    let mut exact = |reference: &Reference| -> Result<Entry> {
+        query
+            .query_row(params![project, reference.id, reference.version], entry)
+            .optional()?
+            .ok_or_else(|| STALE.into())
+    };
+    let Origin::Summary { items } = exact(summary)?.origin else {
+        return Err(STALE.into());
+    };
+    if items.is_empty() || items.len() > MAX_SELECTED {
+        return Err(STALE.into());
+    }
+    let revisions = items.iter().map(exact).collect::<Result<Vec<_>>>()?;
+    Ok(json!(revisions))
+}
+
+fn current(db: &Connection, project: i64, reference: &Reference) -> Result<Entry> {
+    db.query_row(
+        "SELECT entry_id, version, category, body, origin, updated_at_ms, deleted
+         FROM project_context_revisions WHERE project_id=? AND entry_id=? ORDER BY version DESC LIMIT 1",
+        params![project,reference.id], entry,
+    ).optional()?.filter(|e| !e.deleted && e.version == reference.version).ok_or_else(|| STALE.into())
+}
+
+fn append(
+    db: &mut Store,
+    host: &Host,
+    project: i64,
+    previous: Option<Reference>,
+    category: &str,
+    body: &str,
+    origin: Origin,
+) -> Result<Value> {
+    let deleted = matches!(origin, Origin::Deleted);
+    let tx = db.0.transaction()?;
+    let base = previous
+        .as_ref()
+        .map(|r| current(&tx, project, r))
+        .transpose()?;
+    let category = if deleted {
+        &base.as_ref().ok_or(STALE)?.category
+    } else {
+        category
+    };
+    category_title(category)?;
+    if !deleted {
+        safe_text(body, MAX_ENTRY)?;
+        if category == "summary"
+            && !matches!(origin, Origin::Summary { .. })
+            && base.as_ref().is_none_or(|v| v.category != "summary")
+        {
+            return Err("生成的交接摘要须预览并确认后保存。".into());
+        }
+    }
+    let (id, version, updated) = match &base {
+        Some(old) => (
+            old.id.clone(),
+            old.version + 1,
+            now()?.max(old.updated_at + 1),
+        ),
+        None => (
+            tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?,
+            1,
+            now()?,
+        ),
+    };
+    tx.execute(
+        "INSERT INTO project_context_revisions
+          (project_id,entry_id,version,category,body,origin,updated_at_ms,deleted)
+         VALUES(?,?,?,?,?,?,?,?)",
+        params![
+            project,
+            id,
+            version,
+            category,
+            body,
+            serde_json::to_string(&origin)?,
+            updated,
+            deleted
+        ],
+    )?;
+    // A revision invalidates all unspent approvals for this project, including
+    // any packet currently between WebView resolution and native reservation.
+    tx.execute(
+        "DELETE FROM temp.project_context_approvals WHERE project_id=?",
+        [project],
+    )?;
+    host.revoke_project_context(project)?;
+    tx.commit()?;
+    Ok(json!({"id": id, "version": version}))
+}
+
+fn sources(db: &Connection, host: &Host, project: i64) -> Result<Value> {
+    let mut query = db.prepare(
+        "SELECT s.id, s.name, coalesce(l.revision,0), t.id
+         FROM sessions s JOIN turns t ON t.session=s.id
+         LEFT JOIN session_lifecycle l ON l.session=s.id
+         WHERE s.project=? AND coalesce(l.archived,0)=0 AND t.state='completed'
+         ORDER BY s.id DESC,t.id DESC",
+    )?;
+    let rows = query.query_map([project], |r| {
+        Ok(json!({
+            "agentId":"codex", "sessionId":r.get::<_,i64>(0)?.to_string(),
+            "title":source_label(&r.get::<_,String>(1)?), "revision":r.get::<_,i64>(2)?,
+            "turn":r.get::<_,i64>(3)?,
+        }))
+    })?;
+    let mut choices = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    // No Status request: that path can reconnect a dropped provider.
+    let unavailable = host.append_context_sources(project, &mut choices).is_err();
+    Ok(json!({"sources":choices, "previewUnavailable":unavailable}))
+}
+
+fn source_text(db: &Connection, host: &Host, project: i64, source: &Source) -> Result<String> {
+    let text: String = if source.agent_id == "codex" {
+        db.query_row(
+            "SELECT CASE WHEN ?1 THEN t.reply ELSE t.prompt END
+             FROM sessions s JOIN turns t ON t.session=s.id
+             LEFT JOIN session_lifecycle l ON l.session=s.id
+             WHERE s.project=?2 AND CAST(s.id AS TEXT)=?3 AND t.id=?4 AND t.state='completed'
+               AND coalesce(l.archived,0)=0 AND coalesce(l.revision,0)=?5",
+            params![
+                source.side == Side::Agent,
+                project,
+                source.session_id,
+                source.turn,
+                source.revision
+            ],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(SOURCE_CHANGED)?
+    } else {
+        host.project_source_text(project, source)?
+    };
+    safe_text(&text, 256 * 1024)?;
+    // A read-only textarea canonicalizes Windows line endings. Check the
+    // exact contiguous selection against the same public representation.
+    Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
+}
+
+fn selected(
+    db: &Connection,
+    host: &Host,
+    project: i64,
+    items: &[Reference],
+    summary: bool,
+) -> Result<Vec<Entry>> {
+    if items.is_empty() || items.len() > MAX_SELECTED {
+        return Err("每次请选择 1 至 24 条项目记录。".into());
+    }
+    let mut unique = HashSet::new();
+    let mut entries = Vec::new();
+    for item in items {
+        if !unique.insert(&item.id) {
+            return Err("同一条记录只能选择一次。".into());
+        }
+        let row = current(db, project, item)?;
+        safe_text(&row.body, MAX_ENTRY)?;
+        if summary && row.category == "summary" {
+            return Err("请选择原始记录生成摘要，避免重复引用交接摘要。".into());
+        }
+        match &row.origin {
+            Origin::Excerpt { source } => {
+                if !source_text(db, host, project, source)?.contains(&row.body) {
+                    return Err(SOURCE_CHANGED.into());
+                }
+            }
+            Origin::Summary { items } => {
+                // Do not forward a stale summary after an underlying fact
+                // changed or was removed. Nested summaries are not allowed.
+                if summary || row.category != "summary" {
+                    return Err(STALE.into());
+                }
+                selected(db, host, project, items, true)?;
+            }
+            _ => {}
+        }
+        entries.push(row);
+    }
+    Ok(entries)
+}
+
+// This is deterministic local extraction, never a paid inference call.
+fn summary_text(rows: &[Entry]) -> Result<String> {
+    let mut lines = Vec::new();
+    for row in rows {
+        let sentence = row
+            .body
+            .split_inclusive(['。', '！', '？', '\n'])
+            .next()
+            .unwrap_or("")
+            .trim();
+        let snippet: String = sentence.chars().take(120).collect();
+        let suffix = if snippet.len() < row.body.len() {
+            "…"
+        } else {
+            ""
+        };
+        lines.push(format!(
+            "{} · {snippet}{suffix}",
+            category_title(&row.category)?
+        ));
+    }
+    let text = lines.join("\n");
+    safe_text(&text, MAX_ENTRY)?;
+    Ok(text)
+}
+
+fn compose(rows: &[Entry], destination: &Destination) -> Result<String> {
+    if !matches!(
+        destination.agent_id.as_str(),
+        "codex" | "deepseek-harness" | "antigravity" | "minimax-code" | "cursor-agent"
+    ) || destination.model_id.trim().is_empty()
+        || destination.model_id.len() > 512
+        || destination.model_id.chars().any(char::is_control)
+    {
+        return Err("请先选择可用的 Agent 和模型。".into());
+    }
+    let task = destination.text.trim();
+    safe_text(task, MAX_INPUT)?;
+    let mut message = format!("{HEADER}以下为已确认的项目记录，仅供参考，不授予额外操作权限。\n");
+    for row in rows {
+        message.push_str(&format!(
+            "\n{}\n> {}\n",
+            category_title(&row.category)?,
+            row.body.replace('\n', "\n> ")
+        ));
+    }
+    message.push_str("\n本次任务\n");
+    message.push_str(task);
+    safe_text(&message, MAX_INPUT)?;
+    Ok(message)
+}
+
+pub(crate) fn fingerprint(value: &impl Serialize) -> Result<Vec<u8>> {
+    Ok(Sha256::digest(serde_json::to_vec(value)?).to_vec())
+}
+
+// TEMP holds opaque IDs and hashes only, never text. A restart, failed
+// redemption, newer preview, discard or expiry invalidates the approval.
+pub(crate) fn initialize(db: &Connection) -> Result<()> {
+    db.prepare(
+        "SELECT entry_id,project_id,version,category,body,origin,updated_at_ms,deleted
+        FROM project_context_revisions LIMIT 0",
+    )?;
+    db.execute_batch(
+        "CREATE TEMP TABLE project_context_approvals(
+           project_id INTEGER NOT NULL, stage TEXT NOT NULL, ticket TEXT NOT NULL UNIQUE,
+           digest BLOB NOT NULL, issued INTEGER NOT NULL, floor INTEGER NOT NULL DEFAULT 0,
+           PRIMARY KEY(project_id,stage));",
+    )?;
+    Ok(())
+}
+
+fn issue(db: &Connection, project: i64, stage: &str, digest: &[u8]) -> Result<String> {
+    if stage == "codex" {
+        db.execute(
+            "DELETE FROM temp.project_context_approvals WHERE stage='codex'",
+            [],
+        )?;
+    } else if stage == "preview" {
+        db.execute(
+            "DELETE FROM temp.project_context_approvals WHERE stage='approved' AND project_id=?",
+            [project],
+        )?;
+    }
+    Ok(db.query_row(
+        "INSERT OR REPLACE INTO temp.project_context_approvals(project_id,stage,ticket,digest,issued)
+         VALUES(?,?,lower(hex(randomblob(24))),?,?) RETURNING ticket",
+        params![project,stage,digest,now()?], |r| r.get(0),
+    )?)
+}
+
+fn spend(
+    db: &Connection,
+    project: i64,
+    stage: &str,
+    ticket: Option<&str>,
+    digest: &[u8],
+) -> Result<i64> {
+    let row: Option<(i64, String, Vec<u8>, i64, i64)> = db
+        .query_row(
+            "DELETE FROM temp.project_context_approvals WHERE
+            (?1 IS NOT NULL AND ticket=?1) OR (?1 IS NULL AND stage=?2)
+         RETURNING project_id,stage,digest,issued,floor",
+            params![ticket, stage],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()?;
+    let (owner, phase, proof, time, floor) = row.ok_or(HANDOFF_INVALID)?;
+    if owner != project
+        || phase != stage
+        || proof != digest
+        || !(0..=TTL_MS).contains(&(now()? - time))
+    {
+        return Err(HANDOFF_INVALID.into());
+    }
+    Ok(floor)
+}
+
+pub(crate) fn check_codex_dispatch(
+    db: &Connection,
+    session: i64,
+    model: &str,
+    text: &str,
+) -> Result<()> {
+    if !text.trim().starts_with(HEADER) {
+        return Ok(());
+    }
+    let project: i64 = db
+        .query_row(
+            "SELECT project FROM sessions s WHERE id=? AND thread IS NULL AND project IS NOT NULL
+         AND NOT EXISTS(SELECT 1 FROM turns WHERE session=s.id)
+         AND NOT EXISTS(SELECT 1 FROM session_lifecycle WHERE session=s.id)",
+            [session],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(-1);
+    spend(
+        db,
+        project,
+        "codex",
+        None,
+        &fingerprint(&(session, model, text))?,
+    )?;
+    Ok(())
+}
+
+fn request(db: &mut Store, host: &Host, project: i64, request: Request) -> Result<Value> {
+    use Request::*;
+    if !(1..=MAX_SAFE).contains(&project) {
+        return Err(STALE.into());
+    }
+    db.require_project(project)?;
+    let conn = &db.0;
+    match request {
+        List => {
+            let name: String =
+                conn.query_row("SELECT name FROM projects WHERE id=?", [project], |r| {
+                    r.get(0)
+                })?;
+            Ok(json!({"projectId":project,"name":name,"entries":list(conn,project,None)?}))
+        }
+        History { id } => {
+            let rows = list(conn, project, Some(&id))?;
+            if rows.is_empty() {
+                return Err(STALE.into());
+            }
+            Ok(json!(rows))
+        }
+        SummarySources { summary } => summary_sources(conn, project, &summary),
+        Save {
+            previous,
+            category,
+            body,
+        } => {
+            let origin = if previous.is_some() {
+                Origin::Edited
+            } else {
+                Origin::Manual
+            };
+            append(db, host, project, previous, &category, body.trim(), origin)
+        }
+        Delete { previous } => append(db, host, project, Some(previous), "", "", Origin::Deleted),
+        Sources => sources(conn, host, project),
+        ReadSource { source } => Ok(json!({"text":source_text(conn,host,project,&source)?})),
+        Excerpt {
+            source,
+            category,
+            body,
+        } => {
+            let body = body.trim();
+            safe_text(body, MAX_ENTRY)?;
+            if !source_text(conn, host, project, &source)?.contains(body) {
+                return Err(SOURCE_CHANGED.into());
+            }
+            append(
+                db,
+                host,
+                project,
+                None,
+                &category,
+                body,
+                Origin::Excerpt { source },
+            )
+        }
+        Summary { items } => {
+            let preview = summary_text(&selected(conn, host, project, &items, true)?)?;
+            let ticket = issue(conn, project, "summary", &fingerprint(&(&items, &preview))?)?;
+            Ok(json!({"ticket":ticket,"preview":preview}))
+        }
+        ConfirmSummary {
+            items,
+            ticket,
+            preview,
+        } => {
+            spend(
+                conn,
+                project,
+                "summary",
+                Some(&ticket),
+                &fingerprint(&(&items, &preview))?,
+            )?;
+            if preview != summary_text(&selected(conn, host, project, &items, true)?)? {
+                return Err(HANDOFF_INVALID.into());
+            }
+            append(
+                db,
+                host,
+                project,
+                None,
+                "summary",
+                &preview,
+                Origin::Summary { items },
+            )
+        }
+        Preview { items, destination } => {
+            let preview = compose(&selected(conn, host, project, &items, false)?, &destination)?;
+            let ticket = issue(
+                conn,
+                project,
+                "preview",
+                &fingerprint(&(&items, &destination, &preview))?,
+            )?;
+            Ok(json!({"ticket":ticket,"preview":preview}))
+        }
+        Confirm {
+            items,
+            destination,
+            ticket,
+            preview,
+        } => {
+            let digest = fingerprint(&(&items, &destination, &preview))?;
+            spend(conn, project, "preview", Some(&ticket), &digest)?;
+            if preview != compose(&selected(conn, host, project, &items, false)?, &destination)? {
+                return Err(HANDOFF_INVALID.into());
+            }
+            // An existing, empty conversation with the same title must never
+            // substitute for the new conversation requested in the composer.
+            let floor: i64 = if destination.agent_id == "codex" {
+                conn.query_row("SELECT coalesce(max(id),0) FROM sessions", [], |r| r.get(0))?
+            } else {
+                host.context_session_count()?
+            };
+            let ticket = issue(conn, project, "approved", &digest)?;
+            conn.execute(
+                "UPDATE temp.project_context_approvals SET floor=? WHERE ticket=?",
+                params![floor, ticket],
+            )?;
+            Ok(json!({"ticket":ticket}))
+        }
+        Redeem {
+            items,
+            destination,
+            ticket,
+            preview,
+            session_id,
+        } => {
+            let floor = spend(
+                conn,
+                project,
+                "approved",
+                Some(&ticket),
+                &fingerprint(&(&items, &destination, &preview))?,
+            )?;
+            let message = compose(&selected(conn, host, project, &items, false)?, &destination)?;
+            if message != preview {
+                return Err(HANDOFF_INVALID.into());
+            }
+            if destination.agent_id == "codex" {
+                let session: i64 = conn.query_row(
+                    "SELECT id FROM sessions s WHERE CAST(id AS TEXT)=? AND project=? AND thread IS NULL AND id>?
+                     AND NOT EXISTS (SELECT 1 FROM turns WHERE session=s.id)
+                     AND NOT EXISTS (SELECT 1 FROM session_lifecycle WHERE session=s.id)",
+                    params![session_id,project,floor], |r| r.get(0),
+                ).optional()?.ok_or(HANDOFF_INVALID)?;
+                issue(
+                    conn,
+                    project,
+                    "codex",
+                    &fingerprint(&(session, destination.model_id, &message))?,
+                )?;
+            } else {
+                host.approve_project_dispatch(
+                    floor,
+                    project,
+                    &destination.agent_id,
+                    &session_id,
+                    &destination.model_id,
+                    &message,
+                )?;
+            }
+            Ok(json!({"message":message}))
+        }
+        Discard { ticket } => {
+            conn.execute(
+                "DELETE FROM temp.project_context_approvals WHERE ticket=? AND project_id=?",
+                params![ticket, project],
+            )?;
+            Ok(Value::Null)
+        }
+    }
+}
+
+#[tauri::command]
+pub(crate) fn project_context_request(
+    window: WebviewWindow,
+    core: State<'_, Core>,
+    host: State<'_, Host>,
+    project_id: i64,
+    request: Request,
+) -> Ipc<Value> {
+    only_main_window(&window)?;
+    let _guard = core.updates.begin_agent_operation()?;
+    let mut db = core.db()?;
+    self::request(&mut db, &host, project_id, request).map_err(|error| {
+        if error.is::<rusqlite::Error>() || error.is::<serde_json::Error>() {
+            "无法核验项目记录，请刷新后重试。".to_string()
+        } else {
+            error.to_string()
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{Edit, WORKSPACE_SCHEMA_VERSION};
+    use std::{fs, path::PathBuf};
+
+    struct Fixture {
+        root: PathBuf,
+        path: PathBuf,
+        db: Store,
+        host: Host,
+    }
+
+    impl Fixture {
+        fn new() -> Result<Self> {
+            let root = std::env::temp_dir().join(format!(
+                "context-{}-{}",
+                std::process::id(),
+                rand::random::<u64>()
+            ));
+            fs::create_dir(&root)?;
+            let path = root.join("workspace.sqlite3");
+            let mut db = Store::open(&path)?;
+            for name in ["Alpha", "Beta"] {
+                db.edit(Edit::Project { name: name.into() })?;
+            }
+            let host = Host::isolated_context_book(root.clone());
+            Ok(Self {
+                root,
+                path,
+                db,
+                host,
+            })
+        }
+        fn call(&mut self, project: i64, value: Value) -> Result<Value> {
+            request(
+                &mut self.db,
+                &self.host,
+                project,
+                serde_json::from_value(value)?,
+            )
+        }
+        fn first(&mut self, value: Value) -> Result<Value> {
+            self.call(1, value)
+        }
+        fn save(&mut self, category: &str, text: &str) -> Result<Value> {
+            self.first(json!({"op":"save","category":category,"body":text}))
+        }
+        fn list(&mut self) -> Result<Value> {
+            Ok(self.first(json!({"op":"list"}))?["entries"].take())
+        }
+        fn create(&mut self, project: i64) -> Result<i64> {
+            let v = self.db.edit(Edit::Session {
+                project: Some(project),
+                name: "重复标题".into(),
+            })?;
+            Ok(v["session"].as_i64().unwrap())
+        }
+        fn approve(&mut self, items: &Value, agent: &str) -> Result<Value> {
+            let destination = json!({"agentId":agent,"modelId":"model-b","text":"继续验证。"});
+            let packet =
+                self.first(json!({"op":"preview","items":items,"destination":destination}))?;
+            let approved = self.first(json!({
+                "op":"confirm","items":items,"destination":destination,
+                "ticket":packet["ticket"],"preview":packet["preview"]
+            }))?;
+            assert_ne!(approved["ticket"], packet["ticket"]);
+            Ok(
+                json!({"op":"redeem","items":items,"destination":destination,
+                "ticket":approved["ticket"],"preview":packet["preview"]}),
+            )
+        }
+        fn reopen(&mut self) -> Result<()> {
+            let old =
+                std::mem::replace(&mut self.db, Store::open(std::path::Path::new(":memory:"))?);
+            drop(old);
+            self.db = Store::open(&self.path)?;
+            self.host = Host::isolated_context_book(self.root.clone());
+            Ok(())
+        }
+        fn close(self) -> Result<()> {
+            let root = self.root.clone();
+            drop(self);
+            fs::remove_dir_all(root)?;
+            Ok(())
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn interrupted_transaction_keeps_confirmed_context_and_drops_transient_authority() -> Result<()>
+    {
+        // Exit our own test process with SQLite still open. No kill signal,
+        // provider, credential, or existing application profile is involved.
+        const CHILD: &str = "LIBRAVION_CONTEXT_CRASH_FIXTURE";
+        if std::env::var_os(CHILD).is_some() {
+            let mut f = Fixture::new()?;
+            let session = f.create(1)?;
+            f.db.begin(session, "thread", "model", None, None, "待核对")?;
+            let entry = f.save("decision", "已经确认")?;
+            f.approve(&json!([entry]), "codex")?;
+            f.db.0.execute_batch(
+                "INSERT INTO google_desktop_client VALUES(1,'12345-synthetic.apps.googleusercontent.com');
+                 PRAGMA cache_size=1;
+                 BEGIN IMMEDIATE;
+                 INSERT INTO project_context_revisions
+                   SELECT project_id,entry_id,2,category,'未提交',origin,updated_at_ms+1,deleted
+                   FROM project_context_revisions WHERE project_id=1 AND version=1;
+                 DELETE FROM google_desktop_client;",
+            )?;
+            assert_eq!(
+                f.db.0.query_row(
+                    "SELECT max(version) FROM project_context_revisions",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                2
+            );
+            assert!(!f.db.0.is_autocommit());
+            std::process::exit(73);
+        }
+        let sandbox = crate::app_data::fixture_dir("context-interruption");
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", "project_context::tests::interrupted_transaction_keeps_confirmed_context_and_drops_transient_authority"])
+            .env("TMPDIR", &sandbox)
+            .env(CHILD, "1")
+            .status()?;
+        assert_eq!(status.code(), Some(73));
+        let mut roots = fs::read_dir(&sandbox)?
+            .filter_map(|item| item.ok())
+            .filter(|item| item.file_name().to_string_lossy().starts_with("context-"));
+        let root = roots.next().expect("child scratch profile").path();
+        assert!(roots.next().is_none());
+        let path = root.join("workspace.sqlite3");
+        let db = Store::open(&path)?;
+        let mut f = Fixture {
+            db,
+            host: Host::isolated_context_book(root.clone()),
+            root,
+            path,
+        };
+        let rows = f.list()?;
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        assert_eq!(rows[0]["version"], 1);
+        assert_eq!(rows[0]["body"], "已经确认");
+        assert_eq!(f.db.snapshot()?["turns"][0]["state"], "unknown");
+        for (query, expected) in [
+            ("SELECT count(*) FROM google_desktop_client", 1),
+            ("SELECT count(*) FROM temp.project_context_approvals", 0),
+            ("SELECT count(*) FROM turns", 1),
+            ("SELECT count(*) FROM pragma_foreign_key_check", 0),
+        ] {
+            assert_eq!(
+                f.db.0.query_row(query, [], |r| r.get::<_, i64>(0))?,
+                expected
+            );
+        }
+        f.close()?;
+        fs::remove_dir_all(sandbox)?;
+        Ok(())
+    }
+
+    #[test]
+    fn v10_upgrade_backs_up_and_preserves_chats_and_recovery() -> Result<()> {
+        let mut f = Fixture::new()?;
+        let source = f.create(1)?;
+        f.db.begin(source, "thread", "model", None, None, "既有消息")?;
+        f.db.0
+            .execute_batch("DROP TABLE google_desktop_client; DROP TABLE project_context_revisions; PRAGMA user_version=10;")?;
+        f.reopen()?;
+        assert_eq!(f.db.schema_version(), WORKSPACE_SCHEMA_VERSION);
+        assert_eq!(f.db.snapshot()?["turns"][0]["state"], "unknown");
+        let backup = fs::read_dir(&f.root)?
+            .filter_map(|e| e.ok())
+            .find(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .contains(".pre-stage02-v10-")
+            })
+            .unwrap();
+        let copy = Connection::open(backup.path())?;
+        assert_eq!(
+            copy.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))?,
+            10
+        );
+        assert_eq!(
+            copy.query_row("SELECT state FROM turns", [], |r| r.get::<_, String>(0))?,
+            "pending"
+        );
+        assert!(!copy.table_exists(None, "project_context_revisions")?);
+        assert_eq!(
+            copy.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))?,
+            "ok"
+        );
+        drop(copy);
+        assert!(!crate::updates::rollback_schema_allowed(
+            WORKSPACE_SCHEMA_VERSION,
+            10
+        ));
+        f.save("decision", "保留本地工作区")?;
+        f.db.backup_to(&f.root.join("snapshot.db"))?;
+        let snapshot = Connection::open(f.root.join("snapshot.db"))?;
+        assert_eq!(
+            snapshot.query_row("SELECT body FROM project_context_revisions", [], |r| r
+                .get::<_, String>(
+                0
+            ))?,
+            "保留本地工作区"
+        );
+        assert!(!snapshot.table_exists(None, "project_context_approvals")?);
+        drop(snapshot);
+        f.close()
+    }
+
+    #[test]
+    fn failed_v10_upgrade_stays_at_v10_with_data_untouched() -> Result<()> {
+        let f = Fixture::new()?;
+        f.db.0.execute_batch("DROP TABLE google_desktop_client; DROP TABLE project_context_revisions;
+            CREATE TABLE project_context_revisions(old TEXT); INSERT INTO project_context_revisions VALUES('keep me');
+            PRAGMA user_version=10;")?;
+        let root = f.root.clone();
+        let path = f.path.clone();
+        drop(f);
+        assert!(Store::open(&path).is_err());
+        let db = Connection::open(&path)?;
+        assert_eq!(
+            db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
+            10
+        );
+        assert_eq!(
+            db.query_row("SELECT old FROM project_context_revisions", [], |r| r
+                .get::<_, String>(0))?,
+            "keep me"
+        );
+        drop(db);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn version_history_tombstone_and_isolation_survive_restart() -> Result<()> {
+        let mut f = Fixture::new()?;
+        let a = f.save("goal", "第一版")?;
+        assert_eq!(a["version"], 1);
+        assert_eq!(f.call(2, json!({"op":"list"}))?["entries"], json!([]));
+        assert!(f.call(2, json!({"op":"history","id":a["id"]})).is_err());
+        let update = json!({"op":"save","previous":a,"category":"decision","body":"第二版"});
+        assert!(f.call(2, update.clone()).is_err());
+        let b = f.first(update.clone())?;
+        assert!(f.first(update).is_err());
+        assert!(f.first(json!({"op":"delete","previous":a})).is_err());
+        let deleted = f.first(json!({"op":"delete","previous":b}))?;
+        assert!(f
+            .first(json!({"op":"save","previous":deleted,"category":"goal","body":"越过删除"}))
+            .is_err());
+        f.reopen()?;
+        let list = f.list()?;
+        assert_eq!(list[0]["body"], "");
+        assert_eq!(list[0]["deleted"], true);
+        let history = f.first(json!({"op":"history","id":a["id"]}))?;
+        assert_eq!(history[0]["version"], 3);
+        assert_eq!(history[1]["origin"]["kind"], "edited");
+        assert_eq!(history[1]["body"], "第二版");
+        assert_eq!(history[2]["body"], "第一版");
+        assert!(history[0]["updatedAt"].as_i64() > history[1]["updatedAt"].as_i64());
+        assert!(f.first(json!({"op":"summary","items":[deleted]})).is_err());
+        assert!(!f.db.snapshot()?.to_string().contains("第二版"));
+        f.close()
+    }
+
+    #[test]
+    fn summary_is_local_only_until_confirmed_and_rejects_tamper_or_stale_sources() -> Result<()> {
+        let mut f = Fixture::new()?;
+        let a = f.save("decision", "先完成离线验证。第二句很长。")?;
+        let b = f.save("next", "等待人工授权")?;
+        let items = json!([a, b]);
+        let generate = json!({"op":"summary","items":items});
+        let packet = f.first(generate.clone())?;
+        assert_eq!(f.list()?.as_array().unwrap().len(), 2);
+        assert!(!f.db.snapshot()?.to_string().contains("离线验证"));
+        assert!(f.first(json!({"op":"confirmSummary","items":items,"ticket":packet["ticket"],"preview":"替换内容"})).is_err());
+        assert!(f.save("summary", "跳过确认").is_err());
+        let packet = f.first(generate)?;
+        let confirm = json!({"op":"confirmSummary","items":items,"ticket":packet["ticket"],"preview":packet["preview"]});
+        let result = f.first(confirm.clone())?;
+        assert!(f.first(confirm).is_err());
+        let history = f.first(json!({"op":"history","id":result["id"]}))?;
+        assert_eq!(history[0]["origin"]["items"], items);
+        assert_eq!(history[0]["body"], packet["preview"]);
+        assert!(history[0]["body"]
+            .as_str()
+            .unwrap()
+            .contains("先完成离线验证。…"));
+        assert!(f.first(json!({"op":"summary","items":[result]})).is_err());
+        f.first(json!({"op":"delete","previous":a}))?;
+        assert!(f.approve(&json!([result]), "codex").is_err());
+        let inspect = json!({"op":"summarySources","summary":result});
+        assert!(f.call(2, inspect.clone()).is_err());
+        f.reopen()?;
+        let sources = f.first(inspect)?;
+        assert_eq!(sources[0]["body"], "先完成离线验证。第二句很长。");
+        assert_eq!(sources[1]["version"], 1);
+        f.close()
+    }
+
+    #[test]
+    fn codex_excerpt_is_exact_scoped_settled_and_rechecked_after_move_or_archive() -> Result<()> {
+        let mut f = Fixture::new()?;
+        let sid = f.create(1)?;
+        let turn = f.db.begin(sid, "thread", "model", None, None, "我的提问")?;
+        let source = json!({"agentId":"codex","sessionId":sid.to_string(),"turn":turn,"revision":0,"side":"agent"});
+        let read = json!({"op":"readSource","source":source});
+        assert!(f.first(read.clone()).is_err());
+        f.db.finish(turn, Some(("completed", "结论 A。附加细节。")))?;
+        let directory = f.first(json!({"op":"sources"}))?;
+        assert_eq!(directory["sources"].as_array().unwrap().len(), 1);
+        assert!(!directory.to_string().contains("我的提问"));
+        assert!(!directory.to_string().contains("附加细节"));
+        assert_eq!(f.first(read.clone())?["text"], "结论 A。附加细节。");
+        assert!(f.call(2, read.clone()).is_err());
+        assert!(f
+            .first(json!({"op":"excerpt","category":"result","source":source,"body":"伪造结论"}))
+            .is_err());
+        let saved =
+            f.first(json!({"op":"excerpt","category":"result","source":source,"body":"结论 A。"}))?;
+        assert_eq!(f.list()?[0]["origin"]["source"], source);
+        f.db.0
+            .execute_batch("INSERT INTO session_lifecycle VALUES(1,1,1)")?;
+        assert!(f.first(read.clone()).is_err());
+        assert!(f.approve(&json!([saved]), "codex").is_err());
+        f.db.0.execute_batch(
+            "UPDATE session_lifecycle SET archived=0,revision=2; UPDATE sessions SET project=2;",
+        )?;
+        assert!(f.first(read.clone()).is_err());
+        assert!(f.call(2, read.clone()).is_err());
+        f.db.0.execute_batch(
+            "UPDATE sessions SET project=1; UPDATE session_lifecycle SET revision=3;",
+        )?;
+        assert!(f.first(read).is_err());
+        f.close()
+    }
+
+    #[test]
+    fn synthetic_codex_to_preview_passes_only_confirmed_selection_once() -> Result<()> {
+        let mut f = Fixture::new()?;
+        let sid = f.create(1)?;
+        let turn =
+            f.db.begin(sid, "thread", "model-a", None, None, "历史问题不外发")?;
+        f.db.finish(turn, Some(("done", "完成索引。未选尾注。")))?;
+        let source = json!({"agentId":"codex","sessionId":sid.to_string(),"turn":turn,"revision":0,"side":"agent"});
+        let saved = f.first(
+            json!({"op":"excerpt","category":"result","source":source,"body":"完成索引。"}),
+        )?;
+        f.save("goal", "未选记录")?;
+        f.call(2, json!({"op":"save","category":"goal","body":"其他项目"}))?;
+        let next = f.save("next", "核对边界条件")?;
+        let items = json!([saved, next]);
+        let mut transfer = f.approve(&items, "deepseek-harness")?;
+        f.host.fixture_context_session(1, "dsh-s1");
+        transfer["sessionId"] = json!("dsh-s1");
+        let resolved = f.first(transfer.clone())?;
+        let message = resolved["message"].as_str().unwrap();
+        assert_eq!(message, transfer["preview"]);
+        assert!(message.starts_with(HEADER));
+        assert!(
+            message.contains("完成索引。")
+                && message.contains("核对边界条件")
+                && message.ends_with("继续验证。")
+        );
+        for forbidden in [
+            "未选记录",
+            "其他项目",
+            "未选尾注",
+            "历史问题",
+            "thread",
+            "model-a",
+        ] {
+            assert!(!message.contains(forbidden));
+        }
+        assert!(f.first(transfer).is_err());
+        f.host.fixture_dispatch("dsh-s1", "model-b", message)?;
+        assert!(f
+            .host
+            .fixture_dispatch("dsh-s1", "model-b", message)
+            .is_err());
+        f.reopen()?;
+        let entries = f.list()?;
+        assert_eq!(entries.as_array().unwrap().len(), 3);
+        assert!(entries.to_string().contains("完成索引"));
+        assert!(!entries.to_string().contains("继续验证"));
+        assert!(f
+            .host
+            .fixture_dispatch("dsh-s1", "model-b", message)
+            .is_err());
+        f.close()
+    }
+
+    #[test]
+    fn synthetic_preview_to_codex_validates_origin_and_actual_reservation() -> Result<()> {
+        let mut f = Fixture::new()?;
+        let book = json!({"schema":1,"sessions":[{
+            "id":"dsh-s1","title":"重复标题","agent":"dsh","projectId":1,"cwd":"/synthetic",
+            "createdAt":1,"nativeSessionId":"native-a","turns":[{"request":"r1","prompt":"question",
+                "state":"completed","cancelRegistered":false,"reconciled":false,"outcome":{
+                    "runtimeId":"rt","sessionId":"native-a","requestId":"r1","jsonRpcId":1,
+                    "text":"执行结果。其余历史。","stopReason":"end_turn","businessResult":"text",
+                    "usageUpdates":[],"textChunks":1,"permissionRequested":false,"stopConfirmed":false
+                }}]},{
+            "id":"dsh-s2","title":"重复标题","agent":"dsh","projectId":2,"cwd":"/synthetic",
+            "createdAt":2,"nativeSessionId":"native-b","turns":[]
+        }]});
+        let bytes = serde_json::to_vec(&book)?;
+        fs::write(f.root.join("preview.json"), &bytes)?;
+        f.reopen()?;
+        let choices = f.first(json!({"op":"sources"}))?;
+        assert_eq!(choices["sources"][0]["agentId"], "deepseek-harness");
+        assert_eq!(choices["sources"].as_array().unwrap().len(), 1);
+        let source = json!({"agentId":"deepseek-harness","sessionId":"dsh-s1","turn":1,"revision":0,"side":"agent"});
+        assert!(f
+            .call(2, json!({"op":"readSource","source":source}))
+            .is_err());
+        let saved = f.first(
+            json!({"op":"excerpt","category":"result","source":source,"body":"执行结果。"}),
+        )?;
+        let mut packet = f.approve(&json!([saved]), "codex")?;
+        let session = f.create(1)?;
+        packet["sessionId"] = json!(session.to_string());
+        let resolved = f.first(packet.clone())?;
+        let text = resolved["message"].as_str().unwrap();
+        assert_eq!(text, packet["preview"]);
+        assert!(!text.contains("其余历史"));
+        let turn = f.db.begin(session, "thread", "model-b", None, None, text)?;
+        f.db.finish(turn, Some(("ack", "已接续。")))?;
+        assert!(f
+            .db
+            .begin(session, "thread", "model-b", None, None, text)
+            .is_err());
+        assert_eq!(fs::read(f.root.join("preview.json"))?, bytes);
+        f.reopen()?;
+        assert_eq!(f.db.snapshot()?["turns"][0]["prompt"], text);
+        assert_eq!(f.list()?[0]["origin"]["source"], source);
+        assert_eq!(f.db.snapshot()?["turns"][0]["reply"], "已接续。");
+        f.close()
+    }
+
+    #[test]
+    fn approvals_burn_on_wrong_session_model_raw_text_or_replay() -> Result<()> {
+        let mut f = Fixture::new()?;
+        let saved = f.save("progress", "已完成整理")?;
+        let items = json!([saved]);
+        let old = f.create(1)?;
+        let mut packet = f.approve(&items, "codex")?;
+        packet["sessionId"] = json!(old.to_string());
+        assert!(f.first(packet.clone()).is_err());
+        packet["sessionId"] = json!(f.create(1)?.to_string());
+        assert!(f.first(packet).is_err());
+        for bad in [
+            "project",
+            "agent",
+            "model",
+            "task",
+            "preview",
+            "session",
+            "discarded",
+            "expired",
+        ] {
+            let mut packet = f.approve(&items, "codex")?;
+            let session = f.create(1)?;
+            packet["sessionId"] = json!(session.to_string());
+            let mut corrupted = packet.clone();
+            match bad {
+                "project" => corrupted["sessionId"] = json!(f.create(2)?.to_string()),
+                "agent" => corrupted["destination"]["agentId"] = json!("antigravity"),
+                "model" => corrupted["destination"]["modelId"] = json!("different"),
+                "task" => corrupted["destination"]["text"] = json!("不同消息"),
+                "preview" => corrupted["preview"] = json!("替换预览"),
+                "session" => f.db.0.execute_batch(
+                    "INSERT INTO session_lifecycle VALUES((SELECT max(id) FROM sessions),1,1)",
+                )?,
+                "discarded" => {
+                    f.first(json!({"op":"discard","ticket":packet["ticket"]}))?;
+                }
+                "expired" => {
+                    f.db.0
+                        .execute_batch("UPDATE temp.project_context_approvals SET issued=0")?
+                }
+                _ => unreachable!(),
+            }
+            assert!(f.first(corrupted).is_err(), "{bad}");
+            assert!(f.first(packet).is_err(), "{bad}");
+        }
+        assert_eq!(
+            f.db.0
+                .query_row("SELECT count(*) FROM turns", [], |r| r.get::<_, i64>(0))?,
+            0
+        );
+        f.close()
+    }
+
+    #[test]
+    fn codex_guard_closes_post_resolution_races_without_affecting_ordinary_messages() -> Result<()>
+    {
+        let mut f = Fixture::new()?;
+        let saved = f.save("reference", "src/main.rs · 0123456")?;
+        let items = json!([saved]);
+        for bad in ["session", "model", "text", "move", "edit", "restart"] {
+            let mut packet = f.approve(&items, "codex")?;
+            let session = f.create(1)?;
+            packet["sessionId"] = json!(session.to_string());
+            let result = f.first(packet)?;
+            let text = result["message"].as_str().unwrap();
+            let mut message = text.to_string();
+            let mut model = "model-b";
+            let mut target = session;
+            match bad {
+                "session" => target = f.create(1)?,
+                "model" => model = "other",
+                "text" => message.push('!'),
+                "move" => f.db.0.execute_batch(
+                    "UPDATE sessions SET project=2 WHERE id=(SELECT max(id) FROM sessions)",
+                )?,
+                "edit" => {
+                    f.save("progress", "新记录")?;
+                }
+                "restart" => f.reopen()?,
+                _ => unreachable!(),
+            }
+            assert!(
+                f.db.begin(target, "thread", model, None, None, &message)
+                    .is_err(),
+                "{bad}"
+            );
+            assert!(
+                f.db.begin(session, "thread", "model-b", None, None, text)
+                    .is_err(),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            f.db.0
+                .query_row("SELECT count(*) FROM turns", [], |r| r.get::<_, i64>(0))?,
+            0
+        );
+        let normal = f.create(1)?;
+        f.db.begin(
+            normal,
+            "thread",
+            "test",
+            None,
+            None,
+            "请帮我拟定项目交接 v1",
+        )?;
+        f.close()
+    }
+
+    #[test]
+    fn preview_guard_rechecks_native_identity_after_resolution() -> Result<()> {
+        let mut f = Fixture::new()?;
+        let items = json!([f.save("progress", "边界验证")?]);
+        f.host.fixture_context_session(1, "old");
+        let mut packet = f.approve(&items, "deepseek-harness")?;
+        packet["sessionId"] = json!("old");
+        assert!(f.first(packet).is_err());
+        for bad in ["other", "moved", "model", "text", "edit"] {
+            let mut packet = f.approve(&items, "deepseek-harness")?;
+            f.host.fixture_context_session(1, bad);
+            packet["sessionId"] = json!(bad);
+            let resolved = f.first(packet)?;
+            let message = resolved["message"].as_str().unwrap();
+            let mut text = message.to_string();
+            let mut model = "model-b";
+            let mut session = bad;
+            match bad {
+                "other" => session = "old",
+                "moved" => {
+                    f.host.fixture_move_target(bad, 2);
+                    f.host.fixture_move_target(bad, 1);
+                }
+                "model" => model = "other",
+                "text" => text.push('!'),
+                "edit" => {
+                    f.save("todo", "复验")?;
+                }
+                _ => unreachable!(),
+            }
+            assert!(
+                f.host.fixture_dispatch(session, model, &text).is_err(),
+                "{bad}"
+            );
+            assert!(
+                f.host.fixture_dispatch(bad, "model-b", message).is_err(),
+                "{bad}"
+            );
+        }
+        f.host.fixture_dispatch("old", "model-b", "普通消息")?;
+        f.close()
+    }
+
+    #[test]
+    fn accidental_secret_hidden_control_oversize_or_duplicate_is_not_exported() -> Result<()> {
+        let mut f = Fixture::new()?;
+        for bad in [
+            "<system-reminder>hidden</system-reminder>",
+            "< THINK >hidden",
+            "<analysis>",
+            "Authorization: Bearer synthetic",
+            "API_KEY = example",
+            "-----BEGIN PRIVATE KEY-----",
+            "path/.env.local",
+            "~/.ssh/id_rsa",
+            "token = fixture",
+            "ghp_synthetic",
+            "sk-proj-synthetic",
+            "x\u{202e}y",
+            "jsonrpc:2.0",
+            "   ",
+        ] {
+            assert!(f.save("result", bad).is_err(), "{bad}");
+        }
+        assert!(f.save("reference", &"大".repeat(3000)).is_err());
+        assert!(f.call(-1, json!({"op":"list"})).is_err());
+        assert!(f.call(99, json!({"op":"list"})).is_err());
+        assert!(f
+            .first(json!({"op":"save","category":"goal","body":"a","agent":"codex"}))
+            .is_err());
+        let a = f.save("todo", "测试 Alpha")?;
+        assert!(f.approve(&json!([a, a]), "codex").is_err());
+        assert!(f.approve(&json!([]), "codex").is_err());
+        assert!(f.approve(&json!([a]), "unrecognized").is_err());
+        assert!(f
+            .first(json!({"op":"preview","items":[a],"destination":{
+            "agentId":"codex","modelId":"m","text":"api-key=synthetic"}}))
+            .is_err());
+        assert_eq!(f.list()?.as_array().unwrap().len(), 1);
+        f.close()
+    }
+
+    #[test]
+    fn drafts_and_approvals_do_not_survive_restart_or_enter_a_snapshot() -> Result<()> {
+        let mut f = Fixture::new()?;
+        let items = json!([f.save("goal", "确认事实")?]);
+        let mut packet = f.approve(&items, "codex")?;
+        let draft = "继续验证。";
+        let snapshot = f.root.join("snapshot.db");
+        f.db.backup_to(&snapshot)?;
+        for path in [&snapshot, &f.path] {
+            let bytes = fs::read(path)?;
+            for forbidden in [draft, packet["ticket"].as_str().unwrap(), HEADER] {
+                assert!(!bytes
+                    .windows(forbidden.len())
+                    .any(|w| w == forbidden.as_bytes()));
+            }
+        }
+        f.reopen()?;
+        packet["sessionId"] = json!(f.create(1)?.to_string());
+        assert!(f.first(packet).is_err());
+        assert_eq!(f.list()?[0]["body"], "确认事实");
+        f.close()
+    }
+}

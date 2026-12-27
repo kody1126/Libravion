@@ -13,6 +13,9 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+#[cfg(target_os = "macos")]
+#[path = "google_client_mac.rs"]
+pub(crate) mod desktop_client;
 use subtle::ConstantTimeEq;
 use tauri::{State, WebviewWindow};
 
@@ -74,6 +77,9 @@ pub struct Host {
 }
 
 struct Attempt {
+    // Only the opt-in Mac UI may supply this public ID. An existing
+    // deployment client always wins and cannot be changed by a renderer.
+    local_client: Option<ClientId>,
     ticket: u64,
     view: View,
 }
@@ -299,7 +305,7 @@ impl Host {
             client,
             client_secret,
             store_path: Arc::new(Mutex::new(None)),
-            state: Arc::new(Mutex::new(Attempt { ticket: 0, view })),
+            state: Arc::new(Mutex::new(Attempt { ticket: 0, local_client: None, view })),
         }
     }
 
@@ -308,14 +314,14 @@ impl Host {
     /// previously verified identity if present and valid; otherwise stays Ready
     /// or NotConfigured without failing startup.
     pub fn attach_store(&self, path: PathBuf) {
-        #[cfg(target_os = "macos")]
-        if self.client.is_none() || self.blocked || crate::provider_stats::no_provider_mode() {
-            return;
-        }
         if let Ok(mut slot) = self.store_path.lock() {
             *slot = Some(path.clone());
         }
         if self.blocked || crate::provider_stats::no_provider_mode() {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if self.client.is_none() && !self.state.lock().is_ok_and(|s| s.local_client.is_some()) {
             return;
         }
         if let Some(identity) = load_identity(&path) {
@@ -346,14 +352,17 @@ impl Host {
         if self.blocked || crate::provider_stats::no_provider_mode() {
             return Err("离线模式已禁止 Google 登录");
         }
-        let client = self.client.clone().ok_or("尚未配置 Google 登录")?;
         let mut s = self.state.lock().map_err(|_| "账号状态暂不可用")?;
+        let (client, secret) = match self.client.as_ref() {
+            Some(client) => (client.clone(), self.client_secret.clone()),
+            None => (s.local_client.clone().ok_or("尚未配置 Google 登录")?, None),
+        };
         if !matches!(s.view, View::Ready | View::Failed { .. }) {
             return Err("已有登录正在进行或已登录");
         }
         s.ticket = s.ticket.checked_add(1).ok_or("请重启后重试")?;
         s.view = View::Waiting;
-        Ok((s.ticket, client, self.client_secret.clone()))
+        Ok((s.ticket, client, secret))
     }
 
     fn active(&self, ticket: u64) -> bool {
@@ -406,19 +415,14 @@ impl Host {
     }
 
     fn clear(&self) -> Result<View, &'static str> {
-        let view = {
-            let mut s = self.state.lock().map_err(|_| "账号状态暂不可用")?;
-            // Leaving Waiting invalidates the ticket; a new flow receives a distinct ticket.
-            s.view = if self.blocked || crate::provider_stats::no_provider_mode() {
-                View::Offline
-            } else if self.client.is_some() {
-                View::Ready
-            } else {
-                View::NotConfigured
-            };
-            s.view.clone()
-        };
-        if let Ok(slot) = self.store_path.lock() {
+        // Use the same slot -> state order as a late successful callback.
+        // A failed OS deletion must leave a visible, retryable signed-in state.
+        let slot = self.store_path.lock().map_err(|_| "账号存储暂不可用")?;
+        let mut s = self.state.lock().map_err(|_| "账号状态暂不可用")?;
+        if self.blocked || crate::provider_stats::no_provider_mode() {
+            return Ok(View::Offline);
+        }
+        if matches!(s.view, View::SignedIn { .. }) {
             if let Some(path) = slot.as_ref() {
                 #[cfg(target_os = "macos")]
                 mac_store::clear_profile(path)?;
@@ -426,7 +430,12 @@ impl Host {
                 remove_identity_file(path);
             }
         }
-        Ok(view)
+        s.view = if self.client.is_some() || s.local_client.is_some() {
+            View::Ready
+        } else {
+            View::NotConfigured
+        };
+        Ok(s.view.clone())
     }
 
     /// Cancels an active in-flight sign-in attempt on window close without
@@ -436,7 +445,7 @@ impl Host {
             if matches!(s.view, View::Waiting) {
                 s.view = if self.blocked || crate::provider_stats::no_provider_mode() {
                     View::Offline
-                } else if self.client.is_some() {
+                } else if self.client.is_some() || s.local_client.is_some() {
                     View::Ready
                 } else {
                     View::NotConfigured

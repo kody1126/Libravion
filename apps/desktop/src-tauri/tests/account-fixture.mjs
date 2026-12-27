@@ -10,9 +10,9 @@ const mode = process.argv[2] ?? 'chatgpt'
 const accounts = {
   chatgpt: {
     account: { type: 'chatgpt', email: 'user@example.com', planType: 'pro', workspaceName: 'Acme' },
-    userId: 'acct_123',
+    userId: 'user_123',
     requiresOpenaiAuth: true,
-    workspaceRouting: null,
+    workspaceRouting: { chatgptAccountId: 'acct_123', backendOrigin: 'https://chatgpt.com' },
   },
   apiKey: { account: { type: 'apiKey' }, userId: null, requiresOpenaiAuth: true, workspaceRouting: null },
   signedOut: { account: null, requiresOpenaiAuth: true },
@@ -21,7 +21,7 @@ const accounts = {
 // read; every other mode starts from the signed-in ChatGPT account (or the
 // API-key account for `apiKey`), so the fixture crashes if quota or usage is
 // ever requested for a mode that has no account.
-const signedIn = m => m !== 'signedOut' && m !== 'accountError'
+const signedIn = m => m !== 'signedOut' && m !== 'accountError' && m !== 'apiKey'
 const account = m => (m === 'signedOut' ? accounts.signedOut : accounts[m] ?? accounts.chatgpt)
 const window = (usedPercent, windowDurationMins, resetsAt) => ({ usedPercent, windowDurationMins, resetsAt })
 const emptyBucket = {
@@ -40,7 +40,7 @@ const limits = {
       ...emptyBucket, limitId: 'codex', planType: 'pro', primary: window(25, 300, 1730947200),
       credits: { hasCredits: true, unlimited: false, balance: '12.5' },
     },
-    codex_other: { ...emptyBucket, limitId: 'codex_other', limitName: 'codex_other', primary: window(42, 60, 1730950800) },
+    codex_other: { ...emptyBucket, limitId: 'codex_other', limitName: 'codex_other', normalModelSlug: 'fixture-model', primary: window(42, 60, 1730950800) },
   },
   rateLimitResetCredits: {
     availableCount: 2,
@@ -85,7 +85,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       // Quota is only asked for once the runtime has reported an account, and
       // never with an experiment or a thread attached.
       assert.ok(signedIn(mode), 'no quota read without an account')
-      assert.ok(params === undefined || (typeof params === 'object' && !('supportsLunaReserve' in params) && !('threadId' in params)))
+      assert.deepEqual(params, { supportsLunaReserve: false, excludeResetCreditDetails: true })
+      if (mode === 'notifyChange') {
+        emit({ method: 'account/updated', params: { authMode: 'chatgpt', planType: 'pro' } })
+      }
       if (mode === 'limitsError') {
         emit({ id, error: { code: -32001, message: 'PRIVATE limit read rejected' } })
       } else if (mode === 'limitsCrash') {
@@ -93,7 +96,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         process.exit(7)
       } else if (mode === 'legacy') {
         emit({ id, result: legacyLimits })
-      } else if (mode === 'sparse' || mode === 'apiKey') {
+      } else if (mode === 'sparse') {
         emit({ id, result: emptyLimits })
       } else {
         emit({ id, result: limits })
@@ -104,8 +107,6 @@ for await (const line of createInterface({ input: process.stdin })) {
       assert.ok(params === undefined || (typeof params === 'object' && !('threadId' in params)))
       if (mode === 'usageUnsupported') {
         emit({ id, error: { code: -32601, message: 'Method not found' } })
-      } else if (mode === 'apiKey') {
-        emit({ id, error: { code: -32000, message: 'usage requires chatgpt auth' } })
       } else {
         emit({ id, result: usage })
       }

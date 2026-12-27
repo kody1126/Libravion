@@ -6,6 +6,7 @@
 
 import type { ReactNode } from 'react'
 import { Copy, Cpu, Lock, ShieldCheck, Sliders, Terminal } from 'lucide-react'
+import { AppearanceControl, type Appearance } from './appearance'
 import { AgentBadge } from './AgentPicker'
 import { isAgentSelectable, presentAgentStatus, type AgentCapabilityManifest } from './agentCapability'
 import { isLiveChatAdmitted, type HarnessCapabilityState } from './harness'
@@ -22,8 +23,11 @@ export const SETTINGS_TABS: { id: SettingsTab; label: string; icon: typeof Cpu }
 
 export type SettingsViewProps = {
   tab: SettingsTab
+  macHost?: boolean
   onTabChange: (tab: SettingsTab) => void
   light: boolean
+  appearance?: Appearance | undefined
+  onAppearance?: ((next: Appearance) => void) | undefined
   onToggleTheme: () => void
   manifests: readonly AgentCapabilityManifest[]
   capabilityState: HarnessCapabilityState
@@ -37,9 +41,12 @@ export type SettingsViewProps = {
 
 export function SettingsView({
   tab,
+  macHost = false,
   onTabChange,
   light,
   onToggleTheme,
+  appearance,
+  onAppearance,
   manifests,
   capabilityState,
   previewSnapshot,
@@ -50,6 +57,8 @@ export function SettingsView({
   diagnosticCopyState,
 }: SettingsViewProps) {
   const chatAdmitted = isLiveChatAdmitted(capabilityState)
+  const connected = manifests.some(m => m.availability === 'ready' && m.capabilities.plainTextChat)
+  const usable = chatAdmitted && (!macHost || connected)
   const agyIsolationProven =
     (previewSnapshot?.agents?.antigravity?.install as { isolation?: { proven?: boolean } } | undefined)
       ?.isolation?.proven === true
@@ -82,16 +91,17 @@ export function SettingsView({
               <div className="alpha2-card-row">
                 <div>
                   <strong>外观主题</strong>
-                  <small>遵循 Deep Space Flight Deck 深色与浅色语义令牌体系</small>
+                  <small>选择 Deep Space Flight Deck 的显示方式。</small>
                 </div>
+                {appearance && onAppearance ? <AppearanceControl mode={appearance} onChange={onAppearance} /> :
                 <button type="button" className="control-chip" onClick={onToggleTheme}>
                   当前：{light ? '浅色' : '深色'}（点击切换）
-                </button>
+                </button>}
               </div>
               <div className="alpha2-card-row">
                 <div>
-                  <strong>本地运行生命周期</strong>
-                  <small>关闭桌面端后，本地 Agent 进程会随之终止，不会在后台常驻。</small>
+                  <strong>本机运行</strong>
+                  <small>退出时会尝试停止本应用启动的 Agent。请先在活动面板检查未完成的任务。</small>
                 </div>
                 <span className="control-chip is-static">本机模式</span>
               </div>
@@ -101,7 +111,7 @@ export function SettingsView({
                 <div className="alpha2-card-row">
                   <div>
                     <strong>软件更新</strong>
-                    <small>安装一次后，从同一入口检查并安装经过签名的 Stable / Preview 更新。</small>
+                    <small>查看当前版本及可用的更新渠道。</small>
                   </div>
                 </div>
                 {updatePanel}
@@ -173,8 +183,8 @@ export function SettingsView({
                 [
                   {
                     title: '本地文本对话',
-                    state: chatAdmitted ? '可用' : '暂不可用',
-                    ok: chatAdmitted,
+                    state: usable ? (macHost ? '已连接' : '可用') : '暂不可用',
+                    ok: usable,
                     detail: '连接你配置的 Agent 进行对话，不修改本地项目文件。',
                   },
                   {
@@ -219,7 +229,7 @@ export function SettingsView({
             <div className="alpha2-settings-head">
               <div>
                 <h2>开发者诊断</h2>
-                <p>默认用户界面不暴露以下字段；此处完整保留底层观测与 DB-02 取证证据链。</p>
+                <p>查看运行状态和权限检查结果。分享诊断包前请先核对内容。</p>
               </div>
               <button type="button" className="primary control-chip" onClick={onCopyDiagnosticBundle}>
                 <Copy size={13} />
@@ -231,7 +241,9 @@ export function SettingsView({
               <h3>能力准入与隔离矩阵</h3>
               <div className="alpha2-admission-list">
                 {[
-                  { title: '纯文本原生对话（Codex / DeepSeek Harness）', state: chatAdmitted ? '已准入' : '未准入', ok: chatAdmitted, detail: '支持本地持久连接与纯文本对话，不修改本地代码仓库。' },
+                  { title: macHost ? 'Codex 隔离文本对话' : '纯文本原生对话（Codex / DeepSeek Harness）',
+                    state: macHost ? usable ? '已连接' : '未就绪' : chatAdmitted ? '已准入' : '未准入', ok: usable,
+                    detail: macHost ? '在「Agent 与账户」单独核对连接、登录和额度。' : '支持本地持久连接与纯文本对话，不修改本地代码仓库。' },
                   { title: '工程文件写入与命令执行', state: '尚未正式准入', ok: false, detail: '需完成严格权限隔离与独立安全复核后方可开启。' },
                   { title: '自动派工（Auto-Dispatch）', state: '尚未正式准入', ok: false, detail: '所有任务调度与审批均由 Human 显式决定，无自动派工入口。' },
                   { title: '云端任务接力（Cloud Relay）', state: '尚未正式准入', ok: false, detail: '当前所有已连接 Agent 均如实运行于本地环境。' },
@@ -244,7 +256,7 @@ export function SettingsView({
               </div>
               <p className="alpha2-settings-note">
                 Antigravity 的独立目录隔离验证状态：{agyIsolationProven ? '已证明' : '尚未证明'}；
-                它不会影响 Codex 与 DeepSeek Harness 的正常使用。
+                {macHost ? '其他 Agent 的本机启动权限仍未开放。' : '它不会影响 Codex 与 DeepSeek Harness 的正常使用。'}
               </p>
             </div>
             {diagnosticsPanel}

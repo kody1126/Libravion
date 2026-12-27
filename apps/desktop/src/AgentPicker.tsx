@@ -1,3 +1,4 @@
+import { QuotaButton } from './QuotaCenter'
 // Capability-driven Agent / model / thinking controls (LIBRAVION-UX-001 §4.2 #3).
 //
 // The controls that exist, and the options they offer, come from the
@@ -45,6 +46,7 @@ export type AgentPickerProps = {
   onModelChange: (modelId: string) => void
   onThinkingChange: (value: string) => void
   disabled?: boolean
+  unavailable?: (manifest: AgentCapabilityManifest) => string
   idPrefix: string
   /** A session is locked to one Agent; the Agent chip is then read-only. */
   lockAgent?: boolean
@@ -59,6 +61,7 @@ export function AgentPicker({
   onModelChange,
   onThinkingChange,
   disabled = false,
+  unavailable,
   idPrefix,
   lockAgent = false,
 }: AgentPickerProps) {
@@ -147,7 +150,10 @@ export function AgentPicker({
             aria-expanded={open}
             aria-controls={open ? listId : undefined}
             disabled={disabled}
-            onClick={() => setOpen(value => !value)}
+            onClick={event => {
+              event?.currentTarget?.focus?.({ preventScroll: true })
+              setOpen(value => !value)
+            }}
           >
             {current && <AgentBadge manifest={current} />}
             <span>{current?.displayName ?? '选择 Agent'}</span>
@@ -170,10 +176,12 @@ export function AgentPicker({
                 key={manifest.agentId}
                 type="button"
                 role="option"
-                disabled={disabled}
+                disabled={disabled || !!unavailable?.(manifest)}
+                title={unavailable?.(manifest) || undefined}
                 aria-selected={manifest.agentId === agentId}
                 className={`agent-picker-item${manifest.agentId === agentId ? ' is-selected' : ''}`}
                 onClick={() => {
+                  if (disabled || unavailable?.(manifest)) return
                   onAgentChange(manifest.agentId)
                   setOpen(false)
                   triggerRef.current?.focus()
@@ -182,9 +190,9 @@ export function AgentPicker({
                 <AgentBadge manifest={manifest} size="lg" />
                 <span className="agent-picker-item-text">
                   <strong>{manifest.displayName}</strong>
-                  <small>{presentAgentStatus(manifest).label}</small>
+                  <small>{unavailable?.(manifest) || presentAgentStatus(manifest).label}</small>
                 </span>
-                <span className={`status-dot ${presentAgentStatus(manifest).tone}`} aria-hidden="true" />
+                {!unavailable?.(manifest) && <span className={`status-dot ${presentAgentStatus(manifest).tone}`} aria-hidden="true" />}
               </button>
             ))}
 
@@ -268,6 +276,7 @@ export function AgentPicker({
           </select>
         </label>
       )}
+      {current && <QuotaButton agentId={agentId} modelId={modelId} />}
     </div>
   )
 }

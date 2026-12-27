@@ -169,7 +169,9 @@ test('project selection queues in order, a late receipt never paints or sends in
   await act(async () => { gate.resolve(); await gate.promise })
   assert.equal(project, 2)
   assert.deepEqual(edits.map(edit => edit.project), [null, 1, 2])
-  assert.equal(input().value, '')
+  assert.equal(input(), undefined, 'a disconnected project must not show a dead composer')
+  assert.match(textOf(root), /在这个项目中接续工作/)
+  assert.doesNotMatch(textOf(root), /未发草稿/)
   await click('讨论 · 2')
   assert.equal(selected, 4)
   assert.match(textOf(root), /回复-4/)
@@ -313,13 +315,27 @@ const crossHostCases = ['dsh', 'codex', 'home'].flatMap(latest =>
 // session must never be taken as proof that the SQLite selection is clear.
 for (const first of ['dsh', 'codex']) crossHostCases.push({ latest: 'dsh', first, previewProject: 1 })
 crossHostCases.push({ latest: 'existing', first: 'codex', previewProject: 1 })
-for (const { latest, first, previewProject } of crossHostCases) {
-  const scope = previewProject === null ? '' : ' in the same project'
+function handoffFor(agentId, modelId, text) {
+  return {
+    projectId: 1, destination: { agentId, modelId, text },
+    items: [{ id: 'record', version: 2 }], ticket: 'synthetic-confirmation',
+    preview: '【Libravion · 项目交接 v1】\n已确认：保留中文标题\n' + text,
+  }
+}
+function expectedRedemption({ projectId, ...packet }) {
+  return { projectId, request: { op: 'redeem', sessionId: '5', ...packet } }
+}
+for (const transfer of ['confirm', 'reject']) {
+  crossHostCases.push({ latest: 'dsh', first: 'dsh', previewProject: 1, transfer })
+}
+for (const { latest, first, previewProject, transfer } of crossHostCases) {
+  const scope = (previewProject === null ? '' : ' in the same project') + (transfer ? ' / ' + transfer : '')
   test('parallel creation restores the newest ' + latest + ' choice after ' + first + ' replies first' + scope, async () => {
     const api = globalThis.__TAURI_INTERNALS__
     const original = api.invoke
     const gates = { dsh: Promise.withResolvers(), codex: Promise.withResolvers() }
-    const sent = [], focused = [], writes = []
+    const sent = [], focused = [], writes = [], redemptions = []
+    const packet = transfer ? handoffFor('deepseek-harness', 'ds', 'B') : undefined
     directory = fixture()
     project = previewProject
     selected = hold = null
@@ -356,6 +372,11 @@ for (const { latest, first, previewProject } of crossHostCases) {
         return snapshot()
       }
       if (cmd === 'workspace' && args.edit?.kind === 'select') writes.push('select')
+      if (cmd === 'project_context_request') {
+        redemptions.push(args)
+        if (transfer === 'reject') throw Error('private host failure')
+        return { message: packet.preview }
+      }
       if (cmd === 'send_text') {
         sent.push(['codex', args.session, args.prompt])
         return null
@@ -384,7 +405,7 @@ for (const { latest, first, previewProject } of crossHostCases) {
       const shell = () => root.find(n => typeof n.props.onStartCodexSession === 'function').props
       const begin = {
         codex: () => shell().onStartCodexSession('A', 'cx', 'high', 1, () => focused.push('codex')),
-        dsh: () => shell().onStartPreviewSession('B', 'ds', 'high', 'deepseek-harness', previewProject, () => focused.push('dsh')),
+        dsh: () => shell().onStartPreviewSession('B', 'ds', 'high', 'deepseek-harness', previewProject, () => focused.push('dsh'), packet),
       }
       let older, newer
       const goHome = latest === 'home'
@@ -405,10 +426,16 @@ for (const { latest, first, previewProject } of crossHostCases) {
         assert.deepEqual(writes, ['codex', 'select'])
         await act(async () => { anchor.resolve() })
       }
-      assert.deepEqual(await Promise.all([older, newer]), [!goHome, !goHome && !chooseExisting])
+      assert.deepEqual(await Promise.all([older, newer]), [!goHome, !goHome && !chooseExisting && transfer !== 'reject'])
+      assert.deepEqual(redemptions, packet ? [expectedRedemption(packet)] : [])
+      if (transfer === 'reject') {
+        assert.equal(shell().previewView.draft, 'B')
+        assert.match(shell().previewNotice.text, /交接未通过复核.*未发送/)
+        assert.doesNotMatch(shell().previewNotice.text, /private|保留中文标题/)
+      }
       const expectedSends = []
       if (!goHome) expectedSends.push(['codex', 5, 'A'])
-      if (!goHome && !chooseExisting) expectedSends.push(['dsh', '5', 'B'])
+      if (!goHome && !chooseExisting && transfer !== 'reject') expectedSends.push(['dsh', '5', packet?.preview ?? 'B'])
       assert.deepEqual(sent.sort(), expectedSends)
       assert.deepEqual(focused, goHome || chooseExisting ? [] : [latest])
       const expectedWrites = latest === 'codex' ? ['codex'] : ['codex', 'select']
@@ -436,7 +463,7 @@ for (const { latest, first, previewProject } of crossHostCases) {
   })
 }
 
-for (const outcome of ['stream', 'login', 'lost']) {
+for (const outcome of ['stream', 'login', 'lost', 'handoff', 'retyped', 'handoff-rejected', 'handoff-navigated']) {
   test('B1 first message keeps the correct receipt and draft: ' + outcome, async () => {
     const api = globalThis.__TAURI_INTERNALS__
     const original = api.invoke
@@ -450,6 +477,11 @@ for (const outcome of ['stream', 'login', 'lost']) {
     const calls = []
     const turns = []
     const prompt = '中文流式测试'
+    const packet = outcome.startsWith('handoff') ? handoffFor('codex', 'a', prompt) : undefined
+    const parent = packet ? 1 : null
+    project = parent
+    const redemptions = [], creations = []
+    const message = packet?.preview ?? prompt
     let channel
     api.invoke = async (cmd, args) => {
       if (cmd === 'gui_test_mode') return { noProvider: false }
@@ -470,9 +502,16 @@ for (const outcome of ['stream', 'login', 'lost']) {
       if (cmd === 'workspace') {
         if (args.edit?.kind === 'session') {
           selected = 5
-          directory.push(row(5, null, '新会话'))
+          creations.push(args.edit)
+          directory.push(row(5, parent, args.edit.name))
         }
         return { ...snapshot(), turns: structuredClone(turns) }
+      }
+      if (cmd === 'project_context_request') {
+        redemptions.push(args)
+        if (outcome === 'handoff-rejected') throw Error('private host failure')
+        if (outcome === 'handoff-navigated') await gate.promise
+        return { message: packet.preview }
       }
       if (cmd !== 'send_text') return original(cmd, args)
       calls.push(args)
@@ -485,25 +524,46 @@ for (const outcome of ['stream', 'login', 'lost']) {
       emit(1, 'turn.started')
       emit(2, 'text.delta', { itemId: 'a', text: '流式' })
       await gate.promise
-      turns.push({ id: 1, prompt, reply: '流式回复', requestId: args.requestId, state: 'completed' })
+      turns.push({ id: 1, prompt: args.prompt, reply: '流式回复', requestId: args.requestId, state: 'completed' })
       emit(3, 'turn.completed')
     }
     try {
       await mount(false)
       const shell = () => root.find(n => typeof n.props.onStartCodexSession === 'function').props
       let sent
-      await act(async () => { sent = shell().onStartCodexSession(prompt, 'a', 'high', null, () => {}) })
+      await act(async () => { sent = shell().onStartCodexSession(prompt, 'a', 'high', parent, () => {}, packet) })
+      assert.deepEqual(creations, [{ kind: 'session', name: prompt, project: parent }])
+      assert.deepEqual(redemptions, packet ? [expectedRedemption(packet)] : [])
+      if (outcome === 'handoff-navigated') {
+        await act(async () => { shell().onNewConversation() })
+        await act(async () => gate.resolve())
+        assert.equal(await sent, false)
+        assert.equal(calls.length, 0)
+        return
+      }
+      if (outcome === 'handoff-rejected') {
+        assert.equal(await sent, false)
+        assert.equal(calls.length, 0)
+        assert.equal(shell().codexView.draft, prompt)
+        assert.match(shell().codexView.notice, /交接未通过复核.*未发送/)
+        assert.doesNotMatch(shell().codexView.notice, /private|保留中文标题/)
+        return
+      }
       assert.equal(calls.length, 1)
-      assert.equal(calls[0].prompt, prompt)
-      if (outcome === 'stream') {
+      assert.equal(calls[0].prompt, message)
+      if (outcome === 'stream' || outcome === 'handoff' || outcome === 'retyped') {
         const live = shell().codexView
         assert.equal(live.draft, '')
-        assert.equal(live.messages.at(-1).text, prompt)
+        assert.equal(live.messages.at(-1).text, message)
         assert.equal(live.streamingText, '流式')
+        if (outcome === 'retyped') {
+          await act(async () => shell().onCodexDraftChange(prompt))
+          assert.equal(shell().codexView.draft, prompt)
+        }
         await act(async () => gate.resolve())
         assert.equal(await sent, true)
-        assert.deepEqual(shell().codexView.messages.map(m => m.text), [prompt, '流式回复'])
-        assert.equal(shell().codexView.draft, '')
+        assert.deepEqual(shell().codexView.messages.map(m => m.text), [message, '流式回复'])
+        assert.equal(shell().codexView.draft, outcome === 'retyped' ? prompt : '')
       } else {
         assert.equal(await sent, false)
         assert.equal(shell().codexView.draft, prompt)

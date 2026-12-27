@@ -8,6 +8,13 @@ mod app_data;
 #[cfg(target_os = "macos")]
 mod mac_desktop;
 #[cfg(target_os = "macos")]
+mod mac_settings;
+#[cfg(target_os = "macos")]
+mod local_resources;
+#[cfg(target_os = "macos")]
+mod mac_directory;
+mod project_context;
+#[cfg(target_os = "macos")]
 mod mac_environment;
 mod agent_auth;
 pub mod continuity;
@@ -86,6 +93,28 @@ fn workspace(window: tauri::WebviewWindow, core: State<'_, Core>, edit: Option<E
         None => db.snapshot(),
     }
     .map_err(|e| e.to_string())
+}
+
+// A separate preferences window must never become a second workspace client.
+fn guarded_handler<R: tauri::Runtime>(
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if !command_allowed(invoke.message.webview_ref().label(), invoke.message.command()) {
+            invoke.resolver.reject("此窗口没有该操作权限");
+            return true;
+        }
+        handler(invoke)
+    }
+}
+
+fn command_allowed(label: &str, command: &str) -> bool {
+    match label {
+        "main" => command != "preferences_action",
+        #[cfg(target_os = "macos")]
+        mac_settings::LABEL => command == "preferences_action",
+        _ => false,
+    }
 }
 
 fn only_main_window(window: &tauri::WebviewWindow) -> Ipc<()> {
@@ -506,6 +535,32 @@ async fn desktop_environment(window: tauri::WebviewWindow) -> Ipc<Value> {
     { Ok(Value::Null) }
 }
 
+/// Request the native, cancel-first confirmation, without accepting a path,
+/// an approval flag or a command from the webview. This never starts an agent.
+#[tauri::command]
+async fn request_mac_chat(window: tauri::WebviewWindow) -> Ipc<bool> {
+    only_main_window(&window)?;
+    #[cfg(target_os = "macos")]
+    {
+        tauri::async_runtime::spawn_blocking(move || {
+            let core = window.state::<Core>();
+            let _guard = core.updates.begin_agent_operation().map_err(|_| "busy")?;
+            if !collect_active_tasks(window.app_handle()).is_empty() {
+                return Err("busy".into());
+            }
+            let mut registry = core.registry.try_lock().map_err(|_| "busy")?;
+            if core.control.requested().unwrap_or(true) || !registry.active_tasks().is_empty() {
+                return Err("busy".into());
+            }
+            mac_desktop::request_chat(&window, &mut registry)
+        })
+        .await
+        .map_err(|_| "unconfirmed")?
+    }
+    #[cfg(not(target_os = "macos"))]
+    { Err("restricted".into()) }
+}
+
 #[tauri::command]
 fn gui_test_mode() -> Value {
     json!({
@@ -909,7 +964,24 @@ fn main() {
         )
         .manage(google_identity::Host::default())
         .manage(auth_host)
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(guarded_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            mac_settings::open_preferences,
+            #[cfg(target_os = "macos")]
+            mac_settings::preferences_action,
+            #[cfg(target_os = "macos")]
+            mac_settings::sync_preferences_theme,
+            #[cfg(target_os = "macos")]
+            mac_settings::drag_workbench,
+            #[cfg(target_os = "macos")]
+            mac_environment::choose_local_cli,
+            #[cfg(target_os = "macos")]
+            mac_environment::reveal_codex_installer,
+            #[cfg(target_os = "macos")]
+            local_resources::local_resources_snapshot,
+            #[cfg(target_os = "macos")]
+            local_resources::reveal_local_resource,
+            project_context::project_context_request,
             workspace,
             pick_project_folder,
             read_project_folder,
@@ -933,8 +1005,11 @@ fn main() {
             native_preview_request,
             gui_test_mode,
             desktop_environment,
+            request_mac_chat,
             agent_account_request,
             agent_auth::agent_auth_request,
+            #[cfg(target_os = "macos")]
+            google_identity::desktop_client::google_client_preferences,
             google_identity::google_identity_status,
             google_identity::google_identity_start,
             google_identity::google_identity_clear,
@@ -951,7 +1026,7 @@ fn main() {
             tier1a_ipc::tier1a_host_status,
             tier1a_ipc::tier1a_record_disclosure,
             tier1a_ipc::tier1a_recover_reboot
-        ])
+        ]))
         .setup(|app| {
             #[cfg(target_os = "macos")]
             mac_desktop::install_menu(app)?;
@@ -983,6 +1058,10 @@ fn main() {
             });
             app.manage(Mutex::new(agent_adapter::governance::Planner::default()));
             app.manage(engineering::Workbench::default());
+            #[cfg(target_os = "macos")]
+            let profile = app.state::<google_identity::Host>().restore_desktop_client(
+                &store.0, base.join("google-identity.keychain"),
+            );
             app.manage(Core {
                 control: Default::default(),
                 db: Mutex::new(store),
@@ -1001,13 +1080,21 @@ fn main() {
             app.manage(updates.live.clone());
             app.manage(native_preview::Host::new(base.join("native-preview")).with_auth_host(auth_for_preview));
             app.manage(tier1a_ipc::Tier1aSurfaceState::from_data_root(&data.data_root));
-            #[cfg(target_os = "macos")]
-            let profile = base.join("google-identity.keychain");
             #[cfg(not(target_os = "macos"))]
             let profile = base.join("google-identity.dpapi");
             app.state::<google_identity::Host>().attach_store(profile);
             let data_dir = data.webview_data_dir.clone();
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let window_builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
+            #[cfg(target_os = "macos")]
+            let window_builder = window_builder
+                // On macOS a custom filesystem path does not isolate WebKit's
+                // default data store. A scratch run must not touch personal UI state.
+                .incognito(mac_desktop::temporary_webview())
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                .traffic_light_position(tauri::LogicalPosition::new(14.0, 16.0))
+                .initialization_script("Object.defineProperty(window,'__LIBRAVION_MAC__',{value:true})");
+            window_builder
                 .data_directory(data_dir)
                 .title("Libravion")
                 .inner_size(1280.0, 800.0)
@@ -1025,10 +1112,18 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() != "main" {
+                    return;
+                }
                 if !close_workspace(window) {
                     api.prevent_close();
                     #[cfg(target_os = "macos")]
                     mac_desktop::close_refused();
+                } else {
+                    #[cfg(target_os = "macos")]
+                    if let Some(prefs) = window.get_webview_window(mac_settings::LABEL) {
+                        let _ = prefs.destroy();
+                    }
                 }
             }
         })
@@ -1182,4 +1277,17 @@ mod tests {
         assert!(auth.is_closed());
         assert!(google_cleared);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn secondary_window_cannot_invoke_host_operations() {
+    for cmd in ["workspace", "adapter", "connect", "send_text", "request_mac_chat", "updater_check", "agent_auth_request", "google_identity_status", "google_client_preferences", "project_context_request", "local_resources_snapshot", "reveal_local_resource", "choose_local_cli", "reveal_codex_installer", "open_preferences", "sync_preferences_theme", "drag_workbench"] {
+        assert!(!command_allowed("settings", cmd));
+        assert!(!command_allowed("other", cmd));
+        assert!(command_allowed("main", cmd));
+    }
+    assert!(!command_allowed("main", "preferences_action"));
+    assert!(!command_allowed("other", "preferences_action"));
+    assert_eq!(command_allowed("settings", "preferences_action"), cfg!(target_os = "macos"));
 }

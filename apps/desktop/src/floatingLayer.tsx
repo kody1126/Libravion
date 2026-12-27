@@ -61,13 +61,15 @@ export function FloatingPanel({
       const offsetLeft = viewport?.offsetLeft ?? 0
       const offsetTop = viewport?.offsetTop ?? 0
       const panelWidth = Math.min(panel.offsetWidth || 310, Math.max(0, width - margin * 2))
-      const naturalHeight = panel.scrollHeight || panel.offsetHeight
+      // scrollHeight excludes the border. Include it for an exact anchor gap
+      // even with a scrollable list or a taller status after account refresh.
+      const naturalHeight = panel.scrollHeight + (panel.offsetHeight - panel.clientHeight)
       const above = box.top - offsetTop - margin - gap
       const below = height - (box.bottom - offsetTop) - margin - gap
       const preferTop = preferred === 'top-start'
       const placeTop = preferTop ? (naturalHeight <= above || above >= below) : (naturalHeight > below && above > below)
       const sideSpace = Math.max(0, placeTop ? above : below)
-      const maxHeight = Math.max(96, Math.min(height - margin * 2, sideSpace))
+      const maxHeight = Math.max(0, Math.min(height - margin * 2, sideSpace))
       const visibleHeight = Math.min(naturalHeight, maxHeight)
       const rawLeft = box.left - offsetLeft
       const left = Math.min(Math.max(margin, rawLeft), Math.max(margin, width - margin - panelWidth))
@@ -81,6 +83,9 @@ export function FloatingPanel({
       else update()
     }
     update()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
+    observer?.observe(anchor)
+    observer?.observe(panelRef.current)
     window.addEventListener('resize', schedule)
     window.addEventListener('scroll', schedule, true)
     const viewport = window.visualViewport
@@ -88,6 +93,7 @@ export function FloatingPanel({
     viewport?.addEventListener('scroll', schedule)
     return () => {
       if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
+      observer?.disconnect()
       window.removeEventListener('resize', schedule)
       window.removeEventListener('scroll', schedule, true)
       viewport?.removeEventListener('resize', schedule)
@@ -117,7 +123,7 @@ export function FloatingPanel({
         bottom: 'auto',
         maxHeight: geometry.maxHeight,
         visibility: geometry.ready ? 'visible' : 'hidden',
-        zIndex: 80,
+        zIndex: 'var(--lr-z-dropdown)',
       }
     : undefined
   const content = (

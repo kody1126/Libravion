@@ -110,9 +110,10 @@ function outcomeLabel(outcome: LastOutcome | null) {
   }
 }
 
-export function SoftwareUpdatePanel({ api, mode = 'diagnostics' }: {
+export function SoftwareUpdatePanel({ api, mode = 'diagnostics', macHost = false }: {
   api: SoftwareUpdateApi
   mode?: 'simple' | 'diagnostics'
+  macHost?: boolean
 }) {
   const [status, setStatus] = useState<UpdaterStatus | null>(null)
   const [busy, setBusy] = useState<Busy>(null)
@@ -165,7 +166,7 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics' }: {
   }
 
   async function checkNow() {
-    if (!status || updating) return
+    if (!status || updating || !signedReady) return
     setMessage('')
     setProgress(null)
     setCheck(null)
@@ -261,7 +262,10 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics' }: {
       <div className="software-update software-update-simple" aria-label="Libravion 软件更新" data-mode="simple">
         <div className="alpha2-card software-update-card">
           <div className="alpha2-card-row">
-            <div><strong>当前版本</strong></div>
+            <div>
+              <strong>当前版本</strong>
+              {macHost && <small>Apple 芯片 · {status?.channel === 'stable' ? '稳定通道' : status?.channel === 'preview' ? '预览通道' : '正在检查本机信息'}</small>}
+            </div>
             <span className="control-chip is-static">v{status?.currentVersion ?? '…'}</span>
           </div>
         </div>
@@ -277,7 +281,24 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics' }: {
           </button>
         </div>
         {!signedReady && status && (
-          <div className="software-update-banner is-warning" role="status">当前版本未启用应用内更新，请使用正式发布版本。</div>
+          <div className="software-update-banner is-warning" role="status">{macHost
+            ? '此本机版本未配置受信任的更新来源，检查和安装已停用。更新时请先核对新安装映像的来源与校验值。'
+            : '当前版本未启用应用内更新，请使用正式发布版本。'}</div>
+        )}
+        {macHost && status && (
+          <div className="alpha2-card update-local-summary">
+            {status.lastOutcome && <p role="status">{outcomeLabel(status.lastOutcome)}</p>}
+            <details>
+              <summary>查看此版本的改动与来源</summary>
+              <ul>
+                <li>新增项目上下文，支持从会话摘录、核对交接摘要并查看历史版本。</li>
+                <li>集中查看各 Agent 的连接条件、额度来源和本机资源。</li>
+                <li>独立设置窗口支持跟随系统、浅色和深色三种外观。</li>
+              </ul>
+              {/^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(status.currentCommit) &&
+                <p>源码版本 <code>{status.currentCommit}</code></p>}
+            </details>
+          </div>
         )}
         {activeTasks.length > 0 && (
           <div className="software-update-banner is-warning" role="status">
@@ -398,7 +419,10 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics' }: {
       )}
 
       <div className="software-update-actions">
-        <button
+        {macHost ? <button type="button" className="control-chip" disabled={updating}
+          onClick={() => window.dispatchEvent(new Event('libravion:open-updates'))}>
+          前往软件更新
+        </button> : <button
           type="button"
           className="control-chip"
           disabled={!status || updating || !signedReady}
@@ -406,8 +430,8 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics' }: {
         >
           <RefreshCw size={13} />
           {busy === 'checking' ? '正在检查…' : '检查更新'}
-        </button>
-        <span className="software-update-hint">应用启动时自动检查；只有你点击更新后才下载安装。</span>
+        </button>}
+        {signedReady && <span className="software-update-hint">应用启动时检查更新。确认后才会下载并安装。</span>}
       </div>
 
       {message && <div className="software-update-banner is-error" role="alert">{message}</div>}

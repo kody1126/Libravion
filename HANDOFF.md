@@ -1,5 +1,20 @@
 # 当前交接
 
+## Build 288 · macOS 个人工作台 · [#49](https://github.com/waynewayne893/Libravion/issues/49) · 2026-12-27 UTC
+
+- **完整产品 BLOCKED，当前提交待独立复核和人工验收。** 沿用 [第 3 次认领](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8114567987)。从 Build 285 证据 `fb2e2cd2563d39fdaa26692adbf4ef0553791c2a` 单独开发，源码 [`b536fcddececc6b2851413a70b8c8aeaad7766b1`](https://github.com/kody1126/Libravion/commit/b536fcddececc6b2851413a70b8c8aeaad7766b1)，树 `35166d6b224314a5a2ddd0b6a499af97482597fd`。仅快进到 `kody1126/Libravion:collab/macos-personal-delivery-001`，未合入主仓。
+- 已交付 SQLite v11 项目上下文、摘录和交接确认，六个 Agent 独立状态、额度中心、独立设置窗口和三档主题。固定目录中的 Codex 0.179.0 只做静态核验。其他五个来源没有已准入的 Mac 运行链路。
+- 本机 ARM64 包与 DMG 已验证。Applications 已保留旧版并换装，使用临时根验证新旧包迁移、完整备份和重复启动。正式数据库未打开。前端 472/472，配置 3/3，Rust 660 通过、6 默认忽略，其中两项另行离线通过。Windows 仅交叉检查。
+- 本轮仅离线测试，不启动真实 Provider，不复用之前的探针授权。真实登录、额度与对话、工程执行、两个真实 Agent 接续、Windows 原生回归及分发更新尚缺。B2、PTY、Stage 03–05 冻结，AUTH-B3 REJECTED，AUTH-B4-T1A HOLD。
+- [构建与复验](docs/delivery/macos-workbench/BUILD-RECEIPT.md) · [28 项反馈](docs/delivery/macos-workbench/MACOS-28-REVIEW.md) · [37 项矩阵](docs/delivery/macos-workbench/WINDOWS-MACOS-FEATURE-PARITY.md) · [Agent 与额度](docs/delivery/macos-workbench/AGENTS-AND-QUOTA.md) · [未决事项](docs/delivery/macos-workbench/KNOWN-LIMITATIONS.md)
+
+## macOS 个人工作台 · [Issue #49](https://github.com/waynewayne893/Libravion/issues/49) · 2026-12-27 UTC
+
+- [增量认领](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8113021370) · Kody · attempt 2。输入 [#50 合入后的集成基线](https://github.com/waynewayne893/Libravion/commit/efaf2e1cfc79b86dc90578401bba05f5823ff3c2) `efaf2e1cfc79b86dc90578401bba05f5823ff3c2`。个人 Fork [编译源码 `0e844a20d688ccc15554d9b51e0cad4a2e2c6375`](https://github.com/kody1126/Libravion/commit/0e844a20d688ccc15554d9b51e0cad4a2e2c6375)，tree `ade71ba4c47339f69e97cad995712957071fe241`。本次只推送既有个人分支，交接文档另行提交。
+- [目标机反馈](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8111344403)对应的设置分区、弹层、启动安装检测和明确确认后的 Codex 连接路径已修改。前端 410 项、配置 3 项通过。Rust 625 项通过、6 项默认忽略，其中 2 项另行只读验证。三档 WebKit 设置回归和三轮隔离工作台均通过。Windows 仅交叉检查。
+- ARM64 构建 285 已安装，旧包留存。安装后使用临时数据根和 NO_PROVIDER 通过两次启动与退出。本轮未执行真实 Provider、登录或模型请求。**BLOCKED** · 仍需其他 Agent 的 Mac 进程与授权准入、真实账号和对话证据、正式客户端配置、签名更新和分发公证。下一步由 Asuka 对固定源码独立复核，Human 决定账户与真实产品验收。既有门禁不变。
+- [构建与安装](docs/delivery/macos-personal-002/BUILD-RECEIPT.md) · [37 项矩阵](docs/delivery/macos-personal-002/WINDOWS-MACOS-FEATURE-PARITY.md) · [使用说明](docs/delivery/macos-personal-002/RELEASE-NOTES.md) · [剩余条件](docs/delivery/macos-personal-002/KNOWN-LIMITATIONS.md) · [DB-02](docs/delivery/macos-personal-002/evidence.json)
+
 ## macOS 个人工作台 · [Issue #49](https://github.com/waynewayne893/Libravion/issues/49) · 2026-12-26 UTC
 
 - [认领](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8099938454) · Kody · attempt 1。输入 `b33f7540ec3ff43b2e1acf175319c10b58fbd375`，个人 Fork [固定源码 `5aad609520b8f08adbe77d71a8f864b40ffe62be`](https://github.com/kody1126/Libravion/commit/5aad609520b8f08adbe77d71a8f864b40ffe62be)，tree `b295a8c69926e48a7116211c123f85d26cd16415`。构建使用此 SHA，后续文档提交不参与打包。

@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import type { AccountAgentId } from './agentAccountModel'
+import { ACCOUNT_AGENT_FACTS, type AccountAgentId } from './agentAccountModel'
 
 type Installation = {
   id: AccountAgentId
   app: boolean
   version: string | null
   cli: boolean
+  cliVersion?: string | null
   embedded: boolean
 }
 type LocalTools = {
@@ -27,32 +28,50 @@ type Inspection = {
   offline: boolean
   personal: boolean
   package?: 'missing' | 'verified' | 'rejected'
+  installerBound?: boolean
+  permitted?: boolean
   enabled?: boolean
   approved?: boolean
   tools?: LocalTools | null
 }
 
+function numericVersion(value: unknown) {
+  return typeof value === 'string' && value.length <= 40 && /^\d+(?:\.\d+){1,3}$/.test(value)
+}
+
 function validReport(value: Inspection) {
   if (value?.offline === true) return true
   const tools = value?.tools
-  const ids = new Set(['codex', 'antigravity', 'deepseek-harness', 'minimax-code', 'cursor'])
+  const ids = new Set(ACCOUNT_AGENT_FACTS.map(item => item.id))
   return value?.offline === false && typeof value.personal === 'boolean' &&
-    typeof value.enabled === 'boolean' && typeof value.approved === 'boolean' &&
+    (value.installerBound === undefined || typeof value.installerBound === 'boolean') &&
+    typeof value.permitted === 'boolean' && typeof value.enabled === 'boolean' && typeof value.approved === 'boolean' &&
     ['missing', 'verified', 'rejected'].includes(value.package ?? '') &&
     !!tools && Array.isArray(tools.agents) && tools.agents.length === ids.size &&
     tools.agents.every(item => item && ids.delete(item.id) &&
       [item.app, item.cli, item.embedded].every(b => typeof b === 'boolean') &&
-      (item.version === null || (typeof item.version === 'string' && /^[\w.+-]{1,40}$/.test(item.version)))) &&
+      (item.version === null || (item.app && numericVersion(item.version))) &&
+      (item.cliVersion == null || (item.cli && numericVersion(item.cliVersion))) &&
+      (!item.embedded || item.id === 'codex')) &&
     [tools.gh, tools.git, tools.node, tools.npm, tools.python, tools.rust, tools.mcpConfig]
       .every(b => typeof b === 'boolean') &&
     (tools.systemProxy === null || typeof tools.systemProxy === 'boolean') &&
     [tools.localSkills, tools.sharedSkills].every(n => n === null || (Number.isSafeInteger(n) && n >= 0)) &&
-    (tools.nvmVersion === null || (typeof tools.nvmVersion === 'string' && /^[\w.+-]{1,80}$/.test(tools.nvmVersion)))
+    (tools.nvmVersion === null || numericVersion(tools.nvmVersion))
 }
 
 export function useMacEnvironment(mac: boolean, offline: boolean) {
   const [report, setReport] = useState<Inspection | null>()
-  const [revision, refresh] = useState(0)
+  const [revision, setRevision] = useState(0)
+  const refresh = useCallback(() => {
+    setReport(undefined)
+    setRevision(n => n + 1)
+  }, [])
+  useEffect(() => {
+    if (!mac || offline) return
+    window.addEventListener('libravion:mac-preference', refresh)
+    return () => window.removeEventListener('libravion:mac-preference', refresh)
+  }, [mac, offline, refresh])
   useEffect(() => {
     setReport(undefined)
     if (!mac || offline) return
@@ -66,7 +85,7 @@ export function useMacEnvironment(mac: boolean, offline: boolean) {
     }).catch(() => { if (current) setReport(null) }).finally(() => clearTimeout(timer))
     return () => { current = false; clearTimeout(timer) }
   }, [mac, offline, revision])
-  return { report: mac && !offline ? report : undefined, refresh: () => refresh(n => n + 1) }
+  return { report: mac && !offline ? report : undefined, refresh }
 }
 
 export function installationLabel(report: Inspection | null | undefined, id: AccountAgentId) {
@@ -75,50 +94,89 @@ export function installationLabel(report: Inspection | null | undefined, id: Acc
   if (id === 'codex' && report.package === 'rejected') return '校验未通过'
   const item = report.tools?.agents.find(a => a.id === id)
   if (!item) return '未知'
-  if (item.embedded) return '仅发现内嵌工具'
+  if (item.embedded && !item.cli) return '仅发现内嵌工具'
+  if (item.cli && item.cliVersion) return `发现 CLI ${item.cliVersion}`
   if (item.app && item.cli) return '应用与 CLI'
   if (item.app) return item.version ? `应用 ${item.version}` : '已发现应用'
   return item.cli ? '已发现 CLI' : '常用位置未发现'
 }
 
-function b1Text(report: Inspection) {
-  if (report.offline) return '离线限制已生效，本次不检查账户或本机工具。'
-  if (report.package === 'rejected') return '独立包校验失败。请核对安装来源、版本和权限，连接已阻止。'
-  if (report.package === 'missing') return '缺少官方 Codex 0.179.0 独立包。ChatGPT 内嵌工具不能代替它。安装随附依赖后请重新检查。'
-  if (report.package !== 'verified') return '独立包状态未知，请重新检查。'
-  if (!report.personal) return '已核验独立包。开发环境的连接权限由启动方式决定。'
-  if (report.enabled !== report.approved) return report.approved
-    ? '隔离聊天已获确认。请退出并重开应用，再核对账号和额度。'
-    : '下次启动将关闭隔离聊天。当前连接保持原状。'
-  if (!report.enabled) return '独立包已核验。请在菜单栏选择「Libravion → Codex 隔离聊天偏好…」，确认后退出并重开。'
-  return '已启用 Codex 隔离聊天。请读取账号与额度，需要时使用官方登录。重启后保留本地记录，原生临时线程不会自动续接。'
+export type MacInspection = ReturnType<typeof useMacEnvironment>
+
+export async function revealCodexInstaller() {
+  try {
+    if (await invoke<unknown>('reveal_codex_installer') === true) {
+      return '已在 Finder 中选中安装包。请核对来源并自行确认安装，完成后点「重新检查」。'
+    }
+  } catch (error) {
+    if (error === 'busy') return '请等待当前任务结束后再定位安装包。'
+  }
+  return '无法核验随附的安装包。请先打开本版本的 Libravion 安装映像，再试一次。'
 }
 
-export function MacEnvironment({ report, refresh }: ReturnType<typeof useMacEnvironment>) {
+// Native AppKit supplies the choice. The renderer never handles a filesystem
+// path, receives executable contents, or substitutes its own launch target.
+export async function chooseMacCli(id: AccountAgentId) {
+  try {
+    const result = await invoke<unknown>('choose_local_cli', { agent: id })
+    switch (result) {
+      case 'cancelled': return { checked: false, message: '已取消选择。' }
+      case 'wrongName': return { checked: false, message: '文件名与此 Agent 的命令行工具不符，请检查选择。' }
+      case 'unsafe': return { checked: false, message: '文件类型、路径或权限不符合要求。请选择原始可执行文件。' }
+      case 'unverified': return { checked: false, message: id === 'codex'
+        ? '此文件不在受保护的安装位置。请安装随附的 Codex 0.179.0 独立包。'
+        : '已找到候选文件。当前无法核验此版本和来源，未启用连接。' }
+      case 'rejected': return { checked: id === 'codex', message: '安装校验失败。请使用随附的独立包修复后重新检查。' }
+      case 'verified':
+        if (id === 'codex') return { checked: true, message: '已核验 Codex 0.179.0，正在重新检查连接条件。' }
+    }
+  } catch (error) {
+    if (error === 'busy') return { checked: false, message: '请等待当前任务结束后再选择文件。' }
+    if (error === 'restricted') return { checked: false, message: '本次运行暂停本机检查。' }
+  }
+  return { checked: false, message: '无法核实所选文件，请重新选择。' }
+}
+
+export function MacEnvironment({ report, refresh, activation, busy }: MacInspection & {
+  activation?: import('./MacConnection').MacActivation | undefined
+  busy?: boolean
+}) {
   const tools = report?.offline ? null : report?.tools
   const supported = tools && [
     tools.git && 'Git', tools.gh && 'GitHub CLI', tools.node && (tools.nvmVersion ? `Node.js ${tools.nvmVersion}` : 'Node.js'),
     tools.npm && 'npm', tools.python && 'Python', tools.rust && 'Rust',
   ].filter(Boolean)
   return (
-    <div className="alpha2-card mac-environment">
-      <div className="alpha2-card-row">
-        <strong>这台 Mac</strong>
-        <button type="button" className="control-chip" onClick={refresh} disabled={report === undefined}>
+    <div className="mac-environment">
+      <div className="agent-account-toolbar">
+        <button type="button" className="control-chip" onClick={refresh}
+          disabled={report === undefined || activation?.pending || busy}>
           {report === undefined ? '正在检查…' : '重新检查'}
         </button>
+        <button type="button" className="control-link" onClick={() => window.dispatchEvent(new Event('libravion:open-quota'))}>
+          额度中心
+        </button>
+        <button type="button" className="control-link" onClick={() => window.dispatchEvent(new Event('libravion:open-resources'))}>
+          本地资源库
+        </button>
       </div>
-      <p role="status">{report === null ? '本机状态读取失败，请重新检查。'
-        : report ? b1Text(report) : '正在检查本机安装和签名。'}</p>
+      {report === null && <p role="status">本机状态读取失败，请重新检查。</p>}
+      {report?.offline && <p role="status">离线模式下不检查本机工具。</p>}
       {tools && (
         <details>
-          <summary>本地工具与扩展</summary>
+          <summary>这台 Mac 的开发工具与扩展</summary>
           <p>{supported?.length ? supported.join(' · ') : '常用位置暂未发现开发工具。'}</p>
+          {tools.agents.filter(item => item.cli || item.app || item.embedded).map(item => (
+            <p key={item.id}>{ACCOUNT_AGENT_FACTS.find(entry => entry.id === item.id)?.displayName} · {[
+              item.app && (item.version ? `应用 ${item.version}` : '应用版本未知'),
+              item.cli && (item.cliVersion ? `CLI ${item.cliVersion}（Homebrew 目录）` : 'CLI 版本未核验'),
+              item.embedded && '内嵌工具',
+            ].filter(Boolean).join(' · ')}</p>
+          ))}
           <p>本地 Skill {tools.localSkills ?? '未确认'} · 共享 Skill {tools.sharedSkills ?? '未确认'}。
-            {tools.mcpConfig ? '检测到 MCP 配置文件，未载入。' : '常用位置未发现 MCP 配置文件。'}</p>
+            {tools.mcpConfig ? '检测到 MCP 配置文件，未载入。' : '常用位置未发现可核验的 MCP 配置文件。'}</p>
           <p>系统网页代理{tools.systemProxy === null ? '未确认' : tools.systemProxy ? '已配置' : '未启用'}。
-            隔离聊天不会继承终端代理变量，实际连通性取决于官方客户端。</p>
-          <p>仅核对安装位置。隔离聊天不加载外部 Skill 或插件。GitHub MCP 需在项目内单独绑定并启用，只读访问。</p>
+            独立连接不会继承终端代理变量。</p>
         </details>
       )}
     </div>

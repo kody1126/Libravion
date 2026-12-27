@@ -44,6 +44,7 @@ export type UnifiedSessionViewProps = {
   /** Agent specific recovery actions (connect, resume, read-only reconcile). */
   actions?: ReactNode
   composerContext?: ReactNode
+  projectRecords?: ReactNode
   unknownOutcome?: { detail: string } | null
   onCheckStatus?: () => void
   processExit?: { exitCode: number | null } | null
@@ -78,6 +79,7 @@ export function UnifiedSessionView({
   onStop,
   actions,
   composerContext,
+  projectRecords,
   unknownOutcome,
   onCheckStatus,
   processExit,
@@ -226,6 +228,7 @@ export function UnifiedSessionView({
               idPrefix="session"
               lockAgent
             />
+            {projectRecords}
             <span className="alpha2-controlbar-spacer" />
             <div className="alpha2-controlbar-tail">
               <span

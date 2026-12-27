@@ -6,9 +6,18 @@ pub struct GitMetadata {
     pub branch: Option<String>,
     pub head: Option<String>,
     pub remote: Option<String>,
+    #[cfg(target_os = "macos")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    local: Option<mac::LocalStatus>,
 }
 impl GitMetadata {
-    fn new(state: &'static str) -> Self { Self { state, branch: None, head: None, remote: None } }
+    fn new(state: &'static str) -> Self {
+        Self {
+            state, branch: None, head: None, remote: None,
+            #[cfg(target_os = "macos")]
+            local: None,
+        }
+    }
 }
 
 #[cfg(windows)]

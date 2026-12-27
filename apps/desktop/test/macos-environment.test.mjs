@@ -8,19 +8,29 @@ globalThis.document = { documentElement: { dataset: {} }, title: '' }
 globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} }
 globalThis.addEventListener = globalThis.removeEventListener = () => {}
 const calls = []
+const chosen = []
+let choice
 let answer
 globalThis.__TAURI_INTERNALS__ = {
-  async invoke(command) {
+  async invoke(command, args) {
     calls.push(command)
+    if (command === 'reveal_codex_installer') {
+      chosen.push(args)
+      return choice()
+    }
+    if (command === 'choose_local_cli') {
+      chosen.push(args)
+      return choice()
+    }
     assert.equal(command, 'desktop_environment')
     return answer()
   },
 }
 const { AgentAccountCenter } = await loadDesktopModule('/src/AgentAccountCenter.tsx')
 const { installationLabel } = await loadDesktopModule('/src/MacEnvironment.tsx')
-const ids = ['codex', 'deepseek-harness', 'antigravity', 'minimax-code', 'cursor']
+const ids = ['codex', 'deepseek-harness', 'antigravity', 'minimax-code', 'cursor', 'grok-build']
 const fixture = () => ({
-  offline: false, personal: true, package: 'verified', enabled: false, approved: false,
+  offline: false, personal: true, package: 'verified', permitted: true, enabled: false, approved: false,
   tools: {
     agents: ids.map(id => ({
       id, app: id === 'antigravity', version: id === 'antigravity' ? '2.43.1' : null,
@@ -48,6 +58,7 @@ afterEach(async () => {
   if (screen) await act(async () => { screen.unmount() })
   screen = null
   calls.length = 0
+  chosen.length = 0
 })
 after(closeComponentServer)
 
@@ -55,11 +66,14 @@ test('Finder inventory is metadata only, no inherited login or Windows commands'
   answer = fixture
   await update()
   const copy = textOf(root())
-  for (const label of ['独立版 0.179.0', '应用 2.43.1', 'GitHub CLI', 'Node.js 24.18.0',
-    '系统网页代理已配置', 'Skill 3', 'MCP 配置文件，未载入', 'Google 登录尚未配置', 'Codex 隔离聊天偏好', '尚未准入'])
+  for (const label of ['应用 2.43.1', 'GitHub CLI', 'Node.js 24.18.0',
+    '系统网页代理已配置', 'Skill 3', 'MCP 配置文件，未载入', 'Cursor', 'Grok Build', '仅支持检查安装'])
     assert.ok(copy.includes(label), label)
-  assert.doesNotMatch(copy, /PowerShell|已授权|可运行|已连接到/)
-  assert.equal(read().props.disabled, true)
+  assert.doesNotMatch(copy, /PowerShell|已授权|可运行|已连接到|Google 登录|菜单栏|重开|重启/)
+  assert.equal(root().findAllByType('article').length, 6)
+  await act(async () => buttonByText(root(), '更多操作').props.onClick())
+  assert.match(textOf(root()), /独立版 0.179.0/)
+  assert.equal(root().findAllByProps({ id: 'agent-account-read-codex' }).length, 0)
   assert.equal(root().findAll(n => String(n.props.id).startsWith('agent-account-install-')).length, 0)
   assert.deepEqual(calls, ['desktop_environment'])
 })
@@ -80,8 +94,8 @@ test('failed or malformed discovery can retry and never enables a connection by 
   assert.match(textOf(root()), /独立包校验失败/)
   answer = () => ({ ...fixture(), approved: true })
   await retry()
-  assert.match(textOf(root()), /请退出并重开/)
-  assert.equal(read().props.disabled, true)
+  assert.doesNotMatch(textOf(root()), /请退出并重开|重启|菜单栏/)
+  assert.equal(root().findAllByProps({ id: 'agent-account-read-codex' }).length, 0)
   assert.deepEqual(calls, Array(4).fill('desktop_environment'))
 })
 
@@ -95,7 +109,7 @@ test('offline and unknown permissions suppress discovery and discard stale callb
   await update({ noProviderMode: true })
   await act(async () => { resolve(fixture()) })
   assert.doesNotMatch(textOf(root()), /独立版 0.179.0|Node.js|重新检查/)
-  assert.equal(read().props.disabled, true)
+  assert.equal(root().findAllByProps({ id: 'agent-account-read-codex' }).length, 0)
   assert.deepEqual(calls, ['desktop_environment'])
 })
 
@@ -106,10 +120,95 @@ test('only an admitted Codex adapter can read an account, other agents remain ga
     codexRuntime: { connected: true, hasModels: true, blocked: false, epoch: 1 },
     googleIdentity: { macHost: true, view: { status: 'ready' } },
   })
-  assert.match(textOf(root()), /使用 Google 登录/)
-  assert.match(textOf(root()), /原生临时线程不会自动续接/)
+  assert.doesNotMatch(textOf(root()), /使用 Google 登录|重启|菜单栏/)
   assert.equal(read().props.disabled, false)
-  assert.equal(root().findByProps({ id: 'agent-account-probe-cursor-agent' }).props.disabled, true)
+  assert.equal(root().findAllByProps({ id: 'agent-account-probe-cursor-agent' }).length, 0)
   assert.deepEqual(calls, ['desktop_environment'])
   assert.equal(installationLabel({ ...fixture(), package: 'missing' }, 'codex'), '常用位置未发现')
+})
+
+test('the native chooser only receives a product id, never opens login and cannot grant consent', async () => {
+  answer = () => ({ ...fixture(), package: 'missing' })
+  await update()
+  const choose = agent => root().findByProps({ id: 'agent-account-select-' + agent })
+  choice = () => 'wrongName'
+  await act(async () => choose('grok-build').props.onClick())
+  assert.match(textOf(root()), /文件名与此 Agent/)
+  choice = () => 'verified'
+  await act(async () => choose('cursor').props.onClick())
+  assert.match(textOf(root()), /无法核实所选文件/)
+  choice = () => { throw Error('/private/path-do-not-show') }
+  await act(async () => choose('codex').props.onClick())
+  assert.doesNotMatch(textOf(root()), /path-do-not-show/)
+  choice = () => ({ status: 'verified', path: '/private/path-do-not-show' })
+  await act(async () => choose('codex').props.onClick())
+  assert.doesNotMatch(textOf(root()), /path-do-not-show/)
+  assert.equal(calls.filter(value => value === 'desktop_environment').length, 1)
+  answer = fixture
+  choice = () => 'verified'
+  await act(async () => choose('codex').props.onClick())
+  assert.deepEqual(chosen, ['grok-build', 'cursor', 'codex', 'codex', 'codex'].map(agent => ({ agent })))
+  assert.equal(calls.filter(value => value === 'desktop_environment').length, 2)
+  assert.ok(calls.every(value => ['desktop_environment', 'choose_local_cli'].includes(value)))
+})
+
+test('choosing a file is single-flight, offline revocation invalidates a pending result and old clicks', async () => {
+  answer = () => ({ ...fixture(), package: 'missing' })
+  await update()
+  let release
+  choice = () => new Promise(done => { release = done })
+  const click = root().findByProps({ id: 'agent-account-select-codex' }).props.onClick
+  await act(async () => { click(); click() })
+  assert.equal(chosen.length, 1)
+  await update({ noProviderMode: true })
+  await act(async () => { release('verified'); click() })
+  assert.deepEqual(calls, ['desktop_environment', 'choose_local_cli'])
+  assert.doesNotMatch(textOf(root()), /已核验|继续官方登录|可对话/)
+})
+
+test('a legacy five-entry installation report cannot falsely assign a product to the sixth row', async () => {
+  answer = () => {
+    const old = fixture()
+    old.tools.agents.pop()
+    return old
+  }
+  await update()
+  assert.match(textOf(root()), /本机状态读取失败/)
+  assert.doesNotMatch(textOf(root()), /独立版 0.179.0|已发现 CLI/)
+})
+
+test('candidate versions stay separate from app versions and cannot supply arbitrary labels or authorize login', async () => {
+  const data = fixture()
+  const item = data.tools.agents.find(entry => entry.id === 'cursor')
+  Object.assign(item, { cli: true, cliVersion: '2.5.12', app: true, version: '3.0.4' })
+  answer = () => data
+  await update()
+  assert.equal(installationLabel(data, 'cursor'), '发现 CLI 2.5.12')
+  assert.equal(installationLabel(data, 'grok-build'), '常用位置未发现')
+  assert.match(textOf(root()), /应用 3.0.4 · CLI 2.5.12（Homebrew 目录）/)
+  assert.doesNotMatch(textOf(root()), /已授权|可对话/)
+  item.cliVersion = '2.5.12-private-data'
+  await act(async () => buttonByText(root(), '重新检查').props.onClick())
+  assert.match(textOf(root()), /本机状态读取失败/)
+  assert.doesNotMatch(textOf(root()), /private-data/)
+  assert.deepEqual(calls, ['desktop_environment', 'desktop_environment'])
+})
+
+test('the installer shortcut is limited to a bound package, no webview path and no implicit installation', async () => {
+  answer = () => ({ ...fixture(), installerBound: true, package: 'missing' })
+  await update()
+  const reveal = () => root().findByProps({ id: 'agent-account-installer-codex' })
+  choice = () => ({ path: '/private/never-show' })
+  await act(async () => reveal().props.onClick())
+  assert.match(textOf(root()), /无法核验随附的安装包/)
+  assert.doesNotMatch(textOf(root()), /never-show/)
+  choice = () => true
+  await act(async () => { reveal().props.onClick(); reveal().props.onClick() })
+  assert.match(textOf(root()), /已在 Finder 中选中安装包/)
+  assert.ok(chosen.every(args => !Object.keys(args ?? {}).length))
+  assert.deepEqual(calls, ['desktop_environment', 'reveal_codex_installer', 'reveal_codex_installer'])
+  answer = () => ({ ...fixture(), installerBound: true, package: 'verified' })
+  await act(async () => buttonByText(root(), '重新检查').props.onClick())
+  assert.equal(root().findAllByProps({ id: 'agent-account-installer-codex' }).length, 0)
+  assert.equal(calls.at(-1), 'desktop_environment')
 })

@@ -1790,7 +1790,7 @@ mod tests {
             assert_eq!(binding.repository, "acme/demo");
             assert!(binding.read_only_enabled);
             assert_eq!(store.edit(Edit::Project { name: "Beta".into() }).unwrap()["projects"].as_array().unwrap().len(), 2);
-            store.0.execute_batch("DROP TABLE project_github_mcp; DROP TABLE session_lifecycle; PRAGMA user_version=8;").unwrap();
+            store.0.execute_batch("DROP TABLE project_github_mcp; DROP TABLE google_desktop_client; DROP TABLE project_context_revisions; DROP TABLE session_lifecycle; PRAGMA user_version=8;").unwrap();
         }
         {
             let mut store = Store::open(&file).unwrap();

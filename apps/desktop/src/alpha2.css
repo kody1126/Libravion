@@ -389,6 +389,10 @@
 }
 
 .alpha2-dock-profile-account {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.55;
   padding-top: 10px;
   border-top: 1px solid var(--line);
 }
@@ -1210,19 +1214,28 @@
 
 /* ------------------------------------------------------------ settings */
 
+/* The rail and activity drawer can each change size without a window resize.
+   Base the settings layout on the space left between them. */
 .alpha2-settings {
+  container: settings / inline-size;
   display: flex;
-  gap: 24px;
+  flex-wrap: wrap;
   align-items: flex-start;
-  padding: 28px 24px 48px;
+  gap: 16px 24px;
+  max-width: 1120px;
+  margin-inline: auto;
+  padding: 20px clamp(12px, 3%, 24px) 36px;
+  overflow-wrap: anywhere;
 }
 
 .alpha2-settings-nav {
-  flex: 0 0 190px;
+  flex: 0 0 176px;
   display: grid;
   gap: 2px;
   position: sticky;
   top: 0;
+  z-index: var(--lr-z-sticky-header);
+  background: var(--bg);
 }
 
 .alpha2-settings-nav button {
@@ -1247,12 +1260,13 @@
 }
 
 .alpha2-settings-body {
-  flex: 1;
+  flex: 1 1 min(100%, 496px);
   min-width: 0;
 }
 
 .alpha2-settings-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
@@ -1271,6 +1285,7 @@
 
 .alpha2-settings-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
@@ -1499,6 +1514,7 @@
 
 .alpha2-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding: 14px;
   border-radius: var(--radius-md);
@@ -1692,10 +1708,128 @@
   color: var(--muted);
 }
 
+.alpha2-diagnostics,
+.alpha2-diag-section,
+.alpha2-diag-grid,
+.alpha2-diag-box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+
+.alpha2-diagnostics {
+  gap: 20px;
+}
+
+.alpha2-diag-section > h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.alpha2-diag-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+}
+
+.alpha2-diag-box {
+  align-content: start;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.alpha2-diag-box small {
+  color: var(--sub);
+  font-size: 12px;
+}
+
+/* The diagnostic panels also run inside a full-page desktop view. Here
+   neither the heading nor the dispatch warning has a whole window to use. */
+.alpha2-diagnostics .control {
+  min-width: 0;
+  padding: 0;
+}
+
+.alpha2-diagnostics :is(.between, .tags, .alert, .agent-line, .activity-controls) {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.alpha2-diagnostics :is(.badge, .alert strong, .alert button) {
+  max-width: 100%;
+  white-space: normal;
+}
+
+.alpha2-diagnostics .metrics {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+}
+
+.alpha2-diagnostics .control-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+}
+
+.alpha2-diagnostics .control-grid .panel {
+  overflow: auto;
+}
+
+@container settings (max-width: 696px) {
+  .alpha2-settings-nav {
+    flex-basis: 100%;
+    grid-template-columns: repeat(4, max-content);
+    padding-block: 4px;
+    border-bottom: 1px solid var(--line);
+  }
+  .alpha2-settings-body :focus {
+    scroll-margin-top: 52px;
+  }
+}
+
+@container settings (max-width: 500px) {
+  .alpha2-settings-nav {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .alpha2-settings-nav button {
+    gap: 6px;
+    padding-inline: 6px;
+  }
+  .alpha2-settings-body :focus {
+    scroll-margin-top: 94px;
+  }
+  .alpha2-admission-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    gap: 10px;
+  }
+  .alpha2-card-row,
+  .software-update-row,
+  .software-update-release-head,
+  .software-update-install-row,
+  .software-update-rollback {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .alpha2-settings-head {
+    gap: 10px;
+  }
+  .alpha2-settings-body :is(.control-chip, .agent-account-actions .primary) {
+    max-width: 100%;
+    white-space: normal;
+  }
+}
+
 /* --------------------------------------------------- agent status popover */
 
 .alpha2-agent-popover {
   position: absolute;
+  max-height: calc(100dvh - var(--alpha2-dock) - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, 1fr);
   left: 12px;
   width: min(296px, calc(100% - 24px));
   max-width: calc(100vw - 16px);
@@ -1761,7 +1895,7 @@
 
 .alpha2-agent-popover-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -1786,6 +1920,7 @@
 
 .alpha2-agent-popover-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -1814,14 +1949,6 @@
   }
   .alpha2.is-collapsed .alpha2-sidebar { display: none; }
   .alpha2-drawer { position: absolute; right: 0; top: 0; bottom: 0; z-index: var(--lr-z-sidebar); }
-  .alpha2-settings { flex-direction: column; gap: 14px; }
-  .alpha2-settings-nav {
-    flex: none;
-    position: static;
-    grid-auto-flow: column;
-    grid-auto-columns: max-content;
-    overflow-x: auto;
-  }
 }
 /* Search and inbox share a viewport overlay; list content scrolls, not the page. */
 .alpha2-overlay {

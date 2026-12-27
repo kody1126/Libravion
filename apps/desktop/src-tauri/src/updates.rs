@@ -2836,7 +2836,7 @@ mod tests {
         let dir = root.join("updater/snapshots").join(snapshot);
         let source = dir.join("workspace-v1/workspace.sqlite3");
         Connection::open(&source).unwrap().execute_batch(
-            "DROP TABLE session_lifecycle;
+            "DROP TABLE google_desktop_client; DROP TABLE project_context_revisions; DROP TABLE session_lifecycle;
              INSERT INTO turns(session,prompt,state,request_id) VALUES(2,'keep me','pending','waiting');
              PRAGMA user_version=9;"
         ).unwrap();
@@ -2874,17 +2874,17 @@ mod tests {
             if fault == RecoveryFault::AfterOpenBeforeFinalize {
                 assert_eq!(marker.stage, "swapped");
                 let copy = marker.migration.as_ref().unwrap();
-                assert_eq!(copy.db_user_version, 10);
+                assert_eq!(copy.db_user_version, crate::store::WORKSPACE_SCHEMA_VERSION);
                 assert!(copy.matches(&db).unwrap());
                 assert_ne!(copy.db_sha256, marker.snapshot_db_sha256);
-                assert_eq!(validate_sqlite_file(&db, Some(10)).unwrap(), 10);
+                assert_eq!(validate_sqlite_file(&db, Some(copy.db_user_version)).unwrap(), copy.db_user_version);
             }
             drop(first);
             let retry = Service::load(&data, "2.0.0").unwrap();
             let (store, outcome) = open_workspace_with_recovery(&retry, &db).unwrap();
             assert_eq!(outcome.unwrap().kind, "startup_recovered");
             assert_seeded(&store);
-            assert_eq!(store.schema_version(), 10);
+            assert_eq!(store.schema_version(), crate::store::WORKSPACE_SCHEMA_VERSION);
             assert_eq!(store.unsettled_turn_count().unwrap(), 1);
             assert_eq!(store.snapshot().unwrap()["turns"][0]["state"], "unknown");
             assert_eq!(fs::read(&source).unwrap(), original);
@@ -2935,7 +2935,7 @@ mod tests {
                     _ => fs::write(&state, b"{}").unwrap(),
                 }
                 let retry = Service::load(&data, "2.0.0").unwrap();
-                assert!(retry.finalize_startup(10, false).is_err());
+                assert!(retry.finalize_startup(crate::store::WORKSPACE_SCHEMA_VERSION, false).is_err());
                 let result = open_workspace_with_recovery(&retry, &db);
                 assert_eq!(
                     db.exists(),
@@ -3152,7 +3152,7 @@ mod tests {
         assert!(outcome.is_none());
         assert!(!marker_path.exists());
         assert_seeded(&store);
-        assert_eq!(store.schema_version(), 10);
+        assert_eq!(store.schema_version(), crate::store::WORKSPACE_SCHEMA_VERSION);
         assert_eq!(store.unsettled_turn_count().unwrap(), 1);
         let archived = retry
             .recovery_dir()
@@ -3162,10 +3162,10 @@ mod tests {
         drop(store);
         drop(retry);
 
-        // A v10 receipt must not consume this old marker on a later boot,
+        // A current receipt must not consume this old marker on a later boot,
         // even though its timestamp, version pair and live DB all match.
         fs::rename(&archived, &marker_path).unwrap();
-        legacy["lastDbUserVersion"] = 10.into();
+        legacy["lastDbUserVersion"] = crate::store::WORKSPACE_SCHEMA_VERSION.into();
         write_json(&state_path, &legacy).unwrap();
         let live = fs::read(&db).unwrap();
         let retry = Service::load(&data, "2.0.0").unwrap();
@@ -3297,7 +3297,7 @@ mod tests {
         let retry = Service::load(&data, "2.0.0").unwrap();
         let (store, result) = open_workspace_with_recovery(&retry, &db).unwrap();
         assert_eq!(result.unwrap().kind, "startup_recovered");
-        assert_eq!(store.schema_version(), 10);
+        assert_eq!(store.schema_version(), crate::store::WORKSPACE_SCHEMA_VERSION);
         assert_seeded(&store);
         assert_eq!(fs::read(failed).unwrap(), b"failed official DB");
         let preserved = archive.join("restored-before-migration.sqlite3");

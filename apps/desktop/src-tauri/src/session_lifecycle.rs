@@ -449,7 +449,7 @@ mod tests {
         let dir = crate::app_data::fixture_dir("backup-sync");
         let path = dir.join("workspace.sqlite3");
         let db = seed(&path)?;
-        db.0.execute_batch("DROP TABLE session_lifecycle; PRAGMA user_version=9;")?;
+        db.0.execute_batch("DROP TABLE google_desktop_client; DROP TABLE project_context_revisions; DROP TABLE session_lifecycle; PRAGMA user_version=9;")?;
         drop(db);
         let original = std::fs::read(&path)?;
         let result = Store::open_with_backup_sync(&path, |backup| {
@@ -466,7 +466,7 @@ mod tests {
         assert!(!unchanged.table_exists(None, "session_lifecycle")?);
         drop(unchanged);
         let reopened = Store::open(&path)?;
-        assert_eq!(reopened.schema_version(), 10);
+        assert_eq!(reopened.schema_version(), crate::store::WORKSPACE_SCHEMA_VERSION);
         assert_eq!(reopened.snapshot()?["turns"][0]["reply"], "world");
         drop(reopened);
         std::fs::remove_dir_all(dir)?;
@@ -483,7 +483,7 @@ mod tests {
                 "old.sqlite3"
             });
             let db = seed(&path)?;
-            db.0.execute_batch("DROP TABLE session_lifecycle; PRAGMA user_version=9;")?;
+            db.0.execute_batch("DROP TABLE google_desktop_client; DROP TABLE project_context_revisions; DROP TABLE session_lifecycle; PRAGMA user_version=9;")?;
             if broken {
                 db.0.execute_batch("CREATE TABLE session_lifecycle(sentinel);")?;
             }
@@ -500,7 +500,7 @@ mod tests {
                     .is_ok());
             } else {
                 let migrated = Store::open(&path)?;
-                assert_eq!(migrated.schema_version(), 10);
+                assert_eq!(migrated.schema_version(), crate::store::WORKSPACE_SCHEMA_VERSION);
                 assert_eq!(migrated.snapshot()?["turns"][0]["reply"], "world");
                 drop(migrated);
                 let backup = std::fs::read_dir(&dir)?

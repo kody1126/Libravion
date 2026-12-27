@@ -1,0 +1,410 @@
+import { after, test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  act, closeComponentServer, loadDesktopModule, React, TestRenderer, textOf,
+} from './componentHarness.mjs'
+
+globalThis.window = globalThis
+globalThis.document = {
+  documentElement: { dataset: {} }, title: '', addEventListener() {}, removeEventListener() {},
+}
+globalThis.dispatchEvent = () => true
+globalThis.addEventListener = () => {}
+globalThis.removeEventListener = () => {}
+
+const { useProjectContext } = await loadDesktopModule('/src/ProjectContext.tsx')
+const { resolveProjectHandoff } = await loadDesktopModule('/src/projectContextModel.ts')
+const { Alpha2App } = await loadDesktopModule('/src/Alpha2App.tsx')
+const { HomeComposer } = await loadDesktopModule('/src/HomeComposer.tsx')
+after(closeComponentServer)
+
+const scope = { projectId: 7, scope: 'new:7:codex', agentId: 'codex', modelId: 'alpha', text: '继续接续' }
+const ref = { id: '1'.repeat(32), version: 2 }
+const task = '【Libravion · 项目交接 v1】\n已核对工作区。\n\n本次任务\n继续接续'
+const fixture = {
+  ...ref, updatedAt: 1700000000000, body: '已核对工作区。', category: 'result', deleted: false,
+  origin: { kind: 'excerpt', source: { agentId: 'deepseek-harness', sessionId: 'dsh-s1', turn: 1, revision: 0, side: 'agent' } },
+}
+const other = { ...fixture, id: '2'.repeat(32), category: 'todo', body: '不传递的记录' }
+const options = { createNodeMock: () => ({ showModal() {}, close() {}, focus() {}, scrollIntoView() {} }) }
+function button(root, text) {
+  const found = root.findAll(node => node.type === 'button' && textOf(node).trim() === text)
+  assert.ok(found.length, 'missing button ' + text + ' in ' + textOf(root))
+  return found[0]
+}
+function label(root, text) {
+  return root.find(node => typeof node.type === 'string' && node.props['aria-label'] === text)
+}
+async function click(root, text) {
+  const target = button(root, text)
+  assert.ok(!target.props.disabled, text + ' disabled')
+  await act(async () => { target.props.onClick() })
+}
+async function change(root, name, value) {
+  await act(async () => { label(root, name).props.onChange({ target: { value } }) })
+}
+async function checkFirst(root) {
+  const checkbox = root.findAll(node => node.type === 'input' && node.props.type === 'checkbox')[0]
+  assert.equal(checkbox.props.checked, false)
+  await act(async () => { checkbox.props.onChange() })
+}
+async function attach(root) {
+  await click(root, '项目上下文')
+  await checkFirst(root)
+  await click(root, '预览交接')
+  assert.equal(root.findByType('pre').children.join(''), task)
+  assert.doesNotMatch(textOf(root.findByType('dialog')), /不传递的记录/)
+  await click(root, '确认附加到本次消息')
+}
+function host(t, respond) {
+  const events = []
+  t.after(() => { delete globalThis.__TAURI_INTERNALS__ })
+  globalThis.__TAURI_INTERNALS__ = {
+    async invoke(command, { projectId, request }) {
+      assert.equal(command, 'project_context_request')
+      events.push({ projectId, ...request })
+      const supplied = respond?.(request, projectId)
+      if (supplied !== undefined) return supplied
+      switch (request.op) {
+        case 'list': return { projectId, name: '演示项目', entries: [fixture, other] }
+        case 'history': return [fixture, { ...fixture, version: 1, body: '先前内容' }]
+        case 'summary': return { ticket: 'summary', preview: '本机提取的摘要' }
+        case 'preview': return { ticket: 'unconfirmed', preview: task }
+        case 'confirm': return { ticket: 'approved' }
+        case 'redeem': return { message: task }
+        case 'sources': return {
+          sources: [{ agentId: 'codex', sessionId: '42', turn: 6, revision: 9, title: '测试会话' }],
+          previewUnavailable: false,
+        }
+        case 'readSource': return { text: '首句。需要摘录的部分。末句。' }
+        case 'discard': return null
+        case 'save': case 'excerpt': case 'delete': case 'confirmSummary': return ref
+        default: throw new Error('unexpected operation ' + request.op)
+      }
+    },
+  }
+  return events
+}
+async function mount(t, initial = scope) {
+  let current
+  function Harness(props) { current = useProjectContext(props); return current.control }
+  const show = value => React.createElement(Harness, value)
+  let r
+  await act(async () => { r = TestRenderer.create(show(initial), options) })
+  t.after(async () => { await act(async () => { r.unmount() }) })
+  return {
+    get state() { return current },
+    root: r.root,
+    update: value => act(async () => { r.update(show(value)) }),
+  }
+}
+
+test('offline project supports explicit add, edit, versions and deletion without a provider or automatic reads', async t => {
+  const calls = host(t)
+  const h = await mount(t, { ...scope, agentId: null, modelId: '', text: '' })
+  assert.deepEqual(calls, [])
+  assert.equal(h.state.take(), null)
+  await click(h.root, '项目上下文')
+  assert.deepEqual(calls, [{ projectId: 7, op: 'list' }])
+  assert.match(textOf(h.root), /DeepSeek Harness · 会话 dsh-s1 · 消息 1/)
+  await checkFirst(h.root)
+  assert.equal(button(h.root, '预览交接').props.disabled, true)
+  await click(h.root, '添加记录')
+  await change(h.root, '类别', 'reference')
+  await change(h.root, '记录内容', 'src/App.tsx · 123abcd')
+  await click(h.root, '保存记录')
+  assert.deepEqual(calls.find(e => e.op === 'save'), {
+    projectId: 7, op: 'save', previous: null, category: 'reference', body: 'src/App.tsx · 123abcd',
+  })
+  await click(h.root, '编辑')
+  await change(h.root, '记录内容', '修订内容')
+  await click(h.root, '保存修改')
+  assert.deepEqual(calls.filter(e => e.op === 'save')[1].previous, ref)
+  await click(h.root, '历史')
+  assert.match(textOf(h.root), /先前内容/)
+  await act(async () => { label(h.root, '返回项目记录').props.onClick() })
+  await click(h.root, '删除')
+  assert.equal(calls.some(e => e.op === 'delete'), false)
+  await click(h.root, '确认删除')
+  assert.deepEqual(calls.find(e => e.op === 'delete').previous, ref)
+  assert.equal(calls.some(e => ['preview', 'confirm', 'redeem'].includes(e.op)), false)
+})
+
+test('source chooser reads only the selected completed message and saves only its explicit excerpt', async t => {
+  const calls = host(t)
+  const { root } = await mount(t)
+  await click(root, '项目上下文')
+  await click(root, '从会话摘录')
+  assert.equal(calls.some(e => e.op === 'readSource'), false)
+  await change(root, '来源消息', '0')
+  await click(root, '查看原文')
+  const source = { agentId: 'codex', sessionId: '42', turn: 6, revision: 9, side: 'agent' }
+  assert.deepEqual(calls.at(-1), { projectId: 7, op: 'readSource', source })
+  assert.equal(button(root, '确认摘录').props.disabled, true)
+  await change(root, '摘录内容', '未出现在原文中的句子')
+  assert.equal(button(root, '确认摘录').props.disabled, true)
+  const field = label(root, '消息原文')
+  await act(async () => {
+    field.props.onSelect({ currentTarget: { value: field.props.value, selectionStart: 3, selectionEnd: 10 } })
+  })
+  await click(root, '确认摘录')
+  assert.deepEqual(calls.find(e => e.op === 'excerpt'), {
+    projectId: 7, op: 'excerpt', source, category: 'result', body: '需要摘录的部分',
+  })
+})
+
+test('summary generation neither attaches nor persists until the separate human confirmation', async t => {
+  const calls = host(t)
+  const h = await mount(t)
+  await click(h.root, '项目上下文')
+  assert.equal(button(h.root, '生成交接摘要').props.disabled, true)
+  await checkFirst(h.root)
+  await click(h.root, '生成交接摘要')
+  assert.equal(h.state.take(), null)
+  assert.deepEqual(calls.at(-1), { projectId: 7, op: 'summary', items: [ref] })
+  assert.match(textOf(h.root), /本机提取的摘要/)
+  await act(async () => { label(h.root, '返回项目记录').props.onClick() })
+  assert.equal(calls.at(-1).op, 'discard')
+  assert.equal(calls.some(e => e.op === 'confirmSummary'), false)
+  await click(h.root, '生成交接摘要')
+  await click(h.root, '确认保存摘要')
+  assert.deepEqual(calls.find(e => e.op === 'confirmSummary'), {
+    projectId: 7, op: 'confirmSummary', items: [ref], ticket: 'summary', preview: '本机提取的摘要',
+  })
+  await act(async () => { label(h.root, '关闭项目上下文').props.onClick() })
+  assert.equal(h.state.take(), undefined)
+})
+
+test('one-shot handoff resolves exact bytes once for a verified new chat, without default history', async t => {
+  const calls = host(t)
+  const h = await mount(t)
+  assert.equal(h.state.take(), undefined)
+  await attach(h.root)
+  assert.equal(calls.some(e => e.op === 'redeem'), false)
+  assert.equal(calls.some(e => e.op === 'sources'), false)
+  assert.deepEqual(calls.find(e => e.op === 'confirm'), {
+    projectId: 7, op: 'confirm', destination: { agentId: 'codex', modelId: 'alpha', text: '继续接续' },
+    items: [ref], ticket: 'unconfirmed', preview: task,
+  })
+  const submit = h.state.take
+  let approved
+  await act(async () => {
+    approved = submit()
+    assert.equal(submit(), null)
+  })
+  assert.equal(approved.ticket, 'approved')
+  assert.equal(h.state.take(), undefined)
+  const target = { ...scope, sessionId: '89' }
+  assert.equal(await resolveProjectHandoff(approved, target), task)
+  await assert.rejects(resolveProjectHandoff(approved, target))
+  assert.deepEqual(calls.filter(e => e.op === 'redeem'), [{
+    op: 'redeem', projectId: 7, destination: approved.destination, preview: task,
+    items: [ref], sessionId: '89', ticket: 'approved',
+  }])
+})
+
+test('changing text, model, agent, project or leaving the composer cannot transfer an old approval', async t => {
+  const calls = host(t)
+  const h = await mount(t)
+  for (const patch of [{ text: '已修改' }, { modelId: 'beta' }, { agentId: 'antigravity' }, { projectId: 8 }, { projectId: null }]) {
+    await attach(h.root)
+    const old = h.state.take
+    await h.update({ ...scope, ...patch })
+    assert.equal(old(), null)
+    assert.doesNotMatch(textOf(h.root), /已附 1 条/)
+    if ('modelId' in patch || 'text' in patch) {
+      assert.equal(h.state.blocked, true)
+      assert.equal(h.state.take(), null)
+      await act(async () => { label(h.root, '移除本次交接').props.onClick() })
+    }
+    await h.update(scope)
+    assert.equal(h.state.take(), undefined)
+  }
+  assert.equal(calls.filter(e => e.op === 'discard' && e.ticket === 'approved').length, 5)
+  assert.equal(calls.some(e => e.op === 'redeem'), false)
+})
+
+test('late replies from a previous project are ignored even after returning to its original ID', async t => {
+  let finish
+  const calls = host(t, request => {
+    if (request.op === 'confirm') return new Promise(resolve => { finish = resolve })
+  })
+  const h = await mount(t)
+  await click(h.root, '项目上下文')
+  await checkFirst(h.root)
+  await click(h.root, '预览交接')
+  await click(h.root, '确认附加到本次消息')
+  await h.update({ ...scope, projectId: 8 })
+  await h.update(scope)
+  await act(async () => { finish({ ticket: 'late' }) })
+  assert.equal(h.state.take(), undefined)
+  assert.doesNotMatch(textOf(h.root), /已附|核对工作区/)
+  assert.equal(calls.some(e => e.op === 'redeem'), false)
+})
+
+test('resolver rejects identity changes, IPC ambiguity and any altered native preview without a fallback', async t => {
+  const calls = host(t, request => { if (request.op === 'redeem') return { message: 'unexpected payload' } })
+  const handoff = () => ({
+    projectId: 7, destination: { agentId: 'codex', modelId: 'alpha', text: '继续接续' },
+    items: [ref], ticket: 'confirmed', preview: task,
+  })
+  for (const patch of [{ projectId: 8 }, { agentId: 'deepseek-harness' }, { modelId: 'other' }, { text: 'new' }, { sessionId: '' }]) {
+    await assert.rejects(resolveProjectHandoff(handoff(), { ...scope, sessionId: '89', ...patch }))
+  }
+  assert.equal(calls.some(e => e.op === 'redeem'), false)
+  const uncertain = handoff()
+  await assert.rejects(resolveProjectHandoff(uncertain, { ...scope, sessionId: '89' }))
+  await assert.rejects(resolveProjectHandoff(uncertain, { ...scope, sessionId: '89' }))
+  assert.equal(calls.filter(e => e.op === 'redeem').length, 1)
+})
+
+function manifest(agentId, model) {
+  return {
+    agentId, availability: 'ready', displayName: agentId, badgeCode: agentId.slice(0, 2),
+    models: [{ id: model, label: model, supportsThinkingEffort: false, thinkingLevels: [], effortOptions: [] }],
+    capabilities: { plainTextChat: true, attachments: false, workspaceWriteAdmitted: false,
+      cloudRelayAdmitted: false, autoDispatchAdmitted: false, quotaReporting: 'unknown' },
+  }
+}
+
+async function workspace(t, overrides) {
+  const props = {
+    light: false, sessions: [], groups: [], activeSessionKey: null,
+    projects: [{ id: 7, name: '演示项目' }], activeProjectId: 7, destination: { view: 'project', projectId: 7 },
+    manifests: [manifest('codex', 'alpha'), manifest('deepseek-harness', 'beta')],
+    pendingDecisions: [], codexView: null, previewView: null, previewNotice: null,
+    capabilityState: { status: 'loading' }, ...overrides,
+  }
+  let r
+  await act(async () => { r = TestRenderer.create(React.createElement(Alpha2App, props), options) })
+  t.after(async () => { await act(async () => { r.unmount() }) })
+  return r.root
+}
+
+test('actual disconnected project page keeps maintenance while the composer is absent', async t => {
+  const calls = host(t)
+  const root = await workspace(t, { noProviderMode: true })
+  assert.equal(root.findAllByType(HomeComposer).length, 0)
+  await click(root, '项目上下文')
+  assert.match(textOf(root), /已核对工作区/)
+  assert.equal(button(root, '预览交接').props.disabled, true)
+  assert.deepEqual(calls.map(e => e.op), ['list'])
+})
+
+test('actual composer manual Agent switch drops attachment, keeps scoped drafts and routes only the chosen handoff', async t => {
+  host(t)
+  const starts = []
+  const root = await workspace(t, {
+    onStartCodexSession: async (...args) => { starts.push(args); return 'unknown' },
+    onStartPreviewSession: async () => { throw new Error('wrong target') },
+  })
+  const composer = () => root.findByType(HomeComposer).props
+  await act(async () => { composer().onAgentChange('deepseek-harness') })
+  await change(root, '消息', '继续接续')
+  await attach(root)
+  await act(async () => { composer().onAgentChange('codex') })
+  assert.doesNotMatch(textOf(root), /已附 1 条/)
+  assert.equal(composer().text, '')
+  await change(root, '消息', '继续接续')
+  await attach(root)
+  assert.equal(composer().text, '继续接续')
+  assert.equal(composer().canSubmit, true)
+  await act(async () => { await composer().onSubmit() })
+  assert.equal(starts.length, 1)
+  const [text, model, , project, , handoff] = starts[0]
+  assert.deepEqual([text, model, project], ['继续接续', 'alpha', 7])
+  assert.equal(handoff.destination.agentId, 'codex')
+  assert.equal(handoff.preview, task)
+  assert.deepEqual(handoff.items, [ref])
+})
+
+test('a saved edit with a failed refresh never offers another save and the old control stays inert', async t => {
+  let reads = 0
+  const calls = host(t, request => {
+    if (request.op === 'list' && ++reads === 2) throw new Error('fixture read failure')
+  })
+  const h = await mount(t)
+  await click(h.root, '项目上下文')
+  await click(h.root, '添加记录')
+  await change(h.root, '记录内容', '仅保存一次')
+  const old = button(h.root, '保存记录').props.onClick
+  await act(async () => { old(); old() })
+  assert.match(textOf(h.root), /修改已保存/)
+  assert.doesNotMatch(textOf(h.root), /保存记录/)
+  await act(async () => { old() })
+  await click(h.root, '刷新')
+  assert.equal(calls.filter(e => e.op === 'save').length, 1)
+  assert.equal(reads, 3)
+  assert.doesNotMatch(textOf(h.root), /修改已保存/)
+})
+
+test('summary origins require an explicit history action and do not select the historical source', async t => {
+  const calls = host(t, request => {
+    if (request.op === 'history') return [{ ...fixture, category: 'summary', origin: { kind: 'summary', items: [ref] } }]
+    if (request.op === 'summarySources') return [{ ...fixture, version: 1, body: '仅供核对的旧版本' }]
+  })
+  const h = await mount(t)
+  await click(h.root, '项目上下文')
+  await click(h.root, '历史')
+  assert.doesNotMatch(textOf(h.root), /仅供核对的旧版本/)
+  await click(h.root, '查看摘要来源')
+  assert.deepEqual(calls.at(-1), { projectId: 7, op: 'summarySources', summary: ref })
+  assert.match(textOf(h.root), /仅供核对的旧版本/)
+  assert.equal(h.root.findAllByType('input').length, 0)
+  await act(async () => { label(h.root, '返回版本历史').props.onClick() })
+  assert.doesNotMatch(textOf(h.root), /仅供核对的旧版本/)
+  await act(async () => { label(h.root, '返回项目记录').props.onClick() })
+  assert.equal(button(h.root, '预览交接').props.disabled, true)
+})
+
+test('IME cancel is ignored until composition ends and a cancelled excerpt never becomes a record', async t => {
+  const calls = host(t)
+  const h = await mount(t)
+  await click(h.root, '项目上下文')
+  await click(h.root, '添加记录')
+  await change(h.root, '记录内容', '仅草稿')
+  const dialog = h.root.findByType('dialog')
+  await act(async () => {
+    dialog.props.onCompositionStart()
+    dialog.props.onCancel({ preventDefault() {} })
+  })
+  assert.equal(label(h.root, '记录内容').props.value, '仅草稿')
+  await act(async () => {
+    dialog.props.onCompositionEnd()
+    dialog.props.onCancel({ preventDefault() {} })
+  })
+  assert.equal(h.root.findAllByType('dialog').length, 0)
+  assert.deepEqual(calls.map(call => call.op), ['list'])
+})
+
+test('Chinese content uses the native UTF-8 byte limit without silently clipping pasted text', async t => {
+  const calls = host(t)
+  const h = await mount(t)
+  await click(h.root, '项目上下文')
+  await click(h.root, '添加记录')
+  const pasted = '字'.repeat(3000)
+  await change(h.root, '记录内容', pasted)
+  assert.equal(label(h.root, '记录内容').props.value, pasted)
+  assert.equal(button(h.root, '保存记录').props.disabled, true)
+  assert.match(textOf(h.root), /内容过长/)
+  assert.equal(calls.some(e => e.op === 'save'), false)
+})
+
+test('expired approval requires another preview or explicit removal without dispatching the bare draft', async t => {
+  const calls = host(t)
+  const h = await mount(t)
+  let expire
+  const original = window.setTimeout
+  const timer = t.mock.method(window, 'setTimeout', (callback, delay, ...args) => {
+    if (delay === 600000) { expire = callback; return 0 }
+    return original(callback, delay, ...args)
+  })
+  await attach(h.root)
+  timer.mock.restore()
+  assert.equal(typeof expire, 'function')
+  await act(async () => { expire() })
+  assert.equal(h.state.take(), null)
+  assert.match(textOf(h.root), /重新预览交接/)
+  assert.equal(calls.some(e => e.op === 'redeem'), false)
+  assert.equal(calls.at(-1).op, 'discard')
+})

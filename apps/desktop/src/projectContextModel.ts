@@ -1,0 +1,105 @@
+import { invoke } from '@tauri-apps/api/core'
+import type { AgentId } from './agentCapability'
+
+export const categories = {
+  goal: '目标与背景',
+  decision: '已确认决策',
+  progress: '进度',
+  todo: '待办',
+  reference: '文件与 Git 引用',
+  result: 'Agent 成果',
+  issue: '已知问题',
+  next: '下一步',
+  summary: '交接摘要',
+} as const
+
+export type Category = keyof typeof categories
+export type ContextRef = { id: string; version: number }
+export type SourceKey = { agentId: AgentId; sessionId: string; revision: number; turn: number }
+export type Source = SourceKey & { side: 'agent' | 'human' }
+export type Sources = { sources: (SourceKey & { title: string })[]; previewUnavailable: boolean }
+export type Entry = ContextRef & {
+  category: Category
+  body: string
+  updatedAt: number
+  deleted: boolean
+  origin: { kind: 'manual' | 'edited' | 'deleted' } |
+    { kind: 'excerpt'; source: Source } |
+    { kind: 'summary'; items: ContextRef[] }
+}
+export type ProjectRecords = { projectId: number; name: string; entries: Entry[] }
+export type Destination = { agentId: AgentId; modelId: string; text: string }
+export type ProjectScope = Omit<Destination, 'agentId'> & { agentId: AgentId | null; projectId: number | null; scope: string }
+export type ContextPreview = { ticket: string; preview: string }
+export type ProjectHandoff = ContextPreview & {
+  projectId: number
+  items: ContextRef[]
+  destination: Destination
+}
+
+type Selection = { items: ContextRef[] }
+type ContextRequests = {
+  list: [object, ProjectRecords]
+  history: [{ id: string }, Entry[]]
+  summarySources: [{ summary: ContextRef }, Entry[]]
+  save: [{ previous: ContextRef | null; category: Category; body: string }, ContextRef]
+  delete: [{ previous: ContextRef }, ContextRef]
+  sources: [object, Sources]
+  readSource: [{ source: Source }, { text: string }]
+  excerpt: [{ source: Source; category: Category; body: string }, ContextRef]
+  summary: [Selection, ContextPreview]
+  confirmSummary: [Selection & ContextPreview, ContextRef]
+  preview: [Selection & { destination: Destination }, ContextPreview]
+  confirm: [Selection & ContextPreview & { destination: Destination }, { ticket: string }]
+  redeem: [Selection & ContextPreview & { destination: Destination; sessionId: string }, { message: string }]
+  discard: [{ ticket: string }, null]
+}
+
+export function contextRequest<K extends keyof ContextRequests>(
+  projectId: number, op: K, fields: ContextRequests[K][0],
+): Promise<ContextRequests[K][1]> {
+  if (!Number.isSafeInteger(projectId) || projectId <= 0) {
+    return Promise.reject(new Error('请选择有效的项目。'))
+  }
+  return invoke('project_context_request', { projectId, request: { ...fields, op } })
+}
+
+export function reference({ id, version }: ContextRef): ContextRef {
+  return { id, version }
+}
+
+export function discardApproval(projectId: number, ticket: string) {
+  // Native proofs are local hashes, bounded and expiring even on a lost IPC.
+  void contextRequest(projectId, 'discard', { ticket }).catch(() => {})
+}
+
+export function matchesDestination(value: ProjectHandoff, target: Omit<ProjectScope, 'scope'>) {
+  const expected = value.destination
+  return value.projectId === target.projectId && expected.agentId === target.agentId &&
+    expected.modelId === target.modelId && expected.text === target.text.trim()
+}
+
+// Never merge an attachment into a session title or a retryable composer
+// draft. Resolve once, only after the host has verified the newly created
+// session. The host also consumes a proof inside its reservation lock.
+const taken = new WeakSet<ProjectHandoff>()
+export async function resolveProjectHandoff(
+  handoff: ProjectHandoff,
+  target: Destination & { projectId: number | null; sessionId: string },
+): Promise<string> {
+  const invalid = '交接已失效或目标已改变，请重新预览。消息未发送。'
+  if (taken.has(handoff)) throw new Error(invalid)
+  taken.add(handoff)
+  if (!target.sessionId || !matchesDestination(handoff, target)) {
+    discardApproval(handoff.projectId, handoff.ticket)
+    throw new Error(invalid)
+  }
+  const { projectId, items, destination, ticket, preview } = handoff
+  const result = await contextRequest(projectId, 'redeem', {
+    items, destination, ticket, preview, sessionId: target.sessionId,
+  })
+  if (!result?.message || result.message !== preview || result.message.trim() !== result.message) {
+    throw new Error(invalid)
+  }
+  return result.message
+}

@@ -28,6 +28,7 @@ const ACCOUNT_TO_AGENT: Record<AccountAgentId, AgentId> = {
   antigravity: 'antigravity',
   'minimax-code': 'minimax-code',
   cursor: 'cursor-agent',
+  'grok-build': 'grok-build',
 }
 
 export type QuickTaskStatus = {
@@ -57,7 +58,9 @@ export type QuickStatus = {
 }
 
 export type QuickStatusInput = {
-  accountHost?: Pick<AccountHost, 'codexRuntime' | 'codexDiscovered' | 'noProviderMode'>
+  accountHost?: Pick<AccountHost, 'codexRuntime' | 'codexDiscovered' | 'noProviderMode'> & {
+    macConnection?: 'available' | 'connecting' | 'restricted' | 'missing' | 'rejected' | 'enabled' | undefined
+  }
   manifests: readonly AgentCapabilityManifest[]
   snapshot?: CodexAccountSnapshot | null | undefined
   preview?: PreviewSnapshot | null | undefined
@@ -135,13 +138,23 @@ export function buildQuickStatuses(input: QuickStatusInput): Partial<Record<Agen
       previewSnapshot: input.preview ?? null, manifests: input.manifests,
     }, input.auth ?? null, input.snapshot ?? null, input.nowMs)
     const historical = evidence?.historical
-    const shared = manifest.agentId === 'cursor-agent'
+    const shared = manifest.agentId === 'cursor-agent' || manifest.agentId === 'grok-build'
+    const mac = input.accountHost?.macConnection
+    const macGate = mac && input.accountHost?.noProviderMode === false &&
+      (manifest.agentId !== 'codex' || (!input.accountHost?.codexRuntime?.connected && mac !== 'enabled'))
+    const local = !macGate ? null
+      : manifest.agentId !== 'codex' ? ['连接未开放', '可在「Agent 与账户」核对本机安装。']
+      : mac === 'available' ? ['可连接', '已核验独立安装，连接后可登录并查看额度。']
+      : mac === 'connecting' ? ['正在连接', '请在系统提示中确认。']
+      : mac === 'missing' ? ['需要安装', '请在「Agent 与账户」查看安装指引。']
+      : mac === 'rejected' ? ['需要修复', '未能核验安装，请在「Agent 与账户」查看修复指引。']
+      : ['未连接', '请在「Agent 与账户」核对连接条件。']
     result[manifest.agentId] = {
       agentId: manifest.agentId,
       displayName: manifest.displayName,
-      connectionLabel: shared ? evidence?.connection ?? '未知' : status.label,
-      connectionTone: shared && status.tone === 'is-ready' ? 'is-idle' : status.tone,
-      connectionReason: shared ? evidence?.reason ?? status.reason : status.reason,
+      connectionLabel: local?.[0] ?? (shared ? evidence?.connection ?? '未知' : status.label),
+      connectionTone: local ? 'is-idle' : shared && status.tone === 'is-ready' ? 'is-idle' : status.tone,
+      connectionReason: local?.[1] ?? (shared ? evidence?.reason ?? status.reason : status.reason),
       accountLabel: historical ? '未确认登录' : row?.login.label ?? '未接入',
       accountDetail: historical ? '上次记录无法证明当前连接的授权与计费。' : row ? accountDetail(row) : '暂未接入此 Agent。',
       accountTone: historical ? 'is-idle' : row?.login.tone ?? 'is-idle',

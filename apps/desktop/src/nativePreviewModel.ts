@@ -204,7 +204,7 @@ export const PROVIDER_START_CONTROLS = [
   { id: 'provider-starts-antigravity', label: 'AGY', key: 'antigravity' },
   { id: 'provider-starts-agy-usage', label: 'AGY Usage', key: 'agyUsage' },
   { id: 'provider-starts-minimax-code', label: 'MiniMax Code', key: 'minimaxCode' },
-  { id: 'provider-starts-cursor-agent', label: 'Cursor / Grok Build', key: 'cursorAgent' },
+  { id: 'provider-starts-cursor-agent', label: '旧版命令行宿主（来源待核对）', key: 'cursorAgent' },
   { id: 'provider-starts-auth-flow', label: 'Auth Flow', key: 'authFlow' },
 ] as const
 

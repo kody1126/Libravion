@@ -5,7 +5,7 @@
 // control follow the selected Agent, and the thinking control disappears
 // entirely for a model that does not declare it.
 
-import { useEffect } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { useMessageInput } from './useMessageInput'
 import { ComposerShortcutHint } from './ComposerShortcutHint'
 import { ArrowUp } from 'lucide-react'
@@ -13,7 +13,7 @@ import './composer.css'
 import darkMark from '../../../docs/assets/brand/libravion-mark-dark.svg'
 import lightMark from '../../../docs/assets/brand/libravion-mark-light.svg'
 import { AgentPicker } from './AgentPicker'
-import { AGENT_BADGE_CODES, type AgentCapabilityManifest, type AgentId } from './agentCapability'
+import { AGENT_BADGE_CODES, composerUnavailable, type AgentCapabilityManifest, type AgentId } from './agentCapability'
 
 export type QuickStart = {
   agentId: AgentId
@@ -55,7 +55,10 @@ export type HomeComposerProps = {
   onTextChange: (value: string, agent: AgentId, source?: 'quickStart') => void
   onSubmit: () => void | Promise<void>
   canSubmit: boolean
+  codexAccountRequired?: boolean
   submitHint: string
+  connectionPrompt?: ReactNode
+  contextControl?: ReactNode
   projects: readonly { id: number; name: string }[]
   projectId: number | null
   projectLocked?: boolean
@@ -76,7 +79,10 @@ export function HomeComposer({
   onTextChange,
   onSubmit,
   canSubmit,
+  codexAccountRequired = false,
   submitHint,
+  connectionPrompt,
+  contextControl,
   projects,
   projectId,
   projectLocked = false,
@@ -84,8 +90,10 @@ export function HomeComposer({
   light,
   disabled = false,
 }: HomeComposerProps) {
+  const reason = (item: AgentCapabilityManifest | undefined) => composerUnavailable(item, codexAccountRequired)
+  const unavailable = reason(manifests.find(item => item.agentId === agentId))
   const { input, field, submit, shortcutHint, canSubmit: ready } = useMessageInput(
-    text, value => onTextChange(value, agentId), canSubmit, onSubmit, disabled,
+    text, value => onTextChange(value, agentId), canSubmit, onSubmit, disabled || !!unavailable,
   )
 
   useEffect(() => {
@@ -95,7 +103,7 @@ export function HomeComposer({
   }, [])
 
   const quickCards = manifests
-    .filter(manifest => manifest.availability === 'ready' && manifest.capabilities.plainTextChat && manifest.models.length > 0)
+    .filter(manifest => !reason(manifest) && manifest.models.length > 0)
     .map(manifest => QUICK_START_CONTENT[manifest.agentId])
     .filter((card): card is QuickStart => card !== undefined)
     .slice(0, 3)
@@ -108,9 +116,10 @@ export function HomeComposer({
             <img alt="" src={light ? lightMark : darkMark} width={24} height={24} />
           </span>
           <h1>{projectLocked ? '在此项目开始对话' : '开始新的对话'}</h1>
-          {!projectLocked && quickCards.length > 0 && <p>选择 Agent，或从下方示例开始。</p>}
+          {!projectLocked && <p>可以直接提问，也可以选择项目，预览并确认要附带的记录。</p>}
         </div>
 
+        {connectionPrompt}
         <div className="alpha2-composer">
           <textarea
             {...field}
@@ -121,6 +130,7 @@ export function HomeComposer({
           <div className="alpha2-controlbar">
             <AgentPicker
               manifests={manifests}
+              unavailable={reason}
               agentId={agentId}
               modelId={modelId}
               thinking={thinking}
@@ -150,12 +160,14 @@ export function HomeComposer({
                 </select>
               </label>
             )}
+            {contextControl}
             <span className="alpha2-controlbar-spacer" />
             <div className="alpha2-controlbar-tail">
               <button
                 type="button"
                 className="primary alpha2-send"
                 disabled={!ready}
+                title={!ready ? unavailable || submitHint || (text.trim() ? '请先检查当前连接和模型' : '请输入消息') : '发送消息'}
                 onClick={submit}
               >
                 发送
@@ -163,7 +175,7 @@ export function HomeComposer({
               </button>
             </div>
           </div>
-          <ComposerShortcutHint {...shortcutHint} notice={submitHint} />
+          <ComposerShortcutHint {...shortcutHint} notice={unavailable || submitHint || (!text.trim() ? '输入消息后即可发送' : '')} />
         </div>
 
         {!projectLocked && quickCards.length > 0 && (
