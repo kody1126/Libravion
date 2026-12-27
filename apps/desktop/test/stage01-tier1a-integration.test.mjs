@@ -61,6 +61,22 @@ function deferred() {
   return { promise, resolve, reject }
 }
 
+// The button dispatches a void callback. React act() alone cannot wait for
+// Web Crypto to finish and the host to receive the disclosure.
+async function submitDisclosure(button, submitted) {
+  assert.ok(button)
+  assert.equal(button.props.disabled, false)
+  await act(async () => {
+    button.props.onClick()
+    const timer = setTimeout(() => submitted.reject(new Error('Disclosure never reached the host')), 5000)
+    try {
+      await submitted.promise
+    } finally {
+      clearTimeout(timer)
+    }
+  })
+}
+
 async function flush() {
   await act(async () => {
     await Promise.resolve()
@@ -86,6 +102,7 @@ test('parseTier1aHostSnapshot validates exact 11 fields and rejects drift', () =
 })
 
 test('F-03: Tier1aHostSurface submits real contentSha256 without pin/summary digests and clarifies offline boundary', async () => {
+  const submitted = deferred()
   let receivedPayload = null
   let receivedProjectId = null
   const port = {
@@ -93,6 +110,7 @@ test('F-03: Tier1aHostSurface submits real contentSha256 without pin/summary dig
     recordDisclosure: async (acceptance, projectId) => {
       receivedPayload = acceptance
       receivedProjectId = projectId
+      submitted.resolve()
       return snapshot({ disclosureAccepted: true })
     },
     recoverReboot: async () => ({ recoveredCount: 0, snapshot: snapshot() }),
@@ -122,10 +140,7 @@ test('F-03: Tier1aHostSurface submits real contentSha256 without pin/summary dig
   })
 
   const acceptBtn = renderer.root.findAllByType('button').find(b => textOf(b.children).includes('接受披露'))
-  assert.ok(acceptBtn)
-  await act(async () => {
-    await acceptBtn.props.onClick()
-  })
+  await submitDisclosure(acceptBtn, submitted)
 
   assert.equal(receivedProjectId, 7)
   assert.deepEqual(
@@ -177,11 +192,15 @@ test('F-04: delayed refresh from old project never overwrites new project state'
 })
 
 test('F-04: delayed accept and recover responses (success & error) from old project are discarded', async () => {
+  const submitted = deferred()
   const acceptP1 = deferred()
   const recoverP1 = deferred()
   const port = {
     status: async () => snapshot({ boundProjectId: 2, boundVolumeUuid: 'VOL-TWO', boundInode: 222 }),
-    recordDisclosure: async () => acceptP1.promise,
+    recordDisclosure: async (_acceptance, projectId) => {
+      submitted.resolve(projectId)
+      return acceptP1.promise
+    },
     recoverReboot: async () => recoverP1.promise,
   }
 
@@ -209,9 +228,8 @@ test('F-04: delayed accept and recover responses (success & error) from old proj
     checkbox.props.onChange({ target: { checked: true } })
   })
   const acceptBtn = renderer.root.findAllByType('button').find(b => textOf(b.children).includes('接受披露'))
-  await act(async () => {
-    void acceptBtn.props.onClick()
-  })
+  await submitDisclosure(acceptBtn, submitted)
+  assert.equal(await submitted.promise, 1)
 
   await act(async () => {
     renderer.update(
