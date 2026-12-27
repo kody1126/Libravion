@@ -393,8 +393,7 @@ final class Shot: NSObject, WKNavigationDelegate {
             afterWatch()
             return
         }
-        webView.evaluateJavaScript(watchScript) { [weak self] _, _ in
-            guard let self else { return }
+        webView.evaluateJavaScript(watchScript) { _, _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) { afterWatch() }
         }
     }
@@ -417,7 +416,7 @@ final class Shot: NSObject, WKNavigationDelegate {
             guard let self else { return }
             self.capture()
         }
-        let readWatch = { next in
+        let readWatch: (@escaping () -> Void) -> Void = { next in
             guard !self.watchScript.isEmpty else { next(); return }
             let read = "(() => { const value = window.__lvWatch; return value === undefined ? '' : JSON.stringify(value) })()"
             self.webView.evaluateJavaScript(read) { result, _ in
@@ -425,7 +424,7 @@ final class Shot: NSObject, WKNavigationDelegate {
                 next()
             }
         }
-        let readLag = { next in
+        let readLag: (@escaping () -> Void) -> Void = { next in
             guard self.lagProbe else { next(); return }
             self.webView.evaluateJavaScript(lagReadScript) { result, _ in
                 self.lagResult = (result as? String) ?? ""
