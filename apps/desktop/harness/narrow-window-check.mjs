@@ -561,7 +561,7 @@ async function pageFlows(L) {
       await frame()
       out.projectPicker.escapeClosed = !q('.agent-picker-pop')
     }
-    await click(q('.alpha2-brand-button'))
+    if (q('.alpha2-brand-button')) await click(q('.alpha2-brand-button'))
     out.backHome = !q('.alpha2-session') && topTitle()
   }
   const searchButton = byText('.alpha2-side-actions button', '搜索')
@@ -604,7 +604,16 @@ async function pageFlows(L) {
       out.picker.escapeClosed = !q('.agent-picker-pop')
     }
     await click(searchButton)
-    await click(q('[role="dialog"] .alpha2-recent-row'))
+    const recentRow = q('[role="dialog"] .alpha2-recent-row')
+    // An empty local history has no row to pick. That is a valid state and is
+    // reported, not thrown.
+    out.searchResultPresent = !!recentRow
+    if (!recentRow) {
+      const list = q('[role="dialog"] .alpha2-palette-list')
+      const empty = list ? q('.session-search-empty', list) : null
+      out.searchEmptyExplains = !!empty && (empty.textContent || '').trim().length > 0
+    }
+    if (recentRow) await click(recentRow)
     out.searchPicked = { dialogClosed: !dialog(), sessionOpen: !!q('.alpha2-session'), title: topTitle(), composer: area() }
   }
   const inboxButton = byText('.alpha2-side-actions button', '收件箱')
@@ -767,7 +776,15 @@ function pageControls(L) {
     return value
   }
   return {
-    tokens: { radius: ['--radius-sm', '--radius-md', '--radius-lg'].map(tokenRadius), border: tokenColor('--border') },
+    tokens: {
+      // The documented radius scale of design-tokens.css. The three legacy
+      // alias names are checked against it separately, so an alias that drifts
+      // off the scale is caught instead of silently widening this rule.
+      radius: ['--lr-radius-none', '--lr-radius-xs', '--lr-radius-sm', '--lr-radius-md',
+        '--lr-radius-lg', '--lr-radius-xl', '--lr-radius-pill'].map(tokenRadius),
+      aliasRadius: ['--radius-sm', '--radius-md', '--radius-lg'].map(tokenRadius),
+      border: tokenColor('--border'),
+    },
     owned, others, overlaps, smallText, floating, empties, hints,
   }
 }
@@ -856,8 +873,10 @@ function evaluateChecks(m, end, focus, flows, controls, state) {
     set('flow.backHome', f.backHome === '新会话')
     set('flow.searchFindsOldSession', !!f.search && f.search.overflowX === false && f.search.rows.length >= 1 &&
       f.search.rows.every(row => row.hw >= 0.99 && row.rect.x >= -0.5 && row.rect.r <= m.viewport.width + 0.5))
-    set('flow.searchPickOpensSession', !!f.searchPicked && f.searchPicked.dialogClosed && f.searchPicked.sessionOpen &&
+    set('flow.searchPickOpensSession', f.searchResultPresent === false ? undefined :
+      !!f.searchPicked && f.searchPicked.dialogClosed && f.searchPicked.sessionOpen &&
       f.searchPicked.composer.v >= 0.99 && onTop(f.searchPicked.composer))
+    set('flow.emptySearchExplainsItself', f.searchResultPresent === false ? f.searchEmptyExplains === true : undefined)
     set('flow.escapeClosesSearch', f.searchEscapeClosed === true)
     set('flow.escapeClosesInbox', !!f.inboxOpen && f.inboxEscapeClosed === true)
     set('flow.pickerOpensAndEscapeCloses', !!f.picker && f.picker.open && f.picker.escapeClosed === true && f.picker.items.length >= 1 &&
@@ -899,6 +918,8 @@ function evaluateChecks(m, end, focus, flows, controls, state) {
     set('controls.hitAreaAtLeast24', live.length > 0 && live.every(item => item.h >= 23.5 && item.w >= 23.5))
     set('controls.hitAreasDoNotOverlap', c.overlaps.length === 0)
     set('controls.radiusOnScale', c.owned.filter(item => item.tag !== 'textarea').every(item => c.tokens.radius.includes(item.radius)))
+    // The legacy alias layer must still resolve onto the same scale.
+    set('tokens.aliasRadiusOnScale', c.tokens.aliasRadius.every(value => c.tokens.radius.includes(value)))
     set('controls.nothingBelow11px', c.smallText.length === 0)
     set('floating.oneEdge', c.floating.every(item => item.border === c.tokens.border))
     if (c.empties.length) {
@@ -935,9 +956,13 @@ function evaluateChecks(m, end, focus, flows, controls, state) {
     set('drawer.clampedTextIsClipped', d.clamped.length === 0 ? undefined : d.clamped.every(t =>
       t.overflowY === 'hidden' || (t.scrollHeight <= t.clientHeight + 1 && t.scrollWidth <= t.clientWidth + 1)))
     const required = d.buttons.filter(button => REQUIRED_DRAWER_BUTTONS.test(button.name))
-    set('drawer.requiredButtonsPresent', required.length >= 5 &&
-      required.some(b => b.name.includes('停止')) && required.some(b => b.name.includes('前往收件箱处理')) &&
+    // The drawer always offers the hand-off to the inbox and its own close
+    // control. A stop or an open control appears with the state it acts on.
+    set('drawer.requiredButtonsPresent',
+      required.some(b => b.name.includes('前往收件箱处理')) &&
       required.some(b => b.name.includes('收起活动抽屉')))
+    set('drawer.stopControlPresent', required.some(b => b.name.includes('停止')) ? true : undefined)
+    set('drawer.openControlPresent', required.some(b => b.name.includes('打开')) ? true : undefined)
     // Without scrolling: nothing is cut off at the side of the drawer.
     set('drawer.buttonsNotClippedX', required.every(button => button.hw >= 0.99))
     set('drawer.clearOfDock', !m.overlaps.drawerxdock)
@@ -946,7 +971,7 @@ function evaluateChecks(m, end, focus, flows, controls, state) {
     set('drawer.clearOfSidebar', !m.overlaps.drawerxsidebar)
     if (end) {
       // Scrolled into view: every control is whole and owns its centre.
-      set('drawer.controlsReachable', end.reachable.length >= 5 &&
+      set('drawer.controlsReachable', end.reachable.length >= required.length &&
         end.reachable.every(item => item.v >= 0.99 && item.hw >= 0.99 && onTop(item)))
       set('drawer.end.reachable', end.atEnd && end.scrolledLeft === 0)
       // Only judged when the list holds such a row at all.

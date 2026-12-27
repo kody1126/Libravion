@@ -145,6 +145,8 @@ const probeCode = `(() => {
     dockLabelWidth: paintedLabels.length ? Math.round(Math.max(...paintedLabels.map(item => item.w))) : 0,
     leakedTerms: terms.filter(term => text.includes(term)),
     headline: document.querySelector('.alpha2-home-head h1')?.textContent?.trim() || null,
+    entryTitle: document.querySelector('.alpha2 .entry-inner h1')?.textContent?.trim() || null,
+    composer: !!document.querySelector('#home-agent'),
   }
 })()`
 
@@ -200,13 +202,27 @@ try {
       let ready = false
       for (let i = 0; i < 80; i++) {
         try {
-          if (await evalJson("Boolean(document.querySelector('#home-agent'))")) { ready = true; break }
+          // The shell is ready when the workspace root is mounted. The
+          // composer is a separate question: the home shows the entry
+          // surface until an Agent is connected.
+          if (await evalJson("Boolean(document.querySelector('.alpha2'))")) { ready = true; break }
         } catch (err) {
           // The document may still be swapping; keep waiting for the shell.
         }
         await sleep(150)
       }
-      if (!ready) throw new Error('App did not hydrate at ' + width + 'x' + height)
+      if (!ready) {
+        // Report why the shell did not come up instead of a bare timeout.
+        let detail = ''
+        try {
+          detail = await evalJson("(document.body.innerText || '').slice(0, 400)")
+        } catch (err) {
+          detail = 'body unreadable: ' + String(err)
+        }
+        throw new Error('App did not hydrate at ' + width + 'x' + height +
+          ' · consoleErrors=' + JSON.stringify(report.consoleErrors.slice(0, 5)) +
+          ' · body=' + JSON.stringify(detail))
+      }
       await sleep(350)
       const probe = await evalJson(probeCode)
       const { data } = await send('Page.captureScreenshot', { format: 'png' })

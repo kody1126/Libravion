@@ -578,6 +578,12 @@
 .control-chip.is-disabled { opacity: 0.55; cursor: default; }
 
 .control-link {
+  /* A link that carries an action keeps a 24px target, like every other
+     control in the shell. */
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
   color: var(--lr-text-link);
   font-size: 11.5px;
   font-weight: 500;
@@ -2217,6 +2223,12 @@
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* Hit area: every control in the shell keeps at least a 24 x 24 target.
+   A component that needs a different box says so in its own rule. */
+.alpha2 button {
+  min-height: 24px;
 }
 
 /* Focus stays visible on every control the pointer can reach. */

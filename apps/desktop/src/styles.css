@@ -27,7 +27,7 @@ button, input, textarea, select { font:inherit; color:inherit; background:none; 
 button, .picker, .tags, .between, .section-title, .actions, form, .activity, .agent-line {
   display:flex; align-items:center; gap:8px;
 }
-button { cursor:pointer; color:var(--sub); text-align:left; border-radius:5px }
+button { cursor:pointer; color:var(--sub); text-align:left; border-radius:var(--lr-radius-sm) }
 button:hover { color:var(--ink); background-color:var(--hover) }
 button:disabled { opacity:.5; cursor:default }
 :focus-visible, .picker:focus-within { outline:2px solid var(--focus); outline-offset:2px }
@@ -60,7 +60,7 @@ h3 { margin:19px 8px 6px; color:var(--muted); font-size:12px; letter-spacing:.04
 .stack > *, .tabs button span:not(.mark) { text-overflow:ellipsis; overflow:hidden; white-space:nowrap }
 .panel,.outline,.picker { border:1px solid var(--line); background:var(--panel) }
 .panel { border-radius:8px; overflow:hidden }
-.outline,.picker,.primary { min-height:30px; padding:4px 12px; white-space:nowrap; border-radius:5px; border-color:var(--border) }
+.outline,.picker,.primary { min-height:30px; padding:4px 12px; white-space:nowrap; border-radius:var(--lr-radius-sm); border-color:var(--border) }
 .outline { color:var(--ink) }
 .primary { color:var(--lr-text-on-brand); background:var(--accent); font-weight:600; justify-content:center }
 /* The hover fill darkens to the active step: the brighter hover step drops the label under 4.5:1. */

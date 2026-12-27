@@ -24,6 +24,8 @@ import { isPreviewHostAgent } from '../src/agentCapability'
 import '../src/design-tokens.css'
 import '../src/styles.css'
 import '../src/alpha2-narrow-window.css'
+import '../src/workbench.css'
+import '../src/patterns.css'
 import {
   Alpha2App,
   type Alpha2AppProps,
