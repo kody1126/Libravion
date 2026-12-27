@@ -31,6 +31,19 @@ async fn run(
     .map_err(Value::String)
 }
 
+pub(super) async fn reconnect_lost(app: AppHandle) -> Reply {
+    // The same update service as every other admission, acquired and held
+    // on the blocking worker even if the webview drops the response.
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = app.state::<Core>();
+        app.state::<native_preview::Host>()
+            .reconnect_lost(&core.updates)
+            .map_err(Value::String)
+    })
+    .await
+    .map_err(|_| json!("重连状态未知，请核对连接"))?
+}
+
 impl ProviderDriver for Acp {
     type Command = Command;
     async fn execute(app: AppHandle, command: Command, events: Option<Stream>) -> Reply {

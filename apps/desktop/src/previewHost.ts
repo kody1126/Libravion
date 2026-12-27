@@ -380,19 +380,36 @@ export function usePreviewHost(
     }
   }, [commit])
 
-  // Idle polling only observes. It never mutates and never re-sends.
+  // Observation is available during updates. A separate request can only
+  // recover host-confirmed idle exits, never resume a session or replay a turn.
   useEffect(() => {
     if (loading) return
+    let disposed = false
+    let recovering = false
     const timer = window.setInterval(() => {
-      if (busyRef.current) return
+      if (disposed || busyRef.current || recovering) return
       const token = ++generation.current
+      const current = () => !disposed && !busyRef.current && token === generation.current
       void previewIpc({ op: 'status' })
-        .then(next => {
-          if (!busyRef.current && token === generation.current) commit(next)
+        .then(async next => {
+          if (!current() || !isPreviewSnapshot(next)) return
+          commit(next)
+          if (next.reconnectPending !== true || next.closed || next.noProviderMode ||
+              next.storeError || pending.current.size || !current()) return
+          recovering = true
+          try {
+            const recovered = await provider.reconnectLost<PreviewSnapshot>()
+            if (current()) commit(recovered)
+          } finally {
+            recovering = false
+          }
         })
         .catch(() => {})
     }, 3000)
-    return () => window.clearInterval(timer)
+    return () => {
+      disposed = true
+      window.clearInterval(timer)
+    }
   }, [loading, commit])
 
   return { snapshot, loading, busy, error, stream, canCancel: () => cancelAvailable.current,

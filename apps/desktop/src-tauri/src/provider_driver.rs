@@ -82,6 +82,7 @@ enum Operation {
         request: agent_account::Request,
     },
     Status {},
+    ReconnectLost {},
     AutoStart {},
     Connect {},
     Disconnect {
@@ -165,6 +166,7 @@ enum Recovery {
 
 enum Route {
     Access,
+    ReconnectLost,
     Auth(agent_auth::Request),
     Codex(codex::Command),
     Acp(Option<Provider>, native_preview::Request),
@@ -222,6 +224,7 @@ impl Request {
                 },
             ) => Route::Codex(Native::Reconcile(runtime_id, session)),
             (None, Op::Status {}) => Route::Acp(None, Acp::Status {}),
+            (None, Op::ReconnectLost {}) => Route::ReconnectLost,
             (None, Op::AutoStart {}) => Route::Acp(None, Acp::AutoStart {}),
             (Some(DeepSeekHarness), Op::WindowsDsh { request }) => Route::WindowsDsh(request),
             (Some(id), op) => {
@@ -344,6 +347,7 @@ impl Route {
                 .await
                 .map_err(Value::String),
             Self::Codex(command) => codex::AppServer::execute(app, command, stream).await,
+            Self::ReconnectLost => acp::reconnect_lost(app).await,
             Self::Acp(_, command) => acp::Acp::execute(app, command, stream).await,
             Self::WindowsDsh(command) => acp::WindowsDsh::execute(app, command, stream).await,
         }

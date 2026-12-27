@@ -5,6 +5,17 @@ fn route(value: Value) -> Option<Route> {
 }
 
 #[test]
+fn observation_and_recovery_are_separate_and_retry_targets_are_host_owned() {
+    let Some(Route::Acp(None, status)) = route(json!({"action":{"op":"status"}})) else { panic!() };
+    assert!(!acp::needs_admission(&status));
+    let recovery = route(json!({"action":{"op":"reconnectLost"}})).unwrap();
+    assert!(matches!(recovery, Route::ReconnectLost));
+    assert!(recovery.stream_owner().is_none());
+    assert!(route(json!({"provider":"deepseek-harness","action":{"op":"reconnectLost"}})).is_none());
+    assert!(route(json!({"action":{"op":"reconnectLost","agent":"dsh"}})).is_none());
+}
+
+#[test]
 fn canonical_product_ids_never_infer_a_transport_or_share_a_login() {
     let names = [
         "codex",

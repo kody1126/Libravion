@@ -1205,6 +1205,12 @@ struct Connection {
     block_reason: Option<String>,
 }
 
+enum ConnectReason<'a> {
+    Manual,
+    Startup,
+    Lost(&'a crate::updates::AgentOperationGuard),
+}
+
 struct Inner {
     book: Book,
     store_error: Option<String>,
@@ -1213,6 +1219,7 @@ struct Inner {
     connecting: BTreeSet<String>,
     auto_start_done: bool,
     auto_reconnect_used: BTreeMap<String, bool>,
+    reconnect_pending: BTreeSet<String>,
     manual_disconnect: BTreeSet<String>,
     last_error: BTreeMap<String, String>,
     closed: bool,
@@ -1332,6 +1339,7 @@ impl Host {
                 connecting: BTreeSet::new(),
                 auto_start_done: false,
                 auto_reconnect_used: BTreeMap::new(),
+                reconnect_pending: BTreeSet::new(),
                 manual_disconnect: BTreeSet::new(),
                 last_error: BTreeMap::new(),
                 closed: false,
@@ -1664,7 +1672,7 @@ impl Host {
         // register a connection into an already-closing window. Once it settles
         // a later close drains the registered connection. Only after all
         // connections and connecting slots are clear do we latch `closed`; every
-        // later connect / autoStart / status reconnect sees that latch.
+        // later connect / autoStart / guarded reconnect sees that latch.
         if !inner.connecting.is_empty() {
             return false;
         }
@@ -1679,6 +1687,7 @@ impl Host {
             }
         }
         inner.closed = true;
+        inner.reconnect_pending.clear();
         true
     }
 
@@ -1716,31 +1725,19 @@ impl Host {
         }
         match request {
             Request::Connect { agent } => {
-                self.connect_agent(agent, true)?;
+                self.connect_agent(agent, ConnectReason::Manual)?;
                 self.snapshot_current()
             }
             Request::AutoStart {} => {
                 self.auto_start();
                 self.snapshot_current()
             }
+            // Bookkeeping for proven exits only. Status has no launch path,
+            // even when the updater is idle. Never spend a retry on a poll.
             Request::Status {} => {
-                // Job active-process counts can drop between the reap check and
-                // the snapshot on Windows. A second pass sees a process that
-                // exited in that window and still honors the UNKNOWN lock.
-                for _ in 0..2 {
-                    let retries = {
-                        let mut inner = self.inner.lock().map_err(|_| "Native Preview 状态已锁定".to_string())?;
-                        if inner.closed {
-                            Vec::new()
-                        } else {
-                            self.detect_lost_connections(&mut inner)
-                        }
-                    };
-                    for agent in retries {
-                        let _ = self.connect_agent(agent, false);
-                    }
-                }
-                self.snapshot_current()
+                let mut inner = self.inner.lock().map_err(|_| "Native Preview 状态已锁定".to_string())?;
+                self.detect_lost_connections(&mut inner);
+                Ok(self.snapshot(&inner))
             }
             lifecycle @ Request::SessionLifecycle { .. } => self.change_session(lifecycle),
             other => {
@@ -1792,7 +1789,24 @@ impl Host {
         Ok(self.snapshot(&inner))
     }
 
-    fn connect_agent(&self, agent: PreviewAgent, manual: bool) -> Result<(), String> {
+    /// Separate from status and cancellation. Never trust the client to select
+    /// a retry target. A denied admission leaves the one-shot budget intact.
+    pub(crate) fn reconnect_lost(&self, updates: &std::sync::Arc<crate::updates::Service>) -> Result<Value, String> {
+        let guard = updates.begin_agent_operation()?;
+        let pending = {
+            let inner = self.inner.lock().map_err(|_| "Native Preview 状态已锁定".to_string())?;
+            inner.reconnect_pending.iter().filter_map(|k| PreviewAgent::from_key(k)).collect::<Vec<_>>()
+        };
+        for agent in pending {
+            // Errors are captured in the agent snapshot. Other clients may
+            // have connected, disconnected or closed before this reservation.
+            let _ = self.connect_agent(agent, ConnectReason::Lost(&guard));
+        }
+        self.snapshot_current()
+    }
+
+    fn connect_agent(&self, agent: PreviewAgent, reason: ConnectReason<'_>) -> Result<(), String> {
+        let manual = matches!(reason, ConnectReason::Manual);
         let key = agent.key().to_string();
         {
             let mut inner = self.inner.lock().map_err(|_| "Native Preview 状态已锁定".to_string())?;
@@ -1813,9 +1827,31 @@ impl Host {
             if let Some(error) = &inner.store_error {
                 return Err(format!("本地 Preview 记录不可用，已保留原文件：{error}"));
             }
-            if manual {
-                inner.manual_disconnect.remove(&key);
-                inner.auto_reconnect_used.insert(key.clone(), false);
+            match reason {
+                ConnectReason::Manual => {
+                    inner.reconnect_pending.remove(&key);
+                    inner.manual_disconnect.remove(&key);
+                    inner.auto_reconnect_used.insert(key.clone(), false);
+                }
+                ConnectReason::Startup => {
+                    if inner.reconnect_pending.contains(&key) || inner.manual_disconnect.contains(&key) {
+                        return Err("已跳过自动初始化".into());
+                    }
+                }
+                ConnectReason::Lost(_guard) => {
+                    if !inner.reconnect_pending.remove(&key) {
+                        return Err("没有可重连的退出记录".into());
+                    }
+                    if inner.manual_disconnect.contains(&key)
+                        || inner.auto_reconnect_used.get(&key) == Some(&true)
+                        || inner.book.sessions.iter().any(|s| s.agent == key && session_locked(s))
+                        || self.active.lock().map(|slot| slot.is_some()).unwrap_or(true)
+                    {
+                        inner.last_error.insert(key, "连接状态已改变，未自动重连。".into());
+                        return Err("未获得自动重连许可".into());
+                    }
+                    inner.auto_reconnect_used.insert(key.clone(), true);
+                }
             }
             inner.connecting.insert(key.clone());
             inner.last_error.remove(&key);
@@ -2092,12 +2128,12 @@ impl Host {
             std::thread::scope(|scope| {
                 for agent in targets {
                     scope.spawn(move || {
-                        let _ = self.connect_agent(agent, false);
+                        let _ = self.connect_agent(agent, ConnectReason::Startup);
                     });
                 }
             });
         } else if let Some(agent) = targets.first().copied() {
-            let _ = self.connect_agent(agent, false);
+            let _ = self.connect_agent(agent, ConnectReason::Startup);
         }
     }
 
@@ -2105,12 +2141,11 @@ impl Host {
     /// turn and no active prompt is eligible for ONE automatic reconnect. The
     /// old client is dropped first; nothing is resent and sessions stay closed
     /// until the human explicitly resumes them.
-    fn detect_lost_connections(&self, inner: &mut Inner) -> Vec<PreviewAgent> {
+    fn detect_lost_connections(&self, inner: &mut Inner) {
         if inner.closed {
-            return Vec::new();
+            return;
         }
         let keys: Vec<String> = inner.connections.keys().cloned().collect();
-        let mut retries = Vec::new();
         for key in keys {
             let active = match inner.connections.get(&key) {
                 Some(conn) => conn.job.active(),
@@ -2122,14 +2157,14 @@ impl Host {
                         conn.client.shutdown();
                         let _ = stop_job(&conn.job);
                     }
-                    let Some(agent) = PreviewAgent::from_key(&key) else { continue };
+                    if PreviewAgent::from_key(&key).is_none() { continue; }
                     let locked = inner.book.sessions.iter().any(|s| s.agent == key && session_locked(s));
                     let active_turn = self.active.lock().map(|slot| slot.is_some()).unwrap_or(true);
                     let manual = inner.manual_disconnect.contains(&key);
                     let used = inner.auto_reconnect_used.get(&key).copied().unwrap_or(false);
                     if !locked && !active_turn && !manual && !used {
-                        inner.auto_reconnect_used.insert(key.clone(), true);
-                        retries.push(agent);
+                        inner.reconnect_pending.insert(key.clone());
+                        inner.last_error.insert(key, "本地进程已退出，等待重连许可。".into());
                     } else {
                         let reason = if locked {
                             "ACP 本地进程已退出，但存在未决轮次（UNKNOWN 锁）；不自动重连，请人工恢复并只读核对。"
@@ -2153,11 +2188,15 @@ impl Host {
                 }
             }
         }
-        retries
     }
 
     fn disconnect(&self, inner: &mut Inner, agent: PreviewAgent) -> Result<(), String> {
         let key = agent.key();
+        if inner.reconnect_pending.remove(key) {
+            inner.manual_disconnect.insert(key.to_string());
+            inner.last_error.remove(key);
+            return Ok(());
+        }
         let mut conn = inner.connections.remove(key).ok_or("该 Agent 尚未连接 Preview")?;
         conn.client.shutdown();
         if !stop_job(&conn.job) {
@@ -3338,6 +3377,8 @@ impl Host {
             "schema": PREVIEW_SCHEMA,
             "mode": "persistent-preview",
             "autoStartDone": inner.auto_start_done,
+            "reconnectPending": !inner.reconnect_pending.is_empty() && !inner.closed
+                && inner.store_error.is_none() && !self.is_no_provider_mode(),
             "closed": inner.closed,
             "noProviderMode": self.is_no_provider_mode(),
             "providerStarts": crate::provider_stats::start_counts(),

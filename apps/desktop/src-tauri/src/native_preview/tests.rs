@@ -640,8 +640,70 @@ fn auto_start_failure_of_one_agent_does_not_block_the_other() {
 }
 
 #[test]
+fn status_cannot_start_a_process_while_the_updater_owns_admission() {
+    let h = host_for("status-updater-hold", "normal");
+    let updates = crate::updates::test_service();
+    let live = ok(&h, json!({"op":"connect","agent":"dsh"}));
+    let attempts = live["agents"]["dsh"]["startAttempts"].clone();
+    assert_eq!(attempts, 1);
+    h.inner.lock().unwrap().connections["dsh"].job.terminate().unwrap();
+    let hold = updates.acquire_update_hold().unwrap();
+    let mut observed_dead = false;
+    for _ in 0..200 {
+        let view = h.handle_ipc(Request::Status {}, |_| panic!("unexpected stream")).unwrap();
+        assert_eq!(view["agents"]["dsh"]["startAttempts"], attempts, "poll must not launch");
+        if view["agents"]["dsh"]["connected"] == false {
+            observed_dead = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(observed_dead, "fixture did not exit");
+    for _ in 0..3 {
+        assert!(h.reconnect_lost(&updates).is_err());
+        let s = ok(&h, json!({"op":"status"}));
+        assert_eq!(s["reconnectPending"], true);
+        assert_eq!(s["agents"]["dsh"]["startAttempts"], attempts);
+        assert_eq!(s["agents"]["dsh"]["autoReconnectUsed"], false);
+    }
+    drop(hold);
+    // Observation stays passive even after admission reopens.
+    let s = ok(&h, json!({"op":"status"}));
+    assert_eq!(s["agents"]["dsh"]["startAttempts"], attempts);
+    let s = h.reconnect_lost(&updates).unwrap();
+    assert_eq!(s["reconnectPending"], false);
+    assert_eq!(s["agents"]["dsh"]["startAttempts"], 2);
+    assert_eq!(s["agents"]["dsh"]["connected"], true);
+    let s = h.reconnect_lost(&updates).unwrap();
+    assert_eq!(s["agents"]["dsh"]["startAttempts"], 2);
+    assert!(h.close());
+}
+
+#[test]
+fn pending_recovery_cannot_override_disconnect_or_shutdown() {
+    let updates = crate::updates::test_service();
+    for closing in [false, true] {
+        let h = host_for("lost-veto", "normal");
+        ok(&h, json!({"op":"connect","agent":"dsh"}));
+        h.inner.lock().unwrap().connections["dsh"].job.terminate().unwrap();
+        assert_eq!(wait_until_disconnected(&h, "dsh")["reconnectPending"], true);
+        if closing {
+            assert!(h.close());
+        } else {
+            ok(&h, json!({"op":"disconnect","agent":"dsh"}));
+        }
+        let s = h.reconnect_lost(&updates).unwrap();
+        assert_eq!(s["reconnectPending"], false);
+        assert_eq!(s["agents"]["dsh"]["startAttempts"], 1);
+        assert_eq!(s["agents"]["dsh"]["connected"], false);
+        assert_eq!(s["agents"]["dsh"]["autoReconnectUsed"], false);
+    }
+}
+
+#[test]
 fn confirmed_idle_exit_gets_one_limited_reconnect_and_no_resend() {
     let root = temp_root("auto-reconnect");
+    let updates = crate::updates::test_service();
     let h = host_at(&root, "normal");
     let s = ok(&h, json!({"op":"autoStart"}));
     let first_rt = s["agents"]["dsh"]["runtime"].as_str().unwrap().to_string();
@@ -655,6 +717,9 @@ fn confirmed_idle_exit_gets_one_limited_reconnect_and_no_resend() {
     let mut s = json!(null);
     for _ in 0..100 {
         s = ok(&h, json!({"op":"status"}));
+        if s["reconnectPending"] == true {
+            s = h.reconnect_lost(&updates).unwrap();
+        }
         if s["agents"]["dsh"]["connected"] == true
             && s["agents"]["dsh"]["runtime"].as_str() != Some(first_rt.as_str())
         {
@@ -704,6 +769,10 @@ fn unknown_turn_survives_manual_reconnect_without_locking_new_session() {
     assert!(s["agents"]["dsh"]["lastError"].as_str().unwrap().contains("未决轮次"));
     let s = ok(&h, json!({"op":"status"}));
     assert_eq!(s["agents"]["dsh"]["connected"], false, "locked loss must never auto reconnect");
+    assert_eq!(s["reconnectPending"], false);
+    let maintained = h.reconnect_lost(&crate::updates::test_service()).unwrap();
+    assert_eq!(maintained["agents"]["dsh"]["connected"], false);
+    assert_eq!(maintained["agents"]["dsh"]["startAttempts"], s["agents"]["dsh"]["startAttempts"]);
     let s = ok(&h, json!({"op":"connect","agent":"dsh"}));
     assert_eq!(s["agents"]["dsh"]["connected"], true);
     assert_eq!(s["sessions"][0]["locked"], true);

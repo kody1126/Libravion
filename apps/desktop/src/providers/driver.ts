@@ -45,6 +45,7 @@ function stream<R, E>(provider: AccountAgentId | null, action: Action, receive: 
 export const provider = {
   access: () => request<{ noProvider?: boolean }>(null, { op: 'access' }),
   authStatus: () => request<unknown>(null, { op: 'authStatus' }),
+  reconnectLost: <T>() => request<T>(null, { op: 'reconnectLost' }),
   authenticate: (id: AccountAgentId, op: AuthOp) => request<unknown>(id, { op }),
   codex: {
     discover: () => request<Adapter>('codex', { op: 'discover' }),

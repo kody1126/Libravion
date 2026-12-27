@@ -112,6 +112,7 @@ export type PreviewSnapshot = {
   schema: number
   mode: string
   autoStartDone?: boolean
+  reconnectPending?: boolean
   closed?: boolean
   noProviderMode?: boolean
   providerStarts?: ProviderStartCounts
