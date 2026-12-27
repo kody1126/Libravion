@@ -1,16 +1,16 @@
 {
- "schema": "libravion.merge-compatibility.v3",
+ "schema": "libravion.merge-compatibility.v4",
  "purpose": "Verify that this branch and the Kody branch work together, in an independent worktree, without touching either branch.",
  "inputs": {
   "mine": "minimax/meridian-visual-adaptation-001",
-  "mineHead": "759d39c234f751c4453132960dab45a4d7b86376",
+  "mineHead": "0cf6be559977624af84bb49eaccdc992b202640a",
   "kody": "kody1126/Libravion:collab/macos-personal-delivery-001",
   "kodyHead": "1f0def67a4bcb18a814612e4665c9c057e0e041d"
  },
  "merge": {
   "tool": "git merge --no-commit --no-ff <kody head> inside a detached worktree",
-  "mergeTree": "b93b69d3879bbe190bd786e31c89a6031e145695",
-  "mergeCommit": "9f25e3fbd05be3486258e9cb5cb575dad22bdd66",
+  "mergeTree": "a13fb133d17e1b8b380c48146e039819dabfe366",
+  "mergeCommit": "5e6a3058bfc2fad75499f9ee3bc0e695cce94f2e",
   "conflicts": 1,
   "conflictingFiles": [
    "apps/desktop/src/ProjectGitPanel.tsx"
@@ -31,8 +31,8 @@
  "verification": {
   "method": "Detached worktrees outside the working tree, each with the repository own node_modules by symlink. Neither branch is checked out or rewritten in place.",
   "mineAlone": {
-   "tests": 584,
-   "pass": 584,
+   "tests": 588,
+   "pass": 588,
    "fail": 0,
    "typecheck": "pass",
    "build": "pass"
@@ -44,14 +44,14 @@
    "typecheck": "pass"
   },
   "merged": {
-   "tests": 622,
-   "pass": 622,
+   "tests": 626,
+   "pass": 626,
    "fail": 0,
    "typecheck": "pass",
    "build": "pass"
   },
-  "reading": "622 = this branch 584 plus the 38 tests Kody added on his branch. Every test on both sides passes on the merged tree; no test was skipped, removed or weakened.",
-  "verifiedAt": "759d39c234f751c4453132960dab45a4d7b86376, the head of this round."
+  "reading": "626 = this branch 588 plus the 38 tests Kody added on his branch. Every test on both sides passes on the merged tree; no test was skipped, removed or weakened.",
+  "verifiedAt": "0cf6be559977624af84bb49eaccdc992b202640a, the head of this round."
  },
  "reproduce": [
   "git fetch --quiet https://github.com/kody1126/Libravion.git collab/macos-personal-delivery-001",
