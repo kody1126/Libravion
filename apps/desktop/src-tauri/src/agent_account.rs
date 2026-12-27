@@ -175,6 +175,30 @@ fn bucket_has_data(bucket: &Value) -> bool {
 /// wins when the backend sends it; otherwise the single backward-compatible
 /// bucket is used. The upsell banner, the account id and the reset-credit rows
 /// are not projected.
+/// Shared by the account view and the final native send gate. Optional
+/// signals may be absent, but malformed values cannot prove a safe balance.
+pub(crate) fn spend_control(read: &Value) -> Result<bool, &'static str> {
+    let mut reached = false;
+    let mut malformed = false;
+    let mut observe = |bucket: &Value| {
+        if bucket.is_null() { return }
+        if !bucket.is_object() { malformed = true; return }
+        match &bucket["spendControlReached"] {
+            Value::Bool(true) => reached = true,
+            Value::Null | Value::Bool(false) => {}
+            _ => malformed = true,
+        }
+    };
+    observe(read);
+    observe(&read["rateLimits"]);
+    if let Some(by_id) = read["rateLimitsByLimitId"].as_object() {
+        for bucket in by_id.values() { observe(bucket) }
+    } else if !read["rateLimitsByLimitId"].is_null() {
+        malformed = true;
+    }
+    if reached { Ok(true) } else if malformed { Err("无法确认账户消费上限") } else { Ok(false) }
+}
+
 fn project_quota(read: &Value) -> Value {
     let mut buckets: Vec<Value> = Vec::new();
     if let Some(by_id) = read["rateLimitsByLimitId"].as_object() {
@@ -195,12 +219,12 @@ fn project_quota(read: &Value) -> Value {
         }
     }
     buckets.sort_by(|a, b| a["limitId"].as_str().cmp(&b["limitId"].as_str()));
-    let ordinary = read["ordinaryUsageAllowed"].as_bool();
+    let cap = spend_control(read);
+    let ordinary = read["ordinaryUsageAllowed"].as_bool().filter(|_| cap.is_ok());
     let reset_credits = unsigned(&read["rateLimitResetCredits"]["availableCount"]);
     // A metered map can omit the default bucket. Its explicit spending cap
     // must still override any positive ordinary-usage signal on the screen.
-    let capped = read["rateLimits"]["spendControlReached"] == true
-        || buckets.iter().any(|bucket| bucket["spendControlReached"] == true);
+    let capped = cap == Ok(true);
     let available = !buckets.is_empty() || ordinary.is_some() || reset_credits.is_some() || capped;
     json!({
         "status": if available { "ok" } else { "notRead" },
@@ -294,7 +318,19 @@ pub(crate) fn identity_failure(read_at: u64, kind: &str) -> Value {
 
 /// Read-only snapshot on the already owned connection. A pending turn or stop
 /// sends nothing. API, cloud and unconfirmed credentials stop after identity.
-pub fn codex_snapshot(pending: bool, read_at: u64, mut call: impl FnMut(&str, Value) -> Read) -> Value {
+#[cfg(any(test, not(target_os = "macos")))]
+pub fn codex_snapshot(pending: bool, read_at: u64, call: impl FnMut(&str, Value) -> Read) -> Value {
+    snapshot_with_binding(pending, read_at, call, |_| {})
+}
+
+/// The native owner can retain the confirmed identity for a subsequent
+/// preflight. It is deliberately excluded from the serialized projection.
+pub(crate) fn snapshot_with_binding(
+    pending: bool,
+    read_at: u64,
+    mut call: impl FnMut(&str, Value) -> Read,
+    bind: impl FnOnce(&Value),
+) -> Value {
     if pending {
         return idle_view("pendingTurn", read_at);
     }
@@ -375,6 +411,7 @@ pub fn codex_snapshot(pending: bool, read_at: u64, mut call: impl FnMut(&str, Va
     }
     match call("account/read", json!({"refreshToken": false})) {
         Ok(after) if same_identity(&read, &after) => {
+            bind(&read);
             view["accountRevision"] = json!(account_revision(&read));
             view
         }
@@ -687,6 +724,25 @@ mod tests {
         let crashed = read("limitsCrash");
         assert_eq!(crashed["quota"]["failure"]["kind"], "transport");
         assert!(!text(&crashed).contains("PRIVATE"));
+    }
+
+    #[test]
+    fn spend_caps_override_positive_signals_even_outside_displayed_buckets() {
+        for mut view in [
+            json!({"spendControlReached":true}),
+            json!({"rateLimits":{"spendControlReached":true}}),
+            json!({"rateLimitsByLimitId":{"ignored":{"spendControlReached":true}}}),
+            json!({"spendControlReached":true, "rateLimitsByLimitId":"invalid"}),
+        ] {
+            view["ordinaryUsageAllowed"] = json!(true);
+            assert_eq!(project_quota(&view)["spendControlReached"], true);
+            assert_eq!(spend_control(&view), Ok(true));
+        }
+        for value in [json!("false"), json!(0), json!({})] {
+            let view = json!({"ordinaryUsageAllowed":true,"rateLimits":{"spendControlReached":value}});
+            assert!(spend_control(&view).is_err());
+            assert_eq!(project_quota(&view)["ordinaryUsageAllowed"], Value::Null);
+        }
     }
 
     #[test]

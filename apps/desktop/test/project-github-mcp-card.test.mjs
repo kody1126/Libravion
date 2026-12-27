@@ -226,13 +226,14 @@ test('a late binding read from the previous project cannot overwrite the switche
   }
 })
 
-test('a host gate rejection is shown and no local Issue list is rendered', async () => {
+test('only known gate codes reach the UI and internal errors cannot leak paths or credentials', async () => {
+  let reason = 'private-synthetic-marker (repository_mismatch)'
   const binding = { projectId: 7, repository: 'acme/demo', readOnlyEnabled: true, updatedAtMs: 1 }
   globalThis.__TAURI_INTERNALS__ = {
     async invoke(command) {
       if (command === 'read_project_github_mcp') return { ...binding }
       if (command === 'github_mcp_call') {
-        throw '目标仓库与项目绑定的 GitHub 仓库不匹配 (repository_mismatch)'
+        throw reason
       }
       throw new Error('unexpected command ' + command)
     },
@@ -245,7 +246,19 @@ test('a host gate rejection is shown and no local Issue list is rendered', async
     await tick()
     await act(async () => { buttonByText(r.root, '查看 Issue 列表').props.onClick() })
     await tick()
-    assert.match(textOf(r.root), /repository_mismatch/)
+    assert.match(textOf(r.root), /目标仓库与项目绑定的仓库不一致/)
+    assert.doesNotMatch(textOf(r.root), /private-synthetic-marker/)
+    for (const [cause, hint] of [
+      [{ code: 'grant_changed', message: 'private-synthetic-marker' }, /授权已变化/],
+      ['cancelled', /已取消/],
+      ['private-synthetic-marker', /未能读取 GitHub 数据/],
+    ]) {
+      reason = cause
+      await act(async () => { buttonByText(r.root, '查看 Issue 列表').props.onClick() })
+      await tick()
+      assert.match(textOf(r.root), hint)
+      assert.doesNotMatch(textOf(r.root), /private-synthetic-marker/)
+    }
     assert.doesNotMatch(textOf(r.root), /本地合成 Issue 列表/)
     assert.equal(buttonByText(r.root, '查看 Issue 列表').props.disabled, false)
   } finally {

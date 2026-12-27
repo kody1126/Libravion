@@ -1,0 +1,121 @@
+use super::*;
+
+fn route(value: Value) -> Option<Route> {
+    serde_json::from_value::<Request>(value).ok()?.route().ok()
+}
+
+#[test]
+fn canonical_product_ids_never_infer_a_transport_or_share_a_login() {
+    let names = [
+        "codex",
+        "deepseek-harness",
+        "antigravity",
+        "minimax-code",
+        "cursor",
+        "grok-build",
+    ];
+    for name in names {
+        let id = serde_json::from_value::<Provider>(json!(name)).unwrap();
+        assert_eq!(json!(id), name);
+        let supported = !matches!(name, "cursor" | "grok-build");
+        assert_eq!(
+            route(json!({"provider":name,"action":{"op":"startLogin"}})).is_some(),
+            supported
+        );
+        assert_eq!(
+            route(json!({"provider":name,"action":{"op":"connect"}})).is_some(),
+            supported
+        );
+    }
+    for alias in ["dsh", "cursor-agent", "grok", "Codex", "agent", "unknown"] {
+        assert!(route(json!({"provider":alias,"action":{"op":"connect"}})).is_none());
+    }
+    for invalid in [
+        json!({"provider":"codex","action":{"op":"connect","path":"/tmp/cli"}}),
+        json!({"provider":"codex","action":{"op":"disconnect"}}),
+        json!({"provider":"codex","action":{"op":"readAccount","request":{"op":"read","refreshToken":true}}}),
+        json!({"provider":"antigravity","action":{"op":"windowsDsh","request":{"op":"status"}}}),
+        json!({"provider":"cursor","action":{"op":"autoStart"}}),
+        json!({"provider":"deepseek-harness","action":{"op":"newInProject","projectId":1,"agent":"dsh"}}),
+        json!({"provider":"codex","action":{"op":"authStatus"}}),
+        json!({"action":{"op":"probe"}}),
+        json!({"action":{"op":"send"}}),
+        json!({"provider":"codex","action":{"op":"cancel","binding":{"kind":"acp","id":"demo","request":"1"}}}),
+    ] {
+        assert!(route(invalid).is_none());
+    }
+}
+
+#[test]
+fn scoped_streams_keep_native_evidence_and_separate_admission_from_stopping() {
+    let open = route(json!({"provider":"codex","action":{"op":"connect"}})).unwrap();
+    assert_eq!(open.stream_owner(), Some(Some(Provider::Codex)));
+    let turn = json!({"runtimeId":"runtime","catalogEpoch":4,"session":1,"model":"fixture",
+        "requestId":"test","prompt":"offline","effort":null});
+    let call = |agent: &str, input: Value| {
+        route(json!({"provider":agent,"action":{"op":"send",
+        "turn":{"kind":"appServer","input":input}}}))
+    };
+    assert!(call("antigravity", turn.clone()).is_none());
+    let mut invalid = turn.clone();
+    invalid["projectId"] = json!(1);
+    assert!(call("codex", invalid).is_none());
+    let Route::Codex(send) = call("codex", turn).unwrap() else {
+        panic!()
+    };
+    assert!(send.needs_admission());
+    let target =
+        json!({"runtimeId":"r","sessionId":1,"requestId":"req","threadId":"t","turnId":"turn"});
+    let Route::Codex(cancel) = route(json!({"provider":"codex","action":{"op":"cancel",
+        "binding":{"kind":"appServer","target":target}}}))
+    .unwrap() else {
+        panic!()
+    };
+    assert!(!cancel.needs_admission());
+    let Route::Acp(_, cancel) = route(json!({"provider":"deepseek-harness",
+        "action":{"op":"cancel","binding":{"kind":"acp","id":"s","request":"req"}}}))
+    .unwrap() else {
+        panic!()
+    };
+    assert!(!acp::needs_admission(&cancel));
+    let active =
+        route(json!({"provider":"deepseek-harness","action":{"op":"resume","id":"s"}})).unwrap();
+    assert_eq!(active.stream_owner(), Some(Some(Provider::DeepSeekHarness)));
+    let Route::Acp(_, command) = active else {
+        panic!()
+    };
+    assert!(acp::needs_admission(&command));
+    let frame =
+        json!({"kind":"stop.unknown","version":1,"runtimeId":"r","seq":132,"turnId":"turn"});
+    assert_eq!(
+        json!(Frame {
+            provider: Provider::Codex,
+            event: frame.clone()
+        }),
+        json!({"provider":"codex","event":frame})
+    );
+}
+
+#[test]
+fn local_lifecycle_keeps_required_nullable_project_and_revision_fields() {
+    let mut request = json!({"provider":"deepseek-harness","action":{"op":"sessionLifecycle","id":"s",
+        "expectedProjectId":null,"projectId":1,"expectedTurns":2,"expectedRevision":3,"action":"move"}});
+    assert!(matches!(
+        route(request.clone()),
+        Some(Route::Acp(
+            _,
+            native_preview::Request::SessionLifecycle {
+                expected_project_id: None,
+                project_id: Some(1),
+                expected_turns: 2,
+                expected_revision: 3,
+                ..
+            }
+        ))
+    ));
+    request["action"]
+        .as_object_mut()
+        .unwrap()
+        .remove("expectedProjectId");
+    assert!(route(request).is_none());
+}

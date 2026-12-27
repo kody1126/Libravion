@@ -697,6 +697,57 @@ fn p5_08_api_env_injection_and_third_party_route_rejected() -> Result<()> {
 }
 
 #[test]
+fn billing_rejects_unbound_or_malformed_workspace_and_cap_signals() -> Result<()> {
+    let identity = policy::AccountIdentity {
+        account_id: Some("workspace-a".into()),
+        user_id: Some("member-a".into()),
+        plan_type: Some("plus".into()),
+        generation: 1,
+    };
+    let initial = json!({"ordinaryUsageAllowed":true,"accountId":"workspace-a"});
+    assert!(policy::validate_rate_limits_response(&initial, &identity, Instant::now()).is_ok());
+    let no_workspace = policy::AccountIdentity { account_id: None, ..identity.clone() };
+    assert!(policy::validate_rate_limits_response(&initial, &no_workspace, Instant::now()).is_err());
+    for (key, value) in [
+        ("accountId", json!(7)), ("accountId", json!("  ")),
+        ("spendControlReached", json!(true)),
+        ("rateLimits", json!({"spendControlReached":"false"})),
+        ("rateLimitsByLimitId", json!({"other":{"spendControlReached":true}})),
+    ] {
+        let mut bad = initial.clone();
+        bad[key] = value;
+        assert!(policy::validate_rate_limits_response(&bad, &identity, Instant::now()).is_err());
+    }
+    assert!(policy::validate_account_response(&json!({"account":{"type":"chatgpt"}}), 1).is_err());
+    Ok(())
+}
+
+#[test]
+fn account_center_binds_identity_before_the_first_message() -> Result<()> {
+    for mode in ["silent-swap", "silent-plan", "logout"] {
+        let sandbox = Sandbox::new();
+        let mut owner = sandbox.approved(mode)?;
+        owner.start()?;
+        let server = owner.server.as_mut().unwrap();
+        let displayed = server.read_account_at(1_700_000_000);
+        assert_eq!(displayed["account"]["status"], "signedIn", "{mode}");
+        assert!(!displayed.to_string().contains("acct-fixture"));
+        assert!(server.chat.as_ref().unwrap().billing_receipt.is_none());
+        // No account/updated was delivered. Both new reads and the fresh
+        // quota agree with each other, but not with the displayed identity.
+        assert!(owner.send("plain", "hi").is_err(), "{mode}");
+        assert_eq!(read(&owner, "SELECT CAST(COUNT(*) AS TEXT) FROM request"), "0");
+    }
+    let sandbox = Sandbox::new();
+    let mut owner = sandbox.approved("normal")?;
+    owner.start()?;
+    let server = owner.server.as_mut().unwrap();
+    assert_eq!(server.read_account_at(1_700_000_000)["account"]["status"], "signedIn");
+    assert_eq!(owner.send("plain", "hi")?, "hello");
+    Ok(())
+}
+
+#[test]
 fn p5_09_account_change_logout_quota_and_synthetic_oauth() -> Result<()> {
     for mode in [
         "quota-false",

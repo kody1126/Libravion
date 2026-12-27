@@ -33,7 +33,7 @@ fake = async (cmd, args) => {
   throw new Error('unexpected invoke ' + cmd)
 }
 let snapshot = emptySnapshot()
-const { DshFixtureDiagnostics } = await loadDesktopModule('/src/DshNativePanel.tsx')
+const { DshFixtureDiagnostics } = await loadDesktopModule('/test/fixtures/DshNativePanel.tsx')
 after(closeComponentServer)
 
 async function settle(ms = 0) { await act(async () => { await new Promise(r => setTimeout(r, ms)) }) }

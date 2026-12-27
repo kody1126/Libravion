@@ -1,4 +1,4 @@
-import type { Preset, Project, Session, Snapshot, WorkbenchProvider } from './workbench.ts'
+import type { Preset, Project, Session, Snapshot, WorkbenchProvider } from '../../src/workbench.ts'
 
 const chat: Preset = {
   code: 'MM', label: '直接对话', name: 'MiniMax', env: 'Native Cloud',

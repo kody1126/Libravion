@@ -1,3 +1,4 @@
+import { transportFixture } from './providerFixture.mjs'
 import { test, after, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { closeComponentServer, loadDesktopModule, textOf, buttonByText, React, TestRenderer, act } from './componentHarness.mjs'
@@ -40,6 +41,7 @@ const previewSnapshot = () => ({
 
 globalThis.__TAURI_INTERNALS__ = {
   async invoke(cmd, args) {
+    ;[cmd, args] = transportFixture(cmd, args)
     commandCalls.push(cmd)
     if (cmd === 'workspace') return { projects: [], sessions: [], resources: [], project: null, session: null, turns: [] }
     if (cmd === 'harness_capabilities') {
@@ -57,7 +59,7 @@ globalThis.__TAURI_INTERNALS__ = {
     }
     if (cmd === 'adapter') { adapterCalls += 1; return { executable: 'C:/fixture/codex.exe', warning: null, blocked: false } }
     if (cmd === 'google_identity_status') return { status: 'offline' }
-    if (cmd === 'gui_test_mode') return { noProvider: true, starts: { codex: 0, dsh: 0, antigravity: 0, agyUsage: 0 } }
+    if (cmd === 'provider_access') return { noProvider: true, starts: { codex: 0, dsh: 0, antigravity: 0, agyUsage: 0 } }
     if (cmd === 'connect') { connectCalls += 1; return { runtimeId: 'rt-should-not-exist', epoch: 1, models: [] } }
     if (cmd === 'disconnect') { disconnectCalls += 1; return null }
     if (cmd === 'send_text') { sendCalls += 1; return null }
@@ -98,7 +100,7 @@ test('Alpha.2 no-provider GUI mode: Codex auto-init is skipped and the host star
     })
   })
   mounted = renderer
-  await waitFor(() => commandCalls.includes('gui_test_mode'), 'Desktop must ask the host for the unified switch')
+  await waitFor(() => commandCalls.includes('provider_access'), 'Desktop must ask the host for the unified switch')
   await tick(80)
   assert.equal(connectCalls, 0, 'Codex must not be auto-initialized in no-provider mode')
   assert.equal(sendCalls, 0)
@@ -161,7 +163,8 @@ for (const mode of ['offline', 'unknown', 'isolated', 'unavailable']) {
     snapshot.sessions.push(session, { ...session, id: 'editable', title: 'History two',
       nativeSessionId: 'native-2', open: true, locked: false, history: [] })
     api.invoke = async (cmd, args) => {
-      if (cmd === 'gui_test_mode') {
+      ;[cmd, args] = transportFixture(cmd, args)
+      if (cmd === 'provider_access') {
         if (mode === 'unknown') throw Error('missing mode')
         return { noProvider: snapshot.noProviderMode }
       }

@@ -1,5 +1,5 @@
-// Thin client + React hook for the persistent multi-agent host
-// (`native_preview_request`).
+import { parseContextUsage, type ContextUsage } from './providers/contextUsage'
+// Session projection for the ACP driver.
 //
 // The host owns the local DeepSeek Harness and Antigravity processes, the
 // session ledger and the safety gates. This module only observes and drives it;
@@ -17,7 +17,7 @@ import {
   type PreviewStreamProgress,
 } from './stateContract.ts'
 import type { PreviewExpectedSelection } from './previewPolicy'
-import { Channel, invoke } from '@tauri-apps/api/core'
+import { provider } from './providers/driver'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   isPreviewSnapshot,
@@ -47,6 +47,7 @@ export type PreviewOperation =
   | { op: 'quota'; agent: PreviewAgent }
 
 export type PreviewStream = {
+  contextUsage?: ContextUsage | null
   agent: PreviewAgent
   runtime: string
   nativeSession: string
@@ -81,9 +82,7 @@ function previewIpc<T = PreviewSnapshot>(
   request: PreviewOperation,
   receive: (frame: PreviewStreamEvent) => void = () => {},
 ): Promise<T> {
-  const events = new Channel<PreviewStreamEvent>()
-  events.onmessage = receive
-  return invoke<T>('native_preview_request', { request, events })
+  return provider.acp<T>(request, receive)
 }
 
 type Pending = Pick<PreviewStream, 'agent' | 'id' | 'request' | 'runtime' | 'nativeSession'> &
@@ -236,6 +235,7 @@ export function usePreviewHost(
               current.request === operation.request
                 ? {
                     ...current,
+                    contextUsage: frame.kind === 'usage' ? parseContextUsage(frame.payload) : current.contextUsage ?? null,
                     text: current.text + (frame.kind === 'delta' && typeof frame.payload === 'string' ? frame.payload : ''),
                     phase: previewStreamPhase(frame.kind),
                     observedStage: previewStreamObservedStage(frame.kind, frame.payload) ?? current.observedStage,

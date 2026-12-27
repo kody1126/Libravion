@@ -186,8 +186,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       assert.deepEqual(params, {type:'chatgpt'})
       respond({type:'chatgpt', loginId:'fixture', authUrl:'https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback'})
       emit({method:'account/login/completed',params:{loginId:'foreign',success:true}})
-      if (mode==='login-success'||mode==='login-rejected')
+      if (mode==='login-success'||mode==='login-rejected') {
+        emit({method:'account/updated',params:{authMode:'chatgpt'}})
         emit({method:'account/login/completed',params:{loginId:'fixture',success:mode==='login-success'}})
+      }
       break
     case 'account/login/cancel':
       assert.equal(params.loginId,'fixture')
@@ -210,12 +212,12 @@ for await (const line of createInterface({ input: process.stdin })) {
       }
       if (macChat) {
         const isApi = mode === 'api-key-account' || (mode === 'logout' && accounts > 2)
-        const changedAcct = mode === 'account-changed' && accounts > 2
+        const changedAcct = ['account-changed', 'silent-swap'].includes(mode) && accounts > 2
         const acctId = changedAcct ? 'acct-fixture-OTHER' : 'acct-fixture-1'
         const userId = changedAcct ? 'user-fixture-OTHER' : 'user-fixture-1'
         const origin = mode === 'third-party-origin' ? 'https://evil.example.test' : 'https://chatgpt.com'
         respond({
-          account: isApi ? { type: 'apiKey' } : { type: 'chatgpt', email: 'fixture@example.invalid', planType: 'plus' },
+          account: isApi ? { type: 'apiKey' } : { type: 'chatgpt', email: 'fixture@example.invalid', planType: mode === 'silent-plan' && accounts > 2 ? 'pro' : 'plus' },
           userId,
           requiresOpenaiAuth: true,
           workspaceRouting: {
@@ -243,7 +245,8 @@ for await (const line of createInterface({ input: process.stdin })) {
           mode === 'deny' ? false :
           (mode === 'exhaust' && resources > 1) ? false : true
         const resp = {
-          accountId: mode === 'account-mismatch' ? 'acct-WRONG' : 'acct-fixture-1',
+          accountId: mode === 'account-mismatch' ? 'acct-WRONG' :
+            mode === 'silent-swap' && accounts > 2 ? 'acct-fixture-OTHER' : 'acct-fixture-1',
           rateLimits: {
             spendControlReached: mode === 'spend-control-reached',
           },

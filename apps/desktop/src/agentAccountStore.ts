@@ -8,6 +8,27 @@ import type { AgentAuthSnapshot, CodexAccountSnapshot } from './agentAccountMode
 
 let snapshot: CodexAccountSnapshot | null = null
 let authSnapshot: AgentAuthSnapshot | null = null
+// Object identity alone cannot detect an invalidation while a first read
+// is pending (both snapshots can be null).
+let codexGeneration = 0
+let retiredAttempt = 0
+export function accountGeneration() { return codexGeneration }
+
+export function invalidateCodexAccount(): void {
+  codexGeneration++
+  if (authSnapshot) {
+    const agents = { ...authSnapshot.agents }
+    const codex = agents.codex
+    if (codex && !['waiting', 'cancelling'].includes(codex.flow.state)) {
+      retiredAttempt = Math.max(retiredAttempt, authSnapshot.codexAttempt ?? 0)
+      delete agents.codex
+    }
+    authSnapshot = { ...authSnapshot, agents, codexReadback: null }
+    for (const listener of [...authListeners]) listener()
+  }
+  commitCodexSnapshot(null)
+}
+
 const listeners = new Set<() => void>()
 const authListeners = new Set<() => void>()
 
@@ -41,6 +62,12 @@ export function subscribeAgentAuth(listener: () => void): () => void {
 export function commitAgentAuth(next: AgentAuthSnapshot | null): void {
   // Status polling may resolve after a newer cancellation or login.
   if (next?.revision != null && authSnapshot?.revision != null && next.revision <= authSnapshot.revision) return
+  if (!next) retiredAttempt = 0
+  if (next && retiredAttempt && (!next.codexAttempt || next.codexAttempt <= retiredAttempt)) {
+    const agents = { ...next.agents }
+    delete agents.codex
+    next = { ...next, agents, codexReadback: null }
+  }
   const readback = next?.codexReadback
   if (readback && readback.connection === 'connected' && readback.account.type === 'chatgpt' &&
       (snapshot === null || (readback.readAt ?? 0) > (snapshot.readAt ?? 0) ||

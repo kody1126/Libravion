@@ -1,3 +1,4 @@
+import { transportFixture } from './providerFixture.mjs'
 // S01-T1 — ACP / Native Preview turn settlement and recovery.
 //
 // These tests drive the real `usePreviewHost` hook through its Tauri boundary.
@@ -76,7 +77,8 @@ function tauriMock(initial) {
   const operations = []
   const sends = []
   globalThis.__TAURI_INTERNALS__ = {
-    invoke(command, { request, events }) {
+    invoke(raw, args) {
+      const [command, { request, events }] = transportFixture(raw, args)
       assert.equal(command, 'native_preview_request')
       operations.push(request)
       if (request.op === 'send') {

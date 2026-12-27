@@ -1,8 +1,9 @@
-import { Channel, invoke } from '@tauri-apps/api/core'
+import { streamingContextUsage } from './providers/contextUsage'
+import { invoke } from '@tauri-apps/api/core'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Check, Pencil, Plus, Trash2 } from 'lucide-react'
 import { ActivityPanel } from './ActivityPanel'
-import { codexAutoConnectBlock, codexAutoReconnectBlock } from './connectionLifecycle'
+import { useAutomaticConnection, useProviderAccess } from './providers/useProviderAccess'
 import { ContinuityPanel } from './ContinuityPanel'
 import { ControlCenterNative, deriveCodexLiveStatus } from './ControlCenterNative'
 import {
@@ -39,14 +40,12 @@ import {
   isLiveChatAdmitted,
   isProfileAdmittedForLive,
   loadWorkspaceBindings,
-  parseHarnessCapabilities,
   parsePathListInput,
   profileLabel,
   removeWorkspaceBinding,
   saveWorkspaceBinding,
   validateWorkspaceBinding,
   type ExecutionProfileId,
-  type HarnessCapabilityState,
   type WorkspaceBindingDraft,
 } from './harness'
 import { WorkspaceIdentityCard } from './HarnessPanels'
@@ -55,7 +54,7 @@ import { Tier1aHostSurface } from './Tier1aHostSurface'
 import { ProjectGithubMcpCard } from './ProjectGithubMcpCard'
 import { ProjectWorkspaceContextCard } from './ProjectWorkspaceContextCard'
 import { SoftwareUpdateConnected, SoftwareUpdateDiagnosticsConnected, UpdateAvailabilityConnected } from './SoftwareUpdateConnected'
-import { type Catalog, type ModelSpec, selectEffortOnModelChange, validateSelection } from './models'
+import { type ModelSpec, selectEffortOnModelChange, validateSelection } from './models'
 import {
   beginConnectAttempt,
   completeConnectAttempt,
@@ -168,11 +167,12 @@ import { QuotaCenter } from './QuotaCenter'
 import { resolveProjectHandoff, type ProjectHandoff } from './projectContextModel'
 import { nativeMac, useAppearance } from './appearance'
 import { reconnectPreviewAccount, type ReconnectResult } from './accountReconnect'
-import { peekAgentAuth, peekCodexSnapshot, subscribeAgentAuth, subscribeCodexSnapshot } from './agentAccountStore'
+import { invalidateCodexAccount, peekAgentAuth, peekCodexSnapshot, subscribeAgentAuth, subscribeCodexSnapshot } from './agentAccountStore'
 import { agentReadiness, type AccountAgentId } from './agentAccountModel'
-import { useMacEnvironment } from './MacEnvironment'
-import { MacConnectionPrompt, useMacActivation } from './MacConnection'
-import { DshFixtureDiagnostics } from './DshNativePanel'
+import { useMacProvider } from './providers/useMacProvider'
+import { provider } from './providers/driver'
+import { useLoginRefresh } from './accounts/useLoginRefresh'
+import { MacConnectionPrompt } from './MacConnection'
 import { DshLive } from './DshLive'
 import './desktop.css'
 import './alpha2.css'
@@ -232,7 +232,7 @@ type Snapshot = {
     state: 'completed' | 'unknown' | 'pending' | 'note'
   }[]
 }
-type Adapter = { macHost?: boolean; macB1Chat?: boolean; executable: string | null; warning: string | null; blocked: boolean }
+
 
 const titles = {
   project: '新建项目',
@@ -248,10 +248,10 @@ const read = (edit?: object) => invoke<Snapshot>('workspace', { edit: edit ?? nu
 export function Desktop() {
   const identity = useGoogleIdentity()
   const [data, setData] = useState<Snapshot>()
-  const [adapter, setAdapter] = useState<Adapter>()
+  const access = useProviderAccess()
+  const { adapter, capabilityState, noProviderMode, autoConnectNote, setAutoConnectNote } = access
   const googleIdentity = { ...identity, macHost: adapter?.macHost === true }
   const declarationPlatform = adapter?.macHost ? 'macos' : 'windows'
-  const [capabilityState, setCapabilityState] = useState<HarnessCapabilityState>({ status: 'loading' })
   const [selectedProfile] = useState<ExecutionProfileId>('chatOnly')
   const [workspaceBindings, setWorkspaceBindings] = useState<Record<number, WorkspaceBindingDraft>>(
     () => loadWorkspaceBindings(),
@@ -338,11 +338,6 @@ export function Desktop() {
   }
   const cancelBindingRef = useRef(activityState.activeTurnBinding)
   cancelBindingRef.current = activityState.activeTurnBinding
-  const [autoConnectNote, setAutoConnectNote] = useState('')
-  const [noProviderMode, setNoProviderMode] = useState<boolean | null>(null)
-  const autoConnectAttempted = useRef(false)
-  const autoReconnectUsed = useRef(false)
-  const autoReconnectInFlight = useRef(false)
   const accountReconnectInFlight = useRef(false)
   const [continuityObservations, setContinuityObservations] = useState<ContinuityObservationBook>(
     () => emptyContinuityObservationBook(),
@@ -890,103 +885,13 @@ export function Desktop() {
       .catch(e => {
         if (current) setError(String(e))
       })
-    invoke<unknown>('harness_capabilities')
-      .then(raw => {
-        if (current) setCapabilityState(parseHarnessCapabilities(raw))
-      })
-      .catch(e => {
-        if (current) {
-          setCapabilityState({
-            status: 'blocked',
-            capabilities: null,
-            reason: `能力查询失败（已关闭连接与发送入口）：${String(e)}`,
-          })
-        }
-      })
-    invoke<Adapter>('adapter')
-      .then(a => {
-        if (current) setAdapter(a)
-      })
-      .catch(e => {
-        if (current) {
-          setAdapter({
-            executable: null,
-            warning: `运行环境预检失败：${String(e)}`,
-            blocked: true,
-          })
-        }
-      })
-    invoke<{ noProvider?: boolean }>('gui_test_mode')
-      .then(mode => {
-        if (current && typeof mode?.noProvider === 'boolean') setNoProviderMode(mode.noProvider)
-      })
-      .catch(() => {
-        // A missing mode receipt is not authorization to start a connection.
-        if (current) setAutoConnectNote('未能核对本机连接权限，请重新打开应用。')
-      })
-    return () => {
-      current = false
-    }
+    return () => { current = false }
   }, [])
 
-  // Persistent workbench: once the local data, adapter and harness capability
-  // are all known, try Codex exactly once. A failure is shown and leaves the
-  // manual "连接 Codex" recovery path untouched; there is no retry loop.
-  useEffect(() => {
-    if (autoConnectAttempted.current) return
-    if (noProviderMode === null) return
-    if (noProviderMode) {
-      autoConnectAttempted.current = true
-      setAutoConnectNote('无 Provider GUI 测试模式：已禁止 Codex 自动初始化')
-      return
-    }
-    if (!data || adapter === undefined || capabilityState.status === 'loading') return
-    if (busy || working.current || models.length > 0 || activityState.phase !== 'disconnected') return
-    autoConnectAttempted.current = true
-    const blocker = codexAutoConnectBlock({
-      dataLoaded: true,
-      adapter,
-      capabilityState,
-      stopBlocked,
-      phase: activityState.phase,
-      hasModels: models.length > 0,
-      busy: false,
-    })
-    if (blocker) {
-      setAutoConnectNote(`Codex 未自动初始化：${blocker}`)
-      return
-    }
-    autoReconnectUsed.current = false
-    void run('正在自动连接 Codex', connectCodex)
-  }, [data, adapter, capabilityState, busy, models.length, activityState.phase, stopBlocked, noProviderMode])
-
-  // One limited reconnect only after a confirmed old-process exit and with no
-  // pending/unknown turn. It connects (no message resend) and never loops.
-  useEffect(() => {
-    if (noProviderMode !== false) return
-    if (autoReconnectUsed.current || autoReconnectInFlight.current) return
-    const blocker = codexAutoReconnectBlock({
-      activityState,
-      adapter,
-      capabilityState,
-      busy: !!busy || working.current,
-      unresolved,
-      autoReconnectUsed: autoReconnectUsed.current,
-    })
-    if (blocker) return
-    autoReconnectUsed.current = true
-    autoReconnectInFlight.current = true
-    autoConnectAttempted.current = true
-    setAutoConnectNote('Codex 异常断线：旧进程退出已确认且无未决轮次，正在执行一次有限重连（不重发消息）…')
-    void run('正在有限重连 Codex', async () => {
-      try {
-        await connectCodex()
-      } finally {
-        autoReconnectInFlight.current = false
-      }
-    })
-  }, [activityState, adapter, capabilityState, busy, unresolved, noProviderMode])
-
+  useAutomaticConnection(access, {
+    loaded: !!data, busy: !!busy, working, hasModels: models.length > 0,
+    activityState, unresolved, stopBlocked, run, connect: connectCodex,
+  })
 
   useEffect(() => {
     if (!isConnectedPhase(activityState.phase) && !busy) return
@@ -1153,10 +1058,9 @@ export function Desktop() {
   }
 
   function disconnect() {
-    autoConnectAttempted.current = true
-    autoReconnectUsed.current = true
+    access.manualConnection('block')
     return run('正在断开', async () => {
-      await invoke('disconnect', { runtimeId: runtime.current })
+      await provider.codex.disconnect(runtime.current)
       connectAttempt.current++
       clearConnection()
       setActivityState(prev => markManualDisconnect(prev))
@@ -1186,7 +1090,7 @@ export function Desktop() {
     setSentCancelKey(key)
     try {
       // Must invoke directly without going through run(), because working.current is true during send_text.
-      await invoke('cancel_turn', { binding })
+      await provider.codex.cancel(binding)
       if (owner !== codexRequest.current || !owner.ownsStop(binding)) return
       setActivityState(prev => markCancelInvokeAccepted(prev, binding))
     } catch (e) {
@@ -1209,10 +1113,10 @@ export function Desktop() {
     const attempt = ++connectAttempt.current
     let boundRuntime = ''
     let sawUnknownStopOrProcess = false
+    let catalogRevoked = false
     setActivityState(prev => beginConnectAttempt(prev))
-    const events = new Channel<RuntimeEvent>()
     const accept = eventCursor()
-    events.onmessage = event => {
+    const receive = (event: RuntimeEvent) => {
       if (attempt !== connectAttempt.current) return
       const result = accept(event)
       if (result === 'ignored') return
@@ -1227,7 +1131,15 @@ export function Desktop() {
       // Process exit and stop proof can arrive after the turn's terminal event.
       const owner = codexRequest.current
       const lifecycle = /^(runtime|process|stop|connection|initialization)\./.test(event.kind)
-      if (!lifecycle && !owner?.accept(event)) return
+      const changed = event.kind === 'account.checked' && event.data?.reason === 'accountChanged'
+      if (!changed && !lifecycle && !owner?.accept(event)) return
+      if (changed) {
+        catalogRevoked = true
+        invalidateCodexAccount()
+        clearConnection(true)
+        access.manualConnection('block')
+        setError('Codex 账号已变化，已清除旧额度。请在「Agent 与账户」重新核对连接。')
+      }
       if (event.kind === 'process.exit') {
         const exitCode = typeof event.data?.code === 'number' ? event.data.code : null
         setExitAcknowledged(false)
@@ -1259,16 +1171,18 @@ export function Desktop() {
         setError('子进程退出待确认，已禁止发起新连接')
         return
       }
-      if (lifecycle || owner?.settled) return
+      if (changed || lifecycle || owner?.settled) return
       const part = publicReplyDelta(event)
       if (part) setDelta(prev => prev + part)
     }
     try {
-      const catalog = await invoke<Catalog>('connect', { events })
+      const catalog = await provider.codex.connect(receive)
       if (attempt !== connectAttempt.current) return
       runtime.current = catalog.runtimeId
-      setCatalogEpoch(catalog.epoch)
-      setModels(catalog.models)
+      if (!catalogRevoked) {
+        setCatalogEpoch(catalog.epoch)
+        setModels(catalog.models)
+      }
       setActivityState(prev => completeConnectAttempt(prev, catalog.runtimeId))
       setAutoConnectNote('')
     } catch (e) {
@@ -1379,7 +1293,7 @@ export function Desktop() {
   })
   const previews = [dshManifest, agyManifest, minimaxManifest, cursorManifest, buildGrokManifest()]
   if (adapter?.macHost) {
-    if (adapter.blocked) codexManifest.blockReasonUserCopy = adapter.warning || '请在「Agent 与账户」核对隔离聊天。'
+    if (adapter.blocked) codexManifest.blockReasonUserCopy = adapter.warning || '请在「Agent 与账户」核对 Codex 连接。'
     for (const manifest of previews) {
       manifest.availability = 'blocked_by_gate'
       manifest.blockReasonUserCopy = '此 Agent 在 Mac 上暂不能连接。可在「Agent 与账户」检查安装。'
@@ -1624,6 +1538,7 @@ export function Desktop() {
         title: activePreviewSession.title,
         draft: previewDraft,
         messages: dshSessionMessages(activePreviewSession),
+        contextUsage: streamingContextUsage(activePreviewSession, preview.stream),
         modelId: unboundProduct ? '' :
           previewManifest.models.find(item => item.id === activePreviewSession.model)?.id ??
           activePreviewSession.model ??
@@ -1763,7 +1678,7 @@ export function Desktop() {
       setStreamingSessionId(sessionId)
       setSubmittedMessage({ session: sessionId, request: requestId, prompt, revision: submitted })
       try {
-        await invoke('send_text', {
+        await provider.codex.send({
           session: sessionId,
           runtimeId: runtime.current,
           requestId,
@@ -2139,7 +2054,17 @@ export function Desktop() {
     accountReconnectInFlight.current = true
     try {
       if (agent === 'grok-build' || agent === 'cursor') return 'connectUnknown'
-      if (agent === 'codex') return await reconnectCodex() ? 'connected' : 'connectUnknown'
+      if (agent === 'codex') {
+        // A revoked connection still owns a process. An explicit recheck must
+        // settle it before asking the registry for another catalog.
+        if (runtime.current && isConnectedPhase(activityState.phase)) {
+          if (catalogEpoch !== null || stopBlocked || unresolved || working.current) return 'busy'
+          const prior = runtime.current
+          if (!await disconnect() || signal.aborted || runtime.current === prior) return 'disconnectUnknown'
+        }
+        if (signal.aborted) return 'disconnectUnknown'
+        return await reconnectCodex() ? 'connected' : 'connectUnknown'
+      }
       const host: PreviewAgent = agent === 'deepseek-harness' ? 'dsh' : agent
       const result = await reconnectPreviewAccount(host, preview.snapshot, preview.run, signal)
       if (result === 'connected') setPreviewNotice(null)
@@ -2169,7 +2094,7 @@ export function Desktop() {
       const owner = createCodexRequest(runtime.current, session.id, requestId)
       codexRequest.current = owner
       try {
-        await invoke('reconcile', { runtimeId: runtime.current, session: session.id })
+        await provider.codex.reconcile(runtime.current, session.id)
       } finally {
         owner.settle()
         const revision = projectNavigationVersion.current
@@ -2189,8 +2114,7 @@ export function Desktop() {
   async function reconnectCodex() {
     setExitAcknowledged(true)
     setLastExit(null)
-    autoReconnectUsed.current = false
-    autoConnectAttempted.current = true
+    access.manualConnection('allow')
     return run('正在重新连接 Codex', connectCodex)
   }
 
@@ -2226,40 +2150,21 @@ export function Desktop() {
         : '当前宿主不允许访问剪贴板，请手动复制诊断内容。',
     )
   }
-  // Discovery is metadata-only. Keep it alive across settings tabs; entering
-  // the account page must never start a provider or a login.
   const macHost = adapter?.macHost === true
-  const macLocal = useMacEnvironment(macHost, !!modeHint)
   const macBlocker = modeHint || (!macHost || !data || capabilityState.status === 'loading' ? '正在检查连接权限。'
     : !chatAdmitted ? '未能确认文本对话权限，连接已关闭。'
     : stopBlocked || unresolved || activityState.phase === 'process_unknown' ? '有任务或进程的结果待核对，请先检查活动面板。'
     : busy || preview.busy || preview.stream || activityState.phase !== 'disconnected' ? '请等待当前操作结束。' : '')
-  const macActivation = useMacActivation(macLocal, adapter?.macB1Chat === true, macBlocker,
-    async () => {
-      if (working.current || accountReconnectInFlight.current) return false
-      autoConnectAttempted.current = true
-      return run('正在连接 Codex', async () => {
-        const next = await invoke<Adapter>('adapter')
-        if (next?.macHost !== true || next.macB1Chat !== true || !next.executable || next.blocked !== false)
-          throw new Error('尚未核对隔离聊天的运行环境。')
-        setAdapter(next)
-        await connectCodex()
-      })
-    })
-  // If a confirmation response was lost or superseded, the registry may
-  // already be enabled. Refresh its metadata without authorizing a retry.
-  useEffect(() => {
-    if (!macActivation.unconfirmed || macActivation.pending || !macHost || modeHint ||
-        adapter?.macB1Chat || !macLocal.report?.enabled || macLocal.report.package !== 'verified') return
-    let active = true
-    void invoke<Adapter>('adapter').then(next => {
-      if (active && next?.macHost === true && next.macB1Chat === true && next.blocked === false && next.executable) {
-        autoConnectAttempted.current = true
-        setAdapter(next)
-      }
-    }).catch(() => { /* User can retry metadata discovery. */ })
-    return () => { active = false }
-  }, [macHost, modeHint, adapter?.macB1Chat, macLocal.report, macActivation.pending, macActivation.unconfirmed])
+  const { local: macLocal, activation: macActivation, onCliBound } = useMacProvider(
+    access, !!modeHint, macBlocker, work => working.current || accountReconnectInFlight.current
+      ? Promise.resolve(false) : run('正在连接 Codex', work),
+    connectCodex, setError,
+  )
+  const loginRefresh = useLoginRefresh(macHost && adapter?.macB1Chat === true && !modeHint,
+    (activityState.phase === 'disconnected' ||
+      (activityState.phase === 'exited_user' && activityState.process.closeReason === 'account-change')) &&
+      !runtime.current && !busy && !unresolved && !stopBlocked,
+    agentAuth, reconnectAccountAgent)
   if (!data) return <div className="loading">{error || '正在读取本地工作区…'}</div>
   const entry = modal && !['removeResource', 'workspaceBinding'].includes(modal)
   const workspaceValidation =
@@ -2281,6 +2186,8 @@ export function Desktop() {
     : '已连接 Codex，请核对当前账号与额度。'
   const agentAccountPanel = (
     <AgentAccountCenter
+      {...(macHost ? { loginRefresh } : {})}
+      onCliBound={onCliBound}
       macEnvironment={macLocal}
       macActivation={macActivation}
       macHost={macHost}
@@ -2538,10 +2445,6 @@ export function Desktop() {
           <summary>DeepSeek Account 连接面板（授权额度与原生会话）</summary>
           <DshLive />
         </details>
-        <details>
-          <summary>DSH 离线合成 fixture 诊断</summary>
-          <DshFixtureDiagnostics />
-        </details>
       </section>
       <section className="alpha2-diag-section">
         <h3>软件更新诊断</h3>
@@ -2738,6 +2641,7 @@ export function Desktop() {
       macConnection: !macHost ? undefined : macActivation.pending ? 'connecting'
         : adapter?.macB1Chat ? 'enabled'
         : macActivation.available && !macActivation.disabled ? 'available'
+        : macLocal.report?.package === 'missing' && macLocal.report.standalone ? 'unverified'
         : macLocal.report?.package === 'missing' || macLocal.report?.package === 'rejected' ? macLocal.report.package : 'restricted',
     }}>
       <QuotaCenter {...accountHost} codexBusy={Boolean(busy || unresolved || activityState.phase === 'process_unknown')}

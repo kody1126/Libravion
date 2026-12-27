@@ -2835,11 +2835,13 @@ mod tests {
         let db = data.workspace_dir.join("workspace.sqlite3");
         let dir = root.join("updater/snapshots").join(snapshot);
         let source = dir.join("workspace-v1/workspace.sqlite3");
-        Connection::open(&source).unwrap().execute_batch(
-            "DROP TABLE google_desktop_client; DROP TABLE project_context_revisions; DROP TABLE session_lifecycle;
-             INSERT INTO turns(session,prompt,state,request_id) VALUES(2,'keep me','pending','waiting');
-             PRAGMA user_version=9;"
-        ).unwrap();
+        {
+            let connection = Connection::open(&source).unwrap();
+            crate::store::prior_fixture(&connection, 9).unwrap();
+            connection.execute_batch(
+                "INSERT INTO turns(session,prompt,state,request_id) VALUES(2,'keep me','pending','waiting');"
+            ).unwrap();
+        }
         let path = dir.join("snapshot.json");
         let mut manifest: SnapshotManifest = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         (manifest.db_bytes, manifest.db_sha256) = sha256_file(&source).unwrap();

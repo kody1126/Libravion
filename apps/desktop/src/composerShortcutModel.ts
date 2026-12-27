@@ -1,4 +1,6 @@
+export type SendKey = 'enter' | 'modifier'
 export type ComposerShortcutState = {
+  sendKey?: SendKey
   platform: 'macos' | 'windows' | 'unknown'
   draft: string
   canSubmit: boolean
@@ -51,13 +53,15 @@ function platformSend(platform: ComposerShortcutState['platform']) {
 export function composerShortcuts(state: ComposerShortcutState) {
   if (state.disabled) return { send: [], newline: null, message: '输入框已停用' }
   if (state.composing) return { send: [], newline: null, message: '选字期间暂停快捷键' }
-  if (!state.draft.trim()) return { send: [], newline, message: '输入消息后可发送' }
-  // Match the textarea's maxLength (UTF-16 code units), including imported drafts.
-  if (state.draft.length > COMPOSER_MAX_LENGTH) return { send: [], newline, message: '消息过长，请缩短后发送' }
-  if (!state.canSubmit) return { send: [], newline, message: '暂时无法发送' }
-
   const extra = platformSend(state.platform)
-  return { send: extra ? [enter, extra] : [enter], newline, message: null }
+  const lineBreak = state.sendKey === 'modifier' && extra ? enter : newline
+  if (!state.draft.trim()) return { send: [], newline: lineBreak, message: '输入消息后可发送' }
+  // Match the textarea's maxLength (UTF-16 code units), including imported drafts.
+  if (state.draft.length > COMPOSER_MAX_LENGTH) return { send: [], newline: lineBreak, message: '消息过长，请缩短后发送' }
+  if (!state.canSubmit) return { send: [], newline: lineBreak, message: '暂时无法发送' }
+
+  const send = !extra ? [enter] : state.sendKey === 'modifier' ? [extra] : [enter, extra]
+  return { send, newline: lineBreak, message: null }
 }
 
 /**
@@ -74,7 +78,7 @@ export function resolveComposerShortcut(state: ComposerShortcutState, event: Com
   if (modifiers.length > 1) return 'ignore'
   const modifier = modifiers[0] ?? 'none'
   const bindings = composerShortcuts(state)
-  if (modifier === bindings.newline?.modifier) return 'newline'
+  if (modifier === 'shiftKey' || modifier === bindings.newline?.modifier) return 'newline'
   if (modifier !== 'none' && modifier !== platformSend(state.platform)?.modifier) return 'ignore'
   const target = event.currentTarget
   if (event.repeat || (target && 'value' in target && !editorMatchesDraft(target.value, state.draft))) return 'suppress'

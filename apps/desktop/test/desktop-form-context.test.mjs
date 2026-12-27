@@ -1,3 +1,4 @@
+import { transportFixture } from './providerFixture.mjs'
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { closeComponentServer, loadDesktopModule, textOf, buttonByText, React, TestRenderer, act } from './componentHarness.mjs'
@@ -26,6 +27,7 @@ let hub = null
 let currentWorkspaceEdits = []
 globalThis.__TAURI_INTERNALS__ = {
   async invoke(cmd, args) {
+    ;[cmd, args] = transportFixture(cmd, args)
     if (cmd === 'workspace') {
       if (args?.edit?.kind === 'select') currentSnapshot = snapshot(args.edit.project)
       if (args?.edit) currentWorkspaceEdits.push(args.edit)

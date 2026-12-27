@@ -44,6 +44,10 @@ pub(crate) enum Destination {
     Identity,
     Close,
     ReadTheme,
+    SendWithEnter,
+    SendWithCommand,
+    StartupStatus,
+    DisableStartup,
     ThemeLight,
     ThemeDark,
     ThemeSystem,
@@ -73,15 +77,44 @@ impl Theme {
     }
 }
 
-// A WebKit store can isolate windows. Only the chosen mode travels between
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum SendKey {
+    Enter,
+    Modifier,
+}
+
+impl SendKey {
+    fn notification(self) -> &'static str {
+        match self {
+            Self::Enter => {
+                "window.dispatchEvent(new CustomEvent('libravion:send-key',{detail:'enter'}))"
+            }
+            Self::Modifier => {
+                "window.dispatchEvent(new CustomEvent('libravion:send-key',{detail:'modifier'}))"
+            }
+        }
+    }
+}
+
+// A WebKit store can isolate windows. Only the chosen modes travel between
 // them. A missing or closed preferences window needs no notification.
 #[tauri::command]
-pub(crate) fn sync_preferences_theme(window: tauri::WebviewWindow, theme: Theme) -> Ipc<()> {
+pub(crate) fn sync_preferences_theme(
+    window: tauri::WebviewWindow,
+    theme: Theme,
+    send_key: Option<SendKey>,
+) -> Ipc<()> {
     crate::only_main_window(&window)?;
     if let Some(settings) = window.get_webview_window(LABEL) {
         settings
             .eval(theme.notification())
             .map_err(|_| "设置窗口不可用")?;
+        if let Some(key) = send_key {
+            settings
+                .eval(key.notification())
+                .map_err(|_| "设置窗口不可用")?;
+        }
     }
     Ok(())
 }
@@ -96,6 +129,11 @@ pub(crate) fn navigate(app: &AppHandle, to: Destination) -> Ipc<()> {
         Destination::Updates => "window.dispatchEvent(new Event('libravion:open-updates'))",
         Destination::Identity => "window.dispatchEvent(new Event('libravion:open-identity'))",
         Destination::Close => "",
+        Destination::SendWithCommand => SendKey::Modifier.notification(),
+        Destination::SendWithEnter => SendKey::Enter.notification(),
+        Destination::StartupStatus | Destination::DisableStartup => {
+            return Err("仅用于设置窗口".into())
+        }
         Destination::ReadTheme => "window.dispatchEvent(new Event('libravion:read-theme'))",
         Destination::ThemeLight => Theme::Light.notification(),
         Destination::ThemeDark => Theme::Dark.notification(),
@@ -107,6 +145,8 @@ pub(crate) fn navigate(app: &AppHandle, to: Destination) -> Ipc<()> {
     if !matches!(
         to,
         Destination::ReadTheme
+            | Destination::SendWithEnter
+            | Destination::SendWithCommand
             | Destination::ThemeLight
             | Destination::ThemeDark
             | Destination::ThemeSystem
@@ -124,11 +164,43 @@ pub(crate) fn navigate(app: &AppHandle, to: Destination) -> Ipc<()> {
 pub(crate) async fn preferences_action(
     window: tauri::WebviewWindow,
     destination: Destination,
-) -> Ipc<()> {
+) -> Ipc<Option<bool>> {
     if window.label() != LABEL {
         return Err("仅用于设置窗口".into());
     }
-    navigate(window.app_handle(), destination)
+    let available =
+        crate::mac_desktop::root().is_some() && !crate::mac_desktop::temporary_webview();
+    match destination {
+        Destination::StartupStatus => {}
+        Destination::DisableStartup => {
+            if !available {
+                return Err("本次启动不支持连接偏好".into());
+            }
+            if !crate::mac_desktop::next_launch() {
+                return Ok(Some(false));
+            }
+            let (reply, answer) = std::sync::mpsc::sync_channel(1);
+            window
+                .run_on_main_thread(move || {
+                    let _ = reply.send(crate::mac_desktop::preference(false).is_ok());
+                })
+                .map_err(|_| "无法确认设置")?;
+            if !answer.recv().unwrap_or(false) {
+                return Err("无法更新启动设置".into());
+            }
+            if let Some(main) = window.get_webview_window("main") {
+                let _ = main.eval("window.dispatchEvent(new Event('libravion:mac-preference'))");
+            }
+        }
+        other => {
+            navigate(window.app_handle(), other)?;
+            if !matches!(other, Destination::ReadTheme) {
+                return Ok(None);
+            }
+        }
+    }
+    // No account metadata, path or host capabilities cross this boundary.
+    Ok(available.then(crate::mac_desktop::next_launch))
 }
 
 #[tauri::command]
@@ -159,6 +231,10 @@ mod tests {
             "updates",
             "close",
             "readTheme",
+            "sendWithCommand",
+            "sendWithEnter",
+            "startupStatus",
+            "disableStartup",
             "themeSystem",
             "themeDark",
             "themeLight",
@@ -167,6 +243,7 @@ mod tests {
         }
         for target in [
             "connect",
+            "enableStartup",
             "send_text",
             "login",
             "updater_install",

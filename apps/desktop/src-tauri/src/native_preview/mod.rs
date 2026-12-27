@@ -21,6 +21,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod project_context_access;
+pub(crate) use session_lifecycle::Action as LifecycleAction;
 mod session_lifecycle;
 use session_lifecycle::Lifecycle;
 
@@ -80,7 +81,7 @@ impl PreviewAgent {
             Self::Dsh => "DeepSeek Harness",
             Self::Antigravity => "Antigravity",
             Self::MiniMaxCode => "MiniMax Code",
-            Self::CursorAgent => "Cursor / Grok Build",
+            Self::CursorAgent => "Cursor",
         }
     }
     fn from_key(key: &str) -> Option<Self> {
@@ -505,9 +506,8 @@ fn find_first_cli(dirs: &[PathBuf], names: &[&str]) -> Option<String> {
     None
 }
 
-/// Unified discovery for Cursor / Grok Build (same software after merger).
-/// Prefers standalone `grok` CLI (`agent stdio`), then `cursor-agent` (`acp`),
-/// then `agent` strictly inside dedicated Cursor Agent install directories.
+/// Low-level file discovery. Production passes the dedicated directories for
+/// exactly one product. The legacy mixed-input probe remains testable.
 /// Never treats Electron IDE launchers (`cursor.cmd` / `grok-build.cmd`) as ACP servers.
 pub(crate) fn probe_cursor_install_in(
     grok_dirs: &[PathBuf],
@@ -532,9 +532,9 @@ pub(crate) fn probe_cursor_install_in(
     let blocked_reason = if standalone_cli.is_some() {
         None
     } else if ide_detected {
-        Some("检测到本机仅安装了 Cursor / Grok Build 桌面编辑器，尚未发现官方独立命令行工具（cursor-agent 或 grok）；桌面编辑器无法直接作为对话连接入口，请安装独立 CLI 后点击刷新。".into())
+        Some("检测到桌面编辑器，仍需核验独立命令行工具。".into())
     } else {
-        Some("未发现 Cursor / Grok Build 官方独立命令行工具（cursor-agent 或 grok）；请安装后点击刷新。".into())
+        Some("未发现官方独立命令行工具。".into())
     };
     CursorInstallProbe {
         standalone_cli,
@@ -546,6 +546,12 @@ pub(crate) fn probe_cursor_install_in(
 }
 
 pub(crate) fn cursor_install_probe() -> CursorInstallProbe {
+    product_install_probe(CursorCliKind::CursorAgent)
+}
+
+// Old ledgers used one key for two products. Never upgrade a probe into a
+// launch of a different product, including when both are on PATH.
+fn product_install_probe(product: CursorCliKind) -> CursorInstallProbe {
     let mut grok_dirs: Vec<PathBuf> = Vec::new();
     let mut cursor_dirs: Vec<PathBuf> = Vec::new();
     let mut dedicated_agent_dirs: Vec<PathBuf> = Vec::new();
@@ -586,7 +592,19 @@ pub(crate) fn cursor_install_probe() -> CursorInstallProbe {
             ide_candidates.push(dir.join("grok-build.cmd"));
         }
     }
-    probe_cursor_install_in(&grok_dirs, &cursor_dirs, &dedicated_agent_dirs, &ide_candidates)
+    let ide = match product {
+        CursorCliKind::Grok => "grok-build.cmd",
+        CursorCliKind::CursorAgent => "cursor.cmd",
+    };
+    ide_candidates.retain(|p| p.file_name().is_some_and(|name| name == ide));
+    let mut probe = match product {
+        CursorCliKind::Grok => probe_cursor_install_in(&grok_dirs, &[], &[], &ide_candidates),
+        CursorCliKind::CursorAgent => probe_cursor_install_in(&[], &cursor_dirs, &dedicated_agent_dirs, &ide_candidates),
+    };
+    if probe.standalone_cli.is_none() {
+        probe.blocked_reason = Some(format!("未发现独立的 {}。桌面编辑器不能用作命令行连接。", product.display_label()));
+    }
+    probe
 }
 
 /// Fail-closed audit for MiniMax Code's user home (`~/.minimax`).
@@ -1538,12 +1556,7 @@ impl Host {
             }
             PreviewAgent::MiniMaxCode => self.mcode_safety_check(),
             PreviewAgent::CursorAgent => {
-                let probe = cursor_install_probe();
-                if probe.standalone_cli.is_some() {
-                    Ok(())
-                } else {
-                    Err(probe.blocked_reason.unwrap_or_else(|| "未发现 Cursor / Grok Build 独立命令行运行时".into()))
-                }
+                Err("旧版会话缺少可核验的产品身份，保留本地历史，暂不启动新连接。".into())
             }
         }
     }
@@ -1627,7 +1640,7 @@ impl Host {
             PreviewAgent::CursorAgent => {
                 let probe = cursor_install_probe();
                 let cli = probe.standalone_cli.ok_or_else(|| {
-                    probe.blocked_reason.unwrap_or_else(|| "未发现 Cursor / Grok Build 独立命令行运行时；未启动".into())
+                    probe.blocked_reason.unwrap_or_else(|| "未发现 Cursor 独立命令行运行时；未启动".into())
                 })?;
                 let args = probe.cli_kind.unwrap_or(CursorCliKind::CursorAgent).acp_args();
                 let mut command = Command::new(cli);
@@ -3220,7 +3233,7 @@ impl Host {
                     "cursor-agent".into(),
                     json!({
                         "status": "unavailable",
-                        "detail": "官方 CLI 暂未提供个人额度查询接口；请在官方网页仪表盘（grok.com/dashboard/usage）或编辑器设置查看。",
+                        "detail": "此会话无法核对所属产品，请在相应官方客户端查看个人额度。",
                         "buckets": [],
                     }),
                 );
@@ -3274,13 +3287,10 @@ impl Host {
             Err(reason) => reason,
         };
         let cursor_probe = cursor_install_probe();
+        let grok = product_install_probe(CursorCliKind::Grok);
         let cursor_available = cursor_probe.standalone_cli.is_some();
-        let cursor_detail = cursor_probe.blocked_reason.clone().unwrap_or_else(|| {
-            match cursor_probe.cli_kind {
-                Some(CursorCliKind::Grok) => "已发现独立的 Grok Build 命令行运行时（grok agent --no-leader stdio）。".to_string(),
-                _ => "已发现独立的 Cursor / Grok Build 命令行运行时（cursor-agent acp）。".to_string(),
-            }
-        });
+        let cursor_detail = cursor_probe.blocked_reason.clone().unwrap_or_else(||
+            "已发现独立的 Cursor CLI，尚未核对运行时身份。".to_string());
         json!({
             "dsh": self.agent_view(inner, PreviewAgent::Dsh, json!({
                 "kind": "dsh",
@@ -3308,6 +3318,7 @@ impl Host {
                 "kind": "cursor-agent",
                 "available": cursor_available,
                 "cliKind": cursor_probe.cli_kind.map(CursorCliKind::as_str),
+                "grokBuildDetected": grok.standalone_cli.is_some(),
                 "acpArgs": cursor_probe.cli_kind.map(CursorCliKind::acp_args),
                 "loginArgs": cursor_probe.cli_kind.map(CursorCliKind::login_args),
                 "statusArgs": cursor_probe.cli_kind.map(CursorCliKind::status_args),

@@ -79,6 +79,11 @@ for await (const line of createInterface({ input: process.stdin })) {
         emit({ id, error: { code: -32000, message: 'PRIVATE not signed in' } })
       } else {
         emit({ id, result: account(mode) })
+        if (mode === 'idleChange') {
+          // An unsolicited, duplicated notification after the RPC has returned.
+          for (let i = 0; i < 2; i++)
+            emit({ method: 'account/updated', params: { value: 'private-fixture-marker' } })
+        }
       }
       break
     case 'account/rateLimits/read':

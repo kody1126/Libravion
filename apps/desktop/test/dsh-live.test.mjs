@@ -1,3 +1,4 @@
+import { transportFixture } from './providerFixture.mjs'
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { loadDesktopModule, closeComponentServer, textOf, React, TestRenderer, act } from './componentHarness.mjs'
@@ -7,7 +8,7 @@ const { DshLive } = await loadDesktopModule('/src/DshLive.tsx')
 after(closeComponentServer)
 const button = (r, title) => r.root.findAllByType('button').find(b => textOf(b) === title)
 const render = async invoke => {
-  globalThis.__TAURI_INTERNALS__ = { invoke, transformCallback: () => 1 }
+  globalThis.__TAURI_INTERNALS__ = { invoke: (cmd, args) => invoke(...transportFixture(cmd, args)), transformCallback: () => 1 }
   let r
   await act(async () => { r = TestRenderer.create(React.createElement(DshLive)) })
   return r

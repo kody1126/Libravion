@@ -1,3 +1,4 @@
+import { transportFixture } from './providerFixture.mjs'
 import { test, after, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { closeComponentServer, loadDesktopModule, textOf, buttonByText, React, TestRenderer, act } from './componentHarness.mjs'
@@ -73,6 +74,7 @@ let capabilityCalls = 0
 let adapterCalls = 0
 globalThis.__TAURI_INTERNALS__ = {
   async invoke(cmd, args) {
+    ;[cmd, args] = transportFixture(cmd, args)
     if (cmd === 'workspace') {
       if (args?.edit?.kind === 'select') data = crossProject
         ? projectSnapshot(args.edit.project, args.edit.session)
@@ -108,7 +110,7 @@ globalThis.__TAURI_INTERNALS__ = {
       emit('runtime.ready')
       return { runtimeId: activeRuntime, epoch: connectCalls, models: [modelSpec] }
     }
-    if (cmd === 'gui_test_mode') return { noProvider: false, starts: { codex: 0, dsh: 0, antigravity: 0 } }
+    if (cmd === 'provider_access') return { noProvider: false, starts: { codex: 0, dsh: 0, antigravity: 0 } }
     if (cmd === 'disconnect') { disconnectCalls += 1; return null }
     if (cmd === 'send_text') {
       sendCalls += 1
@@ -650,6 +652,7 @@ for (const edited of [false, true]) {
     const calls = []
     data = sessionSnapshot(1)
     api.invoke = async (cmd, args) => {
+      ;[cmd, args] = transportFixture(cmd, args)
       // Home clears SQLite selection, not the session directory or its ledger.
       // The generic two-session fixture does not know about session 3.
       if (cmd === 'workspace' && args?.edit?.kind === 'select') {
@@ -711,6 +714,7 @@ test('a verified new Codex conversation opens before settlement and cannot redir
   sendHold = { promise: wait.promise, args: null }
   data = sessionSnapshot(1)
   api.invoke = async (cmd, args) => {
+    ;[cmd, args] = transportFixture(cmd, args)
     if (cmd === 'workspace' && args.edit?.kind === 'session') {
       data = sessionSnapshot(3)
       // The new identity is deliberately not the first item.
@@ -759,6 +763,7 @@ for (const outcome of ['missing', 'saved', 'pending', 'retyped']) {
     let returned = false
     data = sessionSnapshot(1)
     api.invoke = async (cmd, args) => {
+      ;[cmd, args] = transportFixture(cmd, args)
       if (cmd === 'send_text') {
         count++
         request = args
@@ -839,3 +844,24 @@ for (const outcome of ['missing', 'saved', 'pending', 'retyped']) {
     }
   })
 }
+test('only a current idle account notification revokes the catalog, without automatic recovery or send', async () => {
+  const store = await loadDesktopModule('/src/agentAccountStore.ts')
+  const old = [connectCalls, disconnectCalls, sendCalls]
+  data = sessionSnapshot(1)
+  await act(async () => {
+    mounted = TestRenderer.create(React.createElement(Desktop), {
+      createNodeMock: () => ({ showModal() {}, close() {}, scrollIntoView() {} }),
+    })
+  })
+  await waitFor(() => connectCalls === old[0] + 1, 'idle connection')
+  await tick()
+  const before = store.accountGeneration()
+  await act(async () => emit('account.checked', { runtimeId: 'prior', data: { reason: 'accountChanged' } }))
+  assert.equal(store.accountGeneration(), before)
+  await act(async () => emit('account.checked', { data: { reason: 'accountChanged' } }))
+  await tick(40)
+  assert.equal(store.accountGeneration(), before + 1)
+  assert.equal(store.peekCodexSnapshot(), null)
+  assert.equal(mounted.root.findAll(n => n.type === 'button' && textOf(n) === '发送' && !n.props.disabled).length, 0)
+  assert.deepEqual([connectCalls, disconnectCalls, sendCalls], [old[0] + 1, old[1], old[2]])
+})

@@ -7,10 +7,27 @@ use std::path::Path;
 /// Highest `PRAGMA user_version` this build can open. The updater manifest
 /// records the same number; rollback is allowed only when the target release
 /// declares it can open the database that is currently on disk.
-pub const WORKSPACE_SCHEMA_VERSION: u32 = 11;
+pub const WORKSPACE_SCHEMA_VERSION: u32 = 12;
 const WORKSPACE_SCHEMA_VERSION_I64: i64 = WORKSPACE_SCHEMA_VERSION as i64;
 
 pub struct Store(pub(crate) Connection);
+
+/// Reconstruct only synthetic workspaces used by recovery and migration
+/// tests. Keep the exact table sets together as the production schema grows.
+#[cfg(test)]
+pub(crate) fn prior_fixture(db: &Connection, version: u32) -> Result<()> {
+    assert!((8..=11).contains(&version));
+    let tx = db.unchecked_transaction()?;
+    tx.execute_batch("DROP TABLE local_cli_bindings; DROP TABLE project_local_resources;")?;
+    if version < 11 {
+        tx.execute_batch("DROP TABLE google_desktop_client; DROP TABLE project_context_revisions;")?;
+    }
+    if version < 10 { tx.execute_batch("DROP TABLE session_lifecycle;")?; }
+    if version < 9 { tx.execute_batch("DROP TABLE project_github_mcp;")?; }
+    tx.pragma_update(None, "user_version", version)?;
+    tx.commit()?;
+    Ok(())
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -112,6 +129,9 @@ impl Store {
         )?;
         let version = db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
         if (1..WORKSPACE_SCHEMA_VERSION_I64).contains(&version) && path != Path::new(":memory:") {
+            #[cfg(target_os = "macos")]
+            crate::mac_desktop::check_upgrade(path, version)
+                .map_err(crate::session_lifecycle::BackupFailure)?;
             // Backup cannot read from a write transaction. EXCLUSIVE locking
             // mode retains the writer lock while making the verified copy.
             db.execute_batch("COMMIT;")?;
@@ -177,6 +197,9 @@ impl Store {
         if version < 11 {
             db.execute_batch(include_str!("desktop_client_v11.sql"))?;
             db.execute_batch(include_str!("project_context_v11.sql"))?;
+        }
+        if version < 12 {
+            db.execute_batch(include_str!("personal_v12.sql"))?;
         }
         crate::project_context::initialize(&db)?;
         crate::continuity::startup(&db)?;
@@ -496,6 +519,33 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::{Edit::*, *};
+
+    #[test]
+    fn v11_conflicting_table_retains_the_original_database_and_backup() -> Result<()> {
+        let dir = crate::app_data::fixture_dir("existing-v11");
+        let path = dir.join("workspace.sqlite3");
+        {
+            let db = Store::open(&path)?;
+            prior_fixture(&db.0, 11)?;
+            db.0.execute_batch("INSERT INTO projects VALUES(1,'keep');
+                CREATE TABLE project_local_resources(original TEXT);
+                INSERT INTO project_local_resources VALUES('preserve');")?;
+        }
+        assert!(Store::open(&path).is_err());
+        let copies = std::fs::read_dir(&dir)?.flatten()
+            .filter(|item| item.file_name().to_string_lossy().contains("pre-stage02-v11-"))
+            .collect::<Vec<_>>();
+        assert_eq!(copies.len(), 1);
+        for p in [&path, &copies[0].path()] {
+            let conn = Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?, 11);
+            assert!(!conn.table_exists(None, "local_cli_bindings")?);
+            assert_eq!(conn.query_row("SELECT name,original FROM projects,project_local_resources", [],
+                |r| Ok((r.get::<_, String>(0)?,r.get::<_, String>(1)?)))?, ("keep".into(), "preserve".into()));
+        }
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
     #[test]
     fn isolated_projects_notes_and_resources() -> Result<()> {
         let mut db = Store::open(Path::new(":memory:"))?;

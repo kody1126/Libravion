@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
-import { useEffect, useState } from 'react'
+import { rememberSendKey, useSendKey } from './sendKey'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, CircleUserRound, Cpu, Gauge, Keyboard, Package, Palette, Settings2, ShieldCheck } from 'lucide-react'
 import { AppearanceControl, useAppearance, type Appearance } from './appearance'
 
@@ -11,7 +12,8 @@ const pages = [
 ] as const
 type Page = typeof pages[number][0]
 const themes = { light: 'themeLight', dark: 'themeDark', system: 'themeSystem' } as const
-type Destination = 'readTheme' | 'quota' | 'agents' | 'resources' | 'identity' | 'updates' | 'diagnostics' | 'close' | typeof themes[Appearance]
+type Destination = 'sendWithCommand' | 'sendWithEnter' | 'startupStatus' | 'disableStartup' |
+  'readTheme' | 'quota' | 'agents' | 'resources' | 'identity' | 'updates' | 'diagnostics' | 'close' | typeof themes[Appearance]
 
 // Never mount the desktop host in this window. All runtime actions stay on
 // the original workspace, with its live interlocks and exactly one session.
@@ -19,12 +21,35 @@ export function PreferencesWindow() {
   const theme = useAppearance()
   const [page, setPage] = useState<Page>('general')
   const [error, setError] = useState(false)
+  const [startup, setStartup] = useState<boolean | null>(null)
+  const [saving, setSaving] = useState(false)
+  const statusRequest = useRef(0)
+  const sendKey = useSendKey()
+  const commandOnly = sendKey === 'modifier'
   async function navigate(destination: Destination) {
-    setError(false)
-    try { await invoke('preferences_action', { destination }) } catch { setError(true) }
+    const snapshot = ['readTheme', 'startupStatus', 'disableStartup'].includes(destination)
+    const revision = snapshot ? ++statusRequest.current : 0
+    if (destination !== 'startupStatus') setError(false)
+    try {
+      const result = await invoke<unknown>('preferences_action', { destination })
+      if (snapshot && revision === statusRequest.current) setStartup(typeof result === 'boolean' ? result : null)
+      if (destination === 'sendWithCommand' || destination === 'sendWithEnter')
+        rememberSendKey(destination === 'sendWithCommand' ? 'modifier' : 'enter')
+    } catch {
+      if (!snapshot || revision === statusRequest.current) {
+        if (snapshot) setStartup(null)
+        setError(true)
+      }
+    }
+  }
+  async function save(action: 'sendWithCommand' | 'sendWithEnter' | 'disableStartup') {
+    if (saving) return
+    setSaving(true)
+    try { await navigate(action) } finally { setSaving(false) }
   }
   useEffect(() => {
     void navigate('readTheme')
+    const refresh = () => void navigate('startupStatus')
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented) {
         event.preventDefault()
@@ -32,7 +57,11 @@ export function PreferencesWindow() {
       }
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('focus', refresh)
+    return () => {
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener('keydown', onKey)
+    }
   }, [])
   function route(destination: Destination, title: string, description: string) {
     return <button type="button" className="preferences-link" onClick={() => void navigate(destination)}>
@@ -57,11 +86,19 @@ export function PreferencesWindow() {
         <p>跟随系统时，工作台会随 macOS 自动切换浅色与深色。</p>
         <h2><Package size={15}/>工作台</h2>
         <section>
-          {route('updates', '软件更新', '核对此版本的改动、来源和更新条件')}
+          {route('updates', '检查更新', '核对当前版本和受信更新通道')}
           {route('resources', '本机资源', '查看本机发现的工具、技能和 MCP 配置')}
         </section>
       </>}
       {page === 'accounts' && <>
+        {startup !== null && <>
+          <h2><Cpu size={15}/>启动时</h2>
+          <section><div className="preferences-startup">
+            <span><strong>自动连接 Codex · {startup ? '已开启' : '已关闭'}</strong>
+              <small>{startup ? '关闭后不影响当前会话。' : '可在连接时确认下次自动连接。'}</small></span>
+            {startup && <button type="button" disabled={saving} onClick={() => void save('disableStartup')}>关闭自动连接…</button>}
+          </div></section>
+        </>}
         <h2><Cpu size={15}/>选择连接</h2>
         <section>
           {route('agents', 'Agent 与账户', '管理本机安装、登录与连接')}
@@ -77,11 +114,19 @@ export function PreferencesWindow() {
         <p>退出前请先在活动面板检查运行中的任务与结果未知的请求。</p>
         <details><summary>故障排查</summary><section>{route('diagnostics', '开发者诊断', '查看本机能力与故障详情')}</section></details>
       </>}
-      {page === 'keyboard' && <section className="preferences-shortcuts">
-        {([['新建会话', '⌘N'], ['搜索会话', '⌘K'], ['设置', '⌘,'], ['发送', 'Enter 或 ⌘Enter'], ['换行', '⇧Enter'],
+      {page === 'keyboard' && <>
+        <h2><Keyboard size={15}/>发送消息</h2>
+        <div className="appearance-options" role="group" aria-label="发送快捷键">
+          <button type="button" disabled={saving} aria-pressed={!commandOnly} onClick={() => void save('sendWithEnter')}>Enter 或 ⌘Enter</button>
+          <button type="button" disabled={saving} aria-pressed={commandOnly} onClick={() => void save('sendWithCommand')}>仅 ⌘Enter</button>
+        </div>
+        <p>{commandOnly ? '按 Enter 换行，适合长消息。' : '按 ⇧Enter 换行。'} 中文选字时不会发送。</p>
+        <section className="preferences-shortcuts">
+        {([['新建会话', '⌘N'], ['搜索会话', '⌘K'], ['设置', '⌘,'], ['发送', commandOnly ? '⌘Enter' : 'Enter 或 ⌘Enter'], ['换行', commandOnly ? 'Enter 或 ⇧Enter' : '⇧Enter'],
           ['关闭弹层', 'Esc'], ['关闭窗口', '⌘W'], ['退出 Libravion', '⌘Q']] as const).map(([name, keys]) =>
           <div key={name}><span>{name}</span><kbd>{keys}</kbd></div>)}
-      </section>}
+        </section>
+      </>}
     </main>
   </div>
 }

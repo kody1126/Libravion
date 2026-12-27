@@ -2,10 +2,10 @@ import {
   createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore,
   type ReactNode,
 } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { provider } from './providers/driver'
 import { Gauge, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
 import {
-  commitCodexSnapshot, peekAgentAuth, peekCodexSnapshot, subscribeAgentAuth, subscribeCodexSnapshot,
+  accountGeneration, commitCodexSnapshot, peekAgentAuth, peekCodexSnapshot, subscribeAgentAuth, subscribeCodexSnapshot,
 } from './agentAccountStore'
 import {
   codexFailureDetail, codexOrdinaryQuota, codexSpendCapped, formatClock, mergeCodexSnapshot,
@@ -164,12 +164,13 @@ export function QuotaCenter({ children, light, ...nativeHost }: Props) {
     if (automatic && !mayAutoRefresh(host, auth, snapshot, start)) return
     inFlight.current = true
     setReading(true)
-    const valid = () => request === scope.current && snapshot === peekCodexSnapshot() && auth === peekAgentAuth()
+    const accountAtStart = accountGeneration()
+    const valid = () => request === scope.current && accountAtStart === accountGeneration() && snapshot === peekCodexSnapshot() && auth === peekAgentAuth()
     const fail = (message: string) => {
       if (valid()) setFailure({ snapshot, message })
     }
     try {
-      const raw: unknown = await invoke('agent_account_request', { request: { op: 'read' } })
+      const raw: unknown = await provider.codex.account()
       if (!valid()) return
       const next = parseCodexSnapshot(raw)
       if (!next) return fail('未收到完整的账户与额度数据，请重试。')

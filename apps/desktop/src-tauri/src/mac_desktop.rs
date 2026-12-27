@@ -1,6 +1,6 @@
 //! Finder entry point. The private directory and explicit B1 choice belong
 //! to one local installation. Launching a development binary never adopts it.
-use crate::{native, project_folder, provider_stats, Result};
+use crate::{native, native::chat::Selection, project_folder, provider_stats, Result};
 use objc2_app_kit::NSAlert;
 use objc2_foundation::{MainThreadMarker, NSString};
 use std::{
@@ -29,12 +29,31 @@ const NO_FOLLOW_ANY: i32 = 0x20000000;
 const B1: &str = "LIBRAVION_PERSONAL_MVP_MAC_CHAT_B1";
 static SESSION: OnceLock<Profile> = OnceLock::new();
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Upgrade {
+    Unconfirmed,
+    Isolated,
+    Confirmed(u32),
+}
+
+impl Upgrade {
+    fn allows(self, version: i64) -> bool {
+        match self {
+            Self::Isolated => true,
+            Self::Confirmed(approved) => i64::from(approved) == version,
+            Self::Unconfirmed => false,
+        }
+    }
+}
+
 struct Profile {
+    upgrade: Upgrade,
     root: PathBuf,
     identity: String,
     // Set before Tauri starts, or after a native, cancel-first confirmation.
     // A request to turn off next launch never interrupts a running turn.
     active: AtomicBool,
+    selection: std::sync::Mutex<Selection>,
     _lock: File,
 }
 
@@ -149,11 +168,54 @@ impl Profile {
             }
         }
         Ok(Self {
+            upgrade: Upgrade::Unconfirmed,
             root,
             identity,
             active: AtomicBool::new(false),
+            selection: Default::default(),
             _lock: lock,
         })
+    }
+
+    // Inspect only the existing SQLite header before normal startup. A newer
+    // version in a WAL or restored by recovery must match again under lock.
+    fn confirm_upgrade(&mut self, confirm: impl FnOnce(u32) -> bool) -> Result<bool> {
+        use crate::store::WORKSPACE_SCHEMA_VERSION;
+        self.upgrade = Upgrade::Unconfirmed;
+        let path = self.root.join("workspace-v1/workspace.sqlite3");
+        let mut file = match OpenOptions::new()
+            .read(true)
+            .custom_flags(NO_FOLLOW_ANY | libc::O_NONBLOCK)
+            .open(&path)
+        {
+            Ok(f) => f,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(true),
+            Err(e) => return Err(e.into()),
+        };
+        let mut header = [0; 64];
+        if file.metadata()?.len() < 64 {
+            return Ok(true); // Leave empty or damaged files to startup recovery.
+        }
+        file.read_exact(&mut header)?;
+        if !header.starts_with(b"SQLite format 3\0") {
+            return Ok(true);
+        }
+        let mut version = u32::from_be_bytes(header[60..64].try_into()?);
+        if header[18] == 2 && path.with_extension("sqlite3-wal").try_exists()? {
+            use rusqlite::{Connection, OpenFlags};
+            let db = Connection::open_with_flags(
+                &path,
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+            )?;
+            version = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        }
+        if (1..WORKSPACE_SCHEMA_VERSION).contains(&version) {
+            if !confirm(version) {
+                return Ok(false);
+            }
+            self.upgrade = Upgrade::Confirmed(version);
+        }
+        Ok(true)
     }
 
     fn approved(&self) -> bool {
@@ -223,6 +285,39 @@ impl Profile {
     }
 }
 
+pub(crate) fn restore_selection(db: &rusqlite::Connection) -> Result<()> {
+    if let Some(profile) = SESSION.get() {
+        let mut saved = profile.selection.lock().map_err(|_| "无法核对连接设置")?;
+        *saved = Selection::restore(db);
+    }
+    Ok(())
+}
+
+pub(crate) fn selection() -> Selection {
+    let Some(profile) = SESSION.get() else { return Selection::default() };
+    profile.selection.lock().map(|s| s.clone()).unwrap_or(Selection::Invalid)
+}
+
+// The picker only saves a preference. A change retires the previous opt-in
+// and in-memory catalog before the new path can be used.
+pub(crate) fn bind_choice(core: &crate::Core, choice: Selection) -> crate::Ipc<()> {
+    let profile = SESSION.get().ok_or("restricted")?;
+    let db = core.db.try_lock().map_err(|_| "busy")?;
+    let mut registry = core.registry.try_lock().map_err(|_| "busy")?;
+    if registry.connection.is_some() || !permits_chat() || core.control.requested().unwrap_or(true) {
+        return Err("busy".into());
+    }
+    let mut saved = profile.selection.lock().map_err(|_| "profile")?;
+    if *saved == choice { return Ok(()) }
+    if profile.approved() { profile.save(false).map_err(|_| "profile")?; }
+    profile.active.store(false, Ordering::Release);
+    registry.codex = None;
+    registry.mac_pin = None;
+    choice.save(&db.0).map_err(|_| "profile")?;
+    *saved = choice;
+    Ok(())
+}
+
 pub(crate) fn root() -> Option<&'static Path> {
     SESSION.get().map(|profile| profile.root.as_path())
 }
@@ -255,14 +350,23 @@ pub(crate) fn active() -> Option<bool> {
         .map(|profile| permits_chat() && profile.active.load(Ordering::Acquire))
 }
 
-pub(crate) fn prepare() -> Result<()> {
+pub(crate) fn check_upgrade(path: &Path, version: i64) -> Result<()> {
+    if let Some(profile) = SESSION.get() {
+        if path == profile.root.join("workspace-v1/workspace.sqlite3") && !profile.upgrade.allows(version) {
+            return Err("数据库版本在确认后发生变化，请重新启动并确认升级。".into());
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn prepare() -> Result<bool> {
     let exe = env::current_exe()?;
     if !exe.ends_with("Contents/MacOS/Libravion") {
-        return Ok(());
+        return Ok(true);
     }
     // Explicit test roots stay isolated and offline. Never import a portable
     // database beside the executable or a Windows profile.
-    let parent = match env::var_os("LIBRAVION_DATA_ROOT").filter(|v| !v.is_empty()) {
+    let (parent, isolated) = match env::var_os("LIBRAVION_DATA_ROOT").filter(|v| !v.is_empty()) {
         Some(path) => {
             let path = PathBuf::from(path);
             let parent = path.parent().ok_or("无效的临时目录。")?;
@@ -273,20 +377,34 @@ pub(crate) fn prepare() -> Result<()> {
                 return Err("安装版不接受外部工作区，请移除数据路径覆盖后重开。".into());
             }
             owned_dir(parent)?;
-            parent.to_path_buf()
+            (parent.to_path_buf(), true)
         }
-        None => env::home_dir()
+        None => (env::home_dir()
             .ok_or("无法确定用户主目录。")?
-            .join("Library/Application Support"),
+            .join("Library/Application Support"), false),
     };
-    let profile = Profile::attach(&parent)?;
+    let mut profile = Profile::attach(&parent)?;
+    if isolated {
+        profile.upgrade = Upgrade::Isolated;
+    } else if !profile.confirm_upgrade(|version| {
+        dialog(
+            "升级本机工作台数据？",
+            &format!(
+                "将先在数据库旁保存并校验备份，再从 v{version} 升至 v{}。升级后请勿用旧版打开此工作台。建议先另行备份整个数据目录。取消将退出应用。",
+                crate::store::WORKSPACE_SCHEMA_VERSION,
+            ),
+            Some("备份并升级"),
+        )
+    })? {
+        return Ok(false);
+    }
     // Keep an explicit operator veto intact. Never rewrite process-wide
     // environment variables to grant consent to a running application.
     profile
         .active
         .store(profile.approved() && permits_chat(), Ordering::Release);
     SESSION.set(profile).map_err(|_| "工作台已经初始化。")?;
-    Ok(())
+    Ok(true)
 }
 
 pub(crate) fn dialog(title: &str, detail: &str, action: Option<&str>) -> bool {
@@ -340,26 +458,39 @@ pub(crate) fn startup_error(detail: &str) {
     dialog("无法安全打开 Libravion", detail, None);
 }
 
-fn preference() -> Result<()> {
+pub(crate) fn preference(allow_enable: bool) -> Result<()> {
     let profile = SESSION.get().ok_or("此操作仅适用于安装版的独立工作区。")?;
     let enabled = profile.approved();
-    if !enabled {
-        if !permits_chat() {
-            return Err("本次启动已限制连接，不能启用隔离聊天。".into());
-        }
-        native::inspect_mac_package()
-            .map_err(|_| "未通过官方 Codex 0.179.0 固定包检查。请先安装或修复受保护的独立包。")?;
+    // The secondary window may only revoke an existing preference. In
+    // particular a second click on stale UI must never re-enable anything.
+    if !enabled && !allow_enable {
+        return Ok(());
     }
+    let proof = if !enabled {
+        if !permits_chat() {
+            return Err("本次启动已限制连接。".into());
+        }
+        Some(native::inspect_mac_package()
+            .map_err(|_| "无法验证 Codex。请在「Agent 与账户」里选择或修复官方独立版。")?)
+    } else {
+        None
+    };
     let (title, detail, button) = if enabled {
         (
-            "下次启动时关闭 Codex 隔离聊天？",
-            "当前连接不会被中断。下次启动只查看本地记录，保留独立登录和历史。",
-            "下次关闭",
+            "停止在启动时自动连接 Codex？",
+            "本次连接不受影响，保留登录和会话记录。下次打开时可以手动连接。",
+            "关闭自动连接",
         )
     } else {
-        ("在这台 Mac 上启用 Codex 隔离聊天？", "下次打开时将连接已校验的官方 Codex，使用独立登录。不会读取已有 Codex 客户端的凭据，不自动发送消息。发送前仍需核对账号和额度。工具执行和终端继续关闭。", "下次启用")
+        ("允许启动时自动连接 Codex？", "下次打开时将连接已校验的官方 Codex，使用独立登录。不会读取已有 Codex 客户端的凭据，不自动发送消息。发送前仍需核对账号和额度。工具执行和终端继续关闭。", "下次启用")
     };
     if dialog(title, detail, Some(button)) {
+        if profile.approved() != enabled || proof.as_ref().is_some_and(|before| {
+            !allow_enable || !permits_chat()
+                || native::inspect_mac_package().ok().as_ref() != Some(before)
+        }) {
+            return Err("连接设置或安装已变化，请重新确认。".into());
+        }
         profile.save(!enabled)?;
         dialog(
             "偏好已保存",
@@ -460,8 +591,8 @@ pub(crate) fn install_menu(app: &tauri::App) -> tauri::Result<()> {
         "libra.b1" => {
             let window = app.get_webview_window("main");
             let _ = app.run_on_main_thread(move || {
-                if let Err(e) = preference() {
-                    dialog("无法更改 Codex 隔离聊天偏好", &e.to_string(), None);
+                if let Err(e) = preference(true) {
+                    dialog("无法更改 Codex 连接偏好", &e.to_string(), None);
                 } else if let Some(window) = window {
                     let _ =
                         window.eval("window.dispatchEvent(new Event('libravion:mac-preference'))");
@@ -477,6 +608,68 @@ pub(crate) fn install_menu(app: &tauri::App) -> tauri::Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+    #[test]
+    fn cancel_keeps_the_old_workspace_and_approval_is_version_bound() -> Result<()> {
+        let parent = crate::app_data::fixture_dir("consent-upgrade");
+        let mut profile = Profile::attach(&parent)?;
+        assert!(profile.confirm_upgrade(|_| panic!("new workspace"))?);
+        let dir = profile.root.join("workspace-v1");
+        fs::create_dir(&dir)?;
+        let path = dir.join("workspace.sqlite3");
+        {
+            let db = crate::store::Store::open(&path)?;
+            crate::store::prior_fixture(&db.0, 11)?;
+            db.0.execute_batch("INSERT INTO projects VALUES(1,'keep')")?;
+        }
+        let original = fs::read(&path)?;
+        assert!(!profile.confirm_upgrade(|v| { assert_eq!(v, 11); false })?);
+        assert_eq!(fs::read(&path)?, original);
+        assert_eq!(fs::read_dir(&dir)?.count(), 1);
+        assert!(!profile.upgrade.allows(11));
+        assert!(profile.confirm_upgrade(|v| v == 11)?);
+        assert!(profile.upgrade.allows(11));
+        assert!(!profile.upgrade.allows(10));
+        {
+            let db = crate::store::Store::open(&path)?;
+            assert_eq!(db.schema_version(), crate::store::WORKSPACE_SCHEMA_VERSION);
+            assert_eq!(db.0.query_row("SELECT count(*) FROM projects", [], |r| r.get::<_, i64>(0))?, 1);
+        }
+        assert!(profile.confirm_upgrade(|_| panic!("already migrated"))?);
+        let backup = fs::read_dir(&dir)?.flatten()
+            .find(|f| f.file_name().to_string_lossy().contains("pre-stage02-v11-")).unwrap();
+        let prior = rusqlite::Connection::open_with_flags(
+            backup.path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        assert_eq!(prior.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?, 11);
+        assert_eq!(prior.query_row("SELECT count(*) FROM projects", [], |r| r.get::<_, i64>(0))?, 1);
+        drop(prior);
+        drop(profile);
+        fs::remove_dir_all(parent)?;
+        Ok(())
+    }
+
+    #[test]
+    fn consent_reads_a_committed_wal_without_reusing_an_earlier_choice() -> Result<()> {
+        let parent = crate::app_data::fixture_dir("consent-wal");
+        let mut profile = Profile::attach(&parent)?;
+        let dir = profile.root.join("workspace-v1");
+        fs::create_dir(&dir)?;
+        let db = rusqlite::Connection::open(dir.join("workspace.sqlite3"))?;
+        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA user_version=10;")?;
+        assert!(profile.confirm_upgrade(|version| version == 10)?);
+        db.execute_batch("PRAGMA user_version=11;")?;
+        assert!(!profile.upgrade.allows(11));
+        assert!(!profile.confirm_upgrade(|version| {
+            assert_eq!(version, 11);
+            false
+        })?);
+        assert_eq!(profile.upgrade, Upgrade::Unconfirmed);
+        drop(db);
+        drop(profile);
+        fs::remove_dir_all(parent)?;
+        Ok(())
+    }
+
     #[test]
     fn finder_requires_private_consent_and_defers_to_operator_veto() {
         use std::ffi::OsStr;

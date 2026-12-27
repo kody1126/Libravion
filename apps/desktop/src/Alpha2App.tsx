@@ -1,3 +1,4 @@
+import type { ContextUsage } from './providers/contextUsage'
 // Alpha.2 Unified Workspace shell (LIBRAVION-UX-001 1.2).
 //
 // Single left rail + 48px top bar + fluid main workspace + a switchable
@@ -67,6 +68,7 @@ export type CodexSessionViewModel = {
 }
 
 export type PreviewSessionViewModel = {
+  contextUsage?: ContextUsage | null
   controls: Record<'connect' | 'disconnect' | 'resume' | 'recheck' | 'reconcile' | 'select', boolean>
   /** The agent that owns this session. */
   agentId: HostAgentId
@@ -774,6 +776,7 @@ export function Alpha2App(props: Alpha2AppProps) {
                 sendHint={previewView.sendHint}
                 notice={noticeFor(previewView.agentId)}
                 streamingText={previewView.streamingText}
+                contextUsage={previewView.contextUsage ?? null}
                 streaming={previewView.streaming}
                 cancelPending={previewView.cancelPending}
                 execution={props.execution}
@@ -846,7 +849,7 @@ export function Alpha2App(props: Alpha2AppProps) {
             )}
             {view === 'project' && !props.navigationError && <div className="alpha2-project">{projectSelectionMatches ? props.projectPanel : <p>正在切换项目…</p>}</div>}
             {view === 'agents' && <section className="workbench-page workbench-agents">{props.agentAccountPanel}</section>}
-            {view === 'resources' && <LocalResources macHost={props.googleIdentity?.macHost === true} noProviderMode={props.noProviderMode ?? null} />}
+            {view === 'resources' && <LocalResources projects={projects} activeProjectId={props.activeProjectId} macHost={props.googleIdentity?.macHost === true} noProviderMode={props.noProviderMode ?? null} />}
             {view === 'updates' && <section className="workbench-page software-update-settings-card">{props.updatePanel}</section>}
             {view === 'identity' && <IdentityPage controls={props.googleIdentity} offline={props.noProviderMode !== false} />}
             {view === 'diagnostics' && <section className="workbench-page">

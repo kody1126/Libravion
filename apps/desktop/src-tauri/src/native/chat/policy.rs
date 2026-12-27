@@ -427,6 +427,7 @@ impl AccountIdentity {
         self.generation == other.generation
             && self.account_id == other.account_id
             && self.user_id == other.user_id
+            && self.plan_type == other.plan_type
     }
 }
 
@@ -553,6 +554,11 @@ pub(crate) fn validate_account_response(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
+    if account_id.as_deref().is_none_or(|id| id.trim().is_empty())
+        && user_id.as_deref().is_none_or(|id| id.trim().is_empty())
+    {
+        return Err("缺少可核验的账户标识".into());
+    }
     let plan_type = account
         .get("planType")
         .and_then(Value::as_str)
@@ -576,30 +582,18 @@ pub(crate) fn validate_rate_limits_response(
     if limits.get("ordinaryUsageAllowed") != Some(&Value::Bool(true)) {
         return Err("未确认普通订阅额度可用（ordinaryUsageAllowed 非 true），禁止发送且不切换付费 credits/API".into());
     }
-    let mut resolved = identity.clone();
-    if let Some(limit_acct) = limits.get("accountId").and_then(Value::as_str) {
-        if !limit_acct.is_empty() {
-            if let Some(ref bound) = resolved.account_id {
-                if bound != limit_acct {
-                    return Err("额度回执 accountId 与当前登录账户不匹配，拒绝发送".into());
-                }
-            } else {
-                resolved.account_id = Some(limit_acct.to_owned());
-            }
+    if let Some(limit_acct) = limits.get("accountId").filter(|v| !v.is_null()) {
+        let id = limit_acct.as_str().filter(|s| !s.trim().is_empty())
+            .ok_or("额度回执账户标识无效")?;
+        if identity.account_id.as_deref() != Some(id) {
+            return Err("额度回执 accountId 与当前登录账户不匹配，拒绝发送".into());
         }
     }
-    if limits["rateLimits"]["spendControlReached"] == Value::Bool(true) {
-        return Err("账户已触达消费上限（spendControlReached=true），禁止发送".into());
-    }
-    if let Some(buckets) = limits["rateLimitsByLimitId"].as_object() {
-        for snap in buckets.values() {
-            if snap["spendControlReached"] == Value::Bool(true) {
-                return Err("额度桶已触达消费上限，禁止发送".into());
-            }
-        }
+    if crate::agent_account::spend_control(limits)? {
+        return Err("账户已触达消费上限，禁止发送".into());
     }
     Ok(BillingReceipt {
-        identity: resolved,
+        identity: identity.clone(),
         ordinary_usage_allowed: true,
         issued_at,
     })

@@ -19,13 +19,82 @@ export type ResourceInventory = { items: LocalResource[]; partial: boolean }
 export type ResourceFilter = 'all' | 'skill' | 'mcp' | 'favorite' | 'hidden'
 export type ResourceMark = 'favorite' | 'hidden'
 export type ResourcePreferences = ReadonlyMap<string, ResourceMark>
+export type ProjectResource = Pick<LocalResource, 'id' | 'revision'> & { serverId: string | null }
+export type McpServer = {
+  id: string
+  name: string
+  transport: 'command' | 'endpoint' | 'unknown'
+  disabled: boolean | null
+  tools: string[]
+  excludedTools: string[]
+}
+export type ResourcePreview = Pick<LocalResource, 'id' | 'revision'> & (
+  | { kind: 'skill'; name: string; description: string }
+  | { kind: 'mcp'; servers: McpServer[]; partial: boolean }
+)
 const validId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 
 function safeName(value: string) {
   return /^[a-z0-9\u4e00-\u9fff][a-z0-9_.\u4e00-\u9fff-]{0,47}$/i.test(value) &&
     !value.includes('..') && value.split(/[._-]/).every(part => part.length <= 24) &&
-    !/sk-|ghp_|github_pat_|xox|eyj|akia|bearer|token|secret|password|credential|api[-_]key/i.test(value)
+    !/sk-|gh[oprsu]_|github_pat_|xox|eyj|akia|bearer|token|secret|password|credential|api[-_]?key|glpat-|hf_|ya29\.|密码|密钥|令牌|凭据|system[-_]reminder/i.test(value)
+}
+
+function safeDescription(value: unknown): value is string {
+  return typeof value === 'string' && !!value.trim() && new TextEncoder().encode(value).length <= 2048 &&
+    !/[\p{Cc}\p{Cf}@<>\\={}$\u2028\u2029]/u.test(value) &&
+    !/:\/\/|file:|~\/|\.\.\/|(?:^|[^a-z0-9_+-])\/|[a-z0-9_+/-]{32}|(?:^|[^a-z0-9])sk-/i.test(value) &&
+    !/gh[oprsu]_|github_pat_|xox|eyj|akia|bearer|password|secret|credential|authorization|api[-_]?key|access_token|token\s*:|private key|system[-_]reminder|glpat-|hf_|ya29\.|密码|密钥|令牌|凭据/i.test(value)
+}
+
+function toolNames(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= 64 && new Set(value).size === value.length &&
+    value.every(name => typeof name === 'string' && safeName(name))
+}
+
+// A reply belongs to exactly one request. Reject extensions to the public
+// projection rather than accidentally rendering or caching extra host fields.
+export function parseResourcePreview(value: unknown, item: LocalResource): ResourcePreview | null {
+  const { id, revision, kind } = item
+  if (!isObject(value) || Object.keys(value).length !== 5 || value.id !== id ||
+      value.revision !== revision || value.kind !== kind) return null
+  if (kind === 'skill') {
+    const { name, description } = value
+    return typeof name === 'string' && safeName(name) && safeDescription(description)
+      ? { id, revision, kind, name, description } : null
+  }
+  if (typeof value.partial !== 'boolean' || !Array.isArray(value.servers) || value.servers.length > 64) return null
+  const servers: McpServer[] = []
+  for (const raw of value.servers) {
+    if (!isObject(raw) || Object.keys(raw).length !== 6) return null
+    const { id: serverId, name, transport, disabled, tools, excludedTools } = raw
+    if (!validId(serverId) || typeof name !== 'string' || !safeName(name) ||
+      servers.some(server => server.id === serverId || server.name === name) ||
+      (transport !== 'command' && transport !== 'endpoint' && transport !== 'unknown') ||
+      !(disabled === null || typeof disabled === 'boolean') ||
+      !toolNames(tools) || !toolNames(excludedTools) || tools.some(name => excludedTools.includes(name))) return null
+    servers.push({ id: serverId, name, transport, disabled, tools: [...tools], excludedTools: [...excludedTools] })
+  }
+  return { id, revision, kind, servers, partial: value.partial }
+}
+
+export function parseProjectResources(value: unknown, projectId: number): ProjectResource[] | null {
+  if (!Number.isSafeInteger(projectId) || projectId <= 0 || !isObject(value) ||
+      Object.keys(value).length !== 2 || value.projectId !== projectId ||
+      !Array.isArray(value.items) || value.items.length > 768) return null
+  const keys = new Set<string>()
+  const items: ProjectResource[] = []
+  for (const row of value.items) {
+    if (!isObject(row) || Object.keys(row).length !== 3) return null
+    const { id, revision, serverId } = row
+    if (!validId(id) || !validId(revision) || !(serverId === null || validId(serverId))) return null
+    const key = id + (serverId ?? '')
+    if (keys.has(key)) return null
+    keys.add(key)
+    items.push({ id, revision, serverId })
+  }
+  return items
 }
 
 // Reconstruct the narrow, fixed schema instead of passing raw IPC through.
@@ -73,14 +142,21 @@ export function toggleResourceMark(previous: ResourcePreferences, id: string, ma
 }
 
 export function filterResources(items: LocalResource[], preferences: ResourcePreferences,
-  filter: ResourceFilter, query: string) {
+  filter: ResourceFilter, query: string, previews?: ReadonlyMap<string, ResourcePreview>) {
   const needle = query.trim().normalize('NFKC').toLowerCase()
   return items.filter(item => {
     const mark = preferences.get(item.id)
     if ((mark === 'hidden') !== (filter === 'hidden')) return false
     if (filter === 'favorite' && mark !== 'favorite') return false
     if ((filter === 'skill' || filter === 'mcp') && filter !== item.kind) return false
-    return !needle || [item.name, item.kind, sources[item.source]].some(text => text.toLowerCase().includes(needle))
+    if (!needle) return true
+    const searchable = [item.name, item.kind, sources[item.source]]
+    const preview = previews?.get(item.id)
+    if (mark !== 'hidden' && preview?.revision === item.revision) {
+      if (preview.kind === 'skill') searchable.push(preview.name, preview.description)
+      else for (const server of preview.servers) searchable.push(server.name, ...server.tools, ...server.excludedTools)
+    }
+    return searchable.some(text => text.normalize('NFKC').toLowerCase().includes(needle))
   }).sort((a, b) => Number(preferences.get(b.id) === 'favorite') - Number(preferences.get(a.id) === 'favorite') ||
     a.name.localeCompare(b.name, 'zh-CN') || a.source.localeCompare(b.source))
 }

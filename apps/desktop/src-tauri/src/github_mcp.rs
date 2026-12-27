@@ -29,8 +29,10 @@ pub const PULL_REQUEST_LIST_TOOL: &str = "list_pull_requests";
 pub const BRANCH_LIST_TOOL: &str = "list_branches";
 pub const COMMIT_LIST_TOOL: &str = "list_commits";
 pub const REPOSITORY_SEARCH_TOOL: &str = "search_repositories";
+#[cfg(test)]
 pub const LOCAL_FIXTURE_SOURCE: &str = "local_fixture";
 pub const LIVE_SOURCE: &str = "github_mcp";
+#[cfg(test)]
 const LOCAL_FIXTURE_NOTICE: &str =
     "本地合成样例，不是 GitHub 实时数据；未连接 GitHub，也未读取任何凭据。";
 const LIVE_NOTICE: &str = "已通过官方 GitHub MCP 远程只读端点读取 GitHub 数据。";
@@ -280,6 +282,14 @@ fn now_ms() -> Result<i64, GateError> {
     i64::try_from(millis).map_err(|_| GateError::new("storage_error", "系统时间无效"))
 }
 
+// A revocation followed by a new opt-in is a different grant even within
+// one clock tick. The binding and the full, canonical call are also compared.
+fn next_revision(previous: Option<i64>) -> Result<i64, GateError> {
+    let next = previous.unwrap_or(0).checked_add(1)
+        .ok_or_else(|| GateError::new("storage_error", "绑定记录异常"))?;
+    Ok(next.max(now_ms()?))
+}
+
 fn project_exists(store: &Store, project_id: i64) -> Result<bool, GateError> {
     if project_id <= 0 {
         return Ok(false);
@@ -336,7 +346,7 @@ pub fn save_project_github_repository(
     if !project_exists(store, project_id)? {
         return Err(project_not_found());
     }
-    let now = now_ms()?;
+    let now = next_revision(load_binding(store, project_id)?.map(|b| b.updated_at_ms))?;
     let tx = store.0.transaction().map_err(storage_error)?;
     tx.execute(
         "INSERT INTO project_github_mcp(project_id, repository, read_only_enabled, updated_at_ms)
@@ -381,7 +391,7 @@ pub fn set_project_github_mcp_enabled(
     if binding.repository != requested {
         return Err(repository_mismatch());
     }
-    let now = now_ms()?;
+    let now = next_revision(Some(binding.updated_at_ms))?;
     store
         .0
         .execute(
@@ -396,6 +406,7 @@ pub fn set_project_github_mcp_enabled(
 #[derive(Debug, Clone, PartialEq)]
 pub struct AuthorizedCall {
     pub project_id: i64,
+    revision: i64,
     pub repository: String,
     pub tool: &'static str,
     pub endpoint: &'static str,
@@ -693,6 +704,7 @@ pub fn authorize_call(
     });
     Ok(AuthorizedCall {
         project_id: request.project_id,
+        revision: binding.updated_at_ms,
         repository: binding.repository,
         tool,
         endpoint,
@@ -700,6 +712,7 @@ pub fn authorize_call(
     })
 }
 
+#[cfg(test)]
 fn with_authorized_call<T, F>(
     store: &Store,
     request: &ToolCallRequest,
@@ -712,6 +725,7 @@ where
     transport(&call)
 }
 
+#[cfg(test)]
 fn fixture_issues() -> Vec<Value> {
     vec![
         json!({
@@ -741,6 +755,7 @@ fn fixture_issues() -> Vec<Value> {
     ]
 }
 
+#[cfg(test)]
 fn local_fixture_response(call: &AuthorizedCall) -> Result<Value, GateError> {
     if call.payload.get("method").and_then(Value::as_str) != Some("tools/call")
         || call.payload.pointer("/params/name").and_then(Value::as_str) != Some(ISSUE_LIST_TOOL)
@@ -1031,6 +1046,7 @@ fn parse_issue_list_response(
 
 /// Local verification path: authorize first, then use only the synthetic fixture
 /// response. This function makes no network request and reads no credentials.
+#[cfg(test)]
 pub fn call_local_fixture_list_issues(
     store: &Store,
     request: &ToolCallRequest,
@@ -1217,7 +1233,13 @@ fn mcp_post_blocking(
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
-    let body = response.text().map_err(|e| github_mcp_network_error(&e))?;
+    use std::io::Read;
+    const MAX_BYTES: u64 = 4 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    response.take(MAX_BYTES + 1).read_to_end(&mut bytes)
+        .map_err(|_| invalid_response("无法读取 GitHub MCP 数据"))?;
+    if bytes.len() as u64 > MAX_BYTES { return Err(invalid_response("GitHub MCP 响应过大")) }
+    let body = String::from_utf8(bytes).map_err(|_| invalid_response("无效的 GitHub MCP 文本"))?;
     if !status.is_success() {
         return Err(GateError::new(
             "github_mcp_http_error",
@@ -1235,18 +1257,23 @@ fn mcp_post_blocking(
 /// Live read-only path. The caller must have passed `authorize_call` first.
 /// The GitHub CLI token is read into memory for one request and never appears in
 /// an error, a log line, the WebView or the database.
-fn live_tool_result_payload(call: &AuthorizedCall) -> Result<Value, GateError> {
+fn live_tool_result_payload(
+    call: &AuthorizedCall, recheck: &impl Fn() -> Result<(), GateError>,
+) -> Result<Value, GateError> {
     if read_tool_endpoint(call.tool) != Some(call.endpoint) {
         return Err(invalid_response("GitHub MCP 端点不在本任务授权范围内"));
     }
+    recheck()?;
     let token = github_cli_token()?;
     let client = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(30))
         .connect_timeout(Duration::from_secs(10))
         .user_agent(concat!("Libravion/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|_| GateError::new("github_mcp_network_error", "无法初始化 GitHub MCP 客户端"))?;
 
+    recheck()?;
     let init = mcp_post_blocking(
         &client,
         call.endpoint,
@@ -1275,6 +1302,7 @@ fn live_tool_result_payload(call: &AuthorizedCall) -> Result<Value, GateError> {
         .unwrap_or(MCP_PROTOCOL_VERSION)
         .to_owned();
     let session_id = init.session_id.as_deref();
+    recheck()?;
     mcp_post_blocking(
         &client,
         call.endpoint,
@@ -1287,6 +1315,7 @@ fn live_tool_result_payload(call: &AuthorizedCall) -> Result<Value, GateError> {
 
     let mut tool_payload = call.payload.clone();
     tool_payload["id"] = json!(2);
+    recheck()?;
     let tool_reply = mcp_post_blocking(
         &client,
         call.endpoint,
@@ -1302,8 +1331,12 @@ fn live_tool_result_payload(call: &AuthorizedCall) -> Result<Value, GateError> {
 
 /// Dispatch the already-authorized readonly call and parse only its documented
 /// response shape. All endpoints are official GitHub MCP read-only toolsets.
-pub fn call_live_authorized(call: &AuthorizedCall) -> Result<GithubReadResult, GateError> {
-    let payload = live_tool_result_payload(call)?;
+pub(crate) fn call_live_guarded(
+    call: &AuthorizedCall,
+    recheck: impl Fn() -> Result<(), GateError>,
+) -> Result<GithubReadResult, GateError> {
+    let payload = live_tool_result_payload(call, &recheck)?;
+    recheck()?;
     let repository = call.repository.clone();
     let endpoint = call.endpoint;
     let result = match call.tool {
@@ -1336,10 +1369,26 @@ pub fn call_live_authorized(call: &AuthorizedCall) -> Result<GithubReadResult, G
         }),
         _ => return Err(GateError::new("tool_not_allowed", "不受支持的 GitHub 只读工具")),
     };
+    recheck()?;
     Ok(result)
 }
 
+pub(crate) fn recheck_call(
+    store: &Store, request: &ToolCallRequest, consent: &AuthorizedCall,
+) -> Result<(), GateError> {
+    if &authorize_call(store, request)? != consent {
+        return Err(GateError::new("grant_changed", "授权已更改，请重新读取"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn call_live_authorized(call: &AuthorizedCall) -> Result<GithubReadResult, GateError> {
+    call_live_guarded(call, || Ok(()))
+}
+
 /// Compatibility wrapper for the first list_issues slice.
+#[cfg(test)]
 pub fn call_live_list_issues_authorized(
     call: &AuthorizedCall,
 ) -> Result<IssueListResult, GateError> {
@@ -1353,6 +1402,7 @@ pub fn call_live_list_issues_authorized(
 }
 
 /// Live list path with the same call-time gate as the local fixture path.
+#[cfg(test)]
 pub fn call_live_list_issues(
     store: &Store,
     request: &ToolCallRequest,
@@ -1445,6 +1495,26 @@ mod tests {
         assert_eq!(error.code, "not_bound");
         let error = rejected_without_transport(&store, &request(99, "acme/demo", "list_issues"));
         assert_eq!(error.code, "project_not_found");
+    }
+
+    #[test]
+    fn pending_call_cannot_reuse_a_replaced_opt_in_or_dispatch_without_an_active_grant() {
+        let mut db = store();
+        let request = request(1, "acme/demo", ISSUE_LIST_TOOL);
+        save_project_github_repository(&mut db, 1, "acme/demo").unwrap();
+        set_project_github_mcp_enabled(&mut db, 1, "acme/demo", true).unwrap();
+        let grant = authorize_call(&db, &request).unwrap();
+        recheck_call(&db, &request, &grant).unwrap();
+        set_project_github_mcp_enabled(&mut db, 1, "acme/demo", false).unwrap();
+        assert_eq!(recheck_call(&db, &request, &grant).unwrap_err().code, "not_enabled");
+        set_project_github_mcp_enabled(&mut db, 1, "acme/demo", true).unwrap();
+        assert_eq!(recheck_call(&db, &request, &grant).unwrap_err().code, "grant_changed");
+        let mut different = request;
+        different.tool = BRANCH_LIST_TOOL.to_owned();
+        assert!(recheck_call(&db, &different, &grant).is_err());
+        let future = now_ms().unwrap() + 5_000;
+        assert_eq!(next_revision(Some(future)).unwrap(), future + 1);
+        assert!(next_revision(Some(i64::MAX)).is_err());
     }
 
     #[test]
@@ -1790,7 +1860,7 @@ mod tests {
             assert_eq!(binding.repository, "acme/demo");
             assert!(binding.read_only_enabled);
             assert_eq!(store.edit(Edit::Project { name: "Beta".into() }).unwrap()["projects"].as_array().unwrap().len(), 2);
-            store.0.execute_batch("DROP TABLE project_github_mcp; DROP TABLE google_desktop_client; DROP TABLE project_context_revisions; DROP TABLE session_lifecycle; PRAGMA user_version=8;").unwrap();
+            crate::store::prior_fixture(&store.0, 8).unwrap();
         }
         {
             let mut store = Store::open(&file).unwrap();

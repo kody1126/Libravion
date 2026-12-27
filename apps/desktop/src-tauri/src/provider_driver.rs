@@ -1,0 +1,375 @@
+//! One closed, asynchronous product boundary for local providers. The
+//! transports own their protocols and persistence, including Windows process
+//! containment. An IPC request never supplies a command, endpoint or RPC name.
+use crate::{
+    agent_account, agent_auth, dsh_live, native_preview, only_main_window, provider_stats, runtime,
+    stop, Core, Ipc,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tauri::{ipc::Channel, AppHandle, Manager, WebviewWindow};
+
+mod acp;
+mod codex;
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Provider {
+    Codex,
+    #[serde(rename = "deepseek-harness")]
+    DeepSeekHarness,
+    Antigravity,
+    #[serde(rename = "minimax-code")]
+    MiniMaxCode,
+    Cursor,
+    GrokBuild,
+}
+
+impl Provider {
+    fn auth(self) -> Ipc<agent_auth::AuthAgent> {
+        use agent_auth::AuthAgent as Auth;
+        match self {
+            Self::Codex => Ok(Auth::Codex),
+            Self::DeepSeekHarness => Ok(Auth::DeepSeekHarness),
+            Self::Antigravity => Ok(Auth::Antigravity),
+            Self::MiniMaxCode => Ok(Auth::MiniMaxCode),
+            Self::Cursor | Self::GrokBuild => Err(UNSUPPORTED.into()),
+        }
+    }
+    fn acp(self) -> Ipc<native_preview::PreviewAgent> {
+        use native_preview::PreviewAgent as Agent;
+        match self {
+            Self::DeepSeekHarness => Ok(Agent::Dsh),
+            Self::Antigravity => Ok(Agent::Antigravity),
+            Self::MiniMaxCode => Ok(Agent::MiniMaxCode),
+            // The historical cursor-agent ledger may contain either CLI.
+            // It remains available for local history only.
+            Self::Cursor => Ok(Agent::CursorAgent),
+            Self::Codex | Self::GrokBuild => Err(UNSUPPORTED.into()),
+        }
+    }
+}
+
+const UNSUPPORTED: &str = "此 Agent 尚不支持这项操作。";
+const INVALID: &str = "操作与所选 Agent 或会话不匹配。";
+type Reply = std::result::Result<Value, Value>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Request {
+    provider: Option<Provider>,
+    action: Operation,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "op",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum Operation {
+    Access {},
+    Discover {},
+    AuthStatus {},
+    Probe {},
+    StartLogin {},
+    CancelLogin {},
+    ClearFlow {},
+    ReadAccount {
+        request: agent_account::Request,
+    },
+    Status {},
+    AutoStart {},
+    Connect {},
+    Disconnect {
+        runtime_id: Option<String>,
+    },
+    New {},
+    NewInProject {
+        project_id: i64,
+    },
+    List {},
+    Resume {
+        id: String,
+    },
+    Select {
+        id: String,
+        key: String,
+        value: String,
+    },
+    RecheckConfig {
+        id: String,
+    },
+    SessionLifecycle {
+        id: String,
+        action: native_preview::LifecycleAction,
+        #[serde(deserialize_with = "Option::deserialize")]
+        expected_project_id: Option<i64>,
+        #[serde(deserialize_with = "Option::deserialize")]
+        project_id: Option<i64>,
+        expected_turns: usize,
+        expected_revision: u64,
+    },
+    Send {
+        turn: Turn,
+    },
+    Cancel {
+        binding: Cancellation,
+    },
+    Reconcile {
+        target: Recovery,
+    },
+    Quota {},
+    // Retain the separately contained Windows DSH transport until its native
+    // persistence and cancellation proofs can be migrated without loss.
+    WindowsDsh {
+        request: dsh_live::Request,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+enum Turn {
+    AppServer {
+        input: runtime::Request,
+    },
+    Acp {
+        id: String,
+        request: String,
+        text: String,
+        selection: native_preview::ExpectedSelection,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+enum Cancellation {
+    AppServer { target: stop::Binding },
+    Acp { id: String, request: String },
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum Recovery {
+    AppServer { runtime_id: String, session: i64 },
+    Acp { id: String, request: String },
+}
+
+enum Route {
+    Access,
+    Auth(agent_auth::Request),
+    Codex(codex::Command),
+    Acp(Option<Provider>, native_preview::Request),
+    WindowsDsh(dsh_live::Request),
+}
+
+impl Request {
+    fn route(self) -> Ipc<Route> {
+        use agent_auth::Request as Auth;
+        use codex::Command as Native;
+        use native_preview::Request as Acp;
+        use Operation as Op;
+        use Provider::*;
+        let route = match (self.provider, self.action) {
+            (None, Op::Access {}) => Route::Access,
+            (None, Op::AuthStatus {}) => Route::Auth(Auth::Status {}),
+            (Some(id), Op::Probe {}) => Route::Auth(Auth::Probe { agent: id.auth()? }),
+            (Some(id), Op::StartLogin {}) => Route::Auth(Auth::StartLogin { agent: id.auth()? }),
+            (Some(id), Op::CancelLogin {}) => Route::Auth(Auth::CancelLogin { agent: id.auth()? }),
+            (Some(id), Op::ClearFlow {}) => Route::Auth(Auth::ClearFlow { agent: id.auth()? }),
+            (Some(Codex), Op::Discover {}) => Route::Codex(Native::Discover),
+            (Some(Codex), Op::Connect {}) => Route::Codex(Native::Connect),
+            (
+                Some(Codex),
+                Op::ReadAccount {
+                    request: agent_account::Request::Read {},
+                },
+            ) => Route::Codex(Native::ReadAccount),
+            (
+                Some(Codex),
+                Op::Disconnect {
+                    runtime_id: Some(id),
+                },
+            ) => Route::Codex(Native::Disconnect(id)),
+            (
+                Some(Codex),
+                Op::Send {
+                    turn: Turn::AppServer { input },
+                },
+            ) => Route::Codex(Native::Send(input)),
+            (
+                Some(Codex),
+                Op::Cancel {
+                    binding: Cancellation::AppServer { target },
+                },
+            ) => Route::Codex(Native::Cancel(target)),
+            (
+                Some(Codex),
+                Op::Reconcile {
+                    target:
+                        Recovery::AppServer {
+                            runtime_id,
+                            session,
+                        },
+                },
+            ) => Route::Codex(Native::Reconcile(runtime_id, session)),
+            (None, Op::Status {}) => Route::Acp(None, Acp::Status {}),
+            (None, Op::AutoStart {}) => Route::Acp(None, Acp::AutoStart {}),
+            (Some(DeepSeekHarness), Op::WindowsDsh { request }) => Route::WindowsDsh(request),
+            (Some(id), op) => {
+                let agent = id.acp()?;
+                if id == Cursor
+                    && !matches!(
+                        op,
+                        Op::SessionLifecycle { .. } | Op::Disconnect { .. } | Op::Cancel { .. }
+                    )
+                {
+                    return Err(UNSUPPORTED.into());
+                }
+                let request = match op {
+                    Op::Connect {} => Acp::Connect { agent },
+                    Op::Disconnect { runtime_id: None } => Acp::Disconnect { agent },
+                    Op::New {} => Acp::New { agent },
+                    Op::NewInProject { project_id } => Acp::NewInProject { agent, project_id },
+                    Op::List {} => Acp::List { agent },
+                    Op::Resume { id } => Acp::Resume { agent, id },
+                    Op::Select { id, key, value } => Acp::Select {
+                        agent,
+                        id,
+                        key,
+                        value,
+                    },
+                    Op::RecheckConfig { id } => Acp::RecheckConfig { agent, id },
+                    Op::Quota {} => Acp::Quota { agent },
+                    Op::SessionLifecycle {
+                        id,
+                        action,
+                        expected_project_id,
+                        project_id,
+                        expected_turns,
+                        expected_revision,
+                    } => Acp::SessionLifecycle {
+                        agent,
+                        id,
+                        action,
+                        expected_project_id,
+                        project_id,
+                        expected_turns,
+                        expected_revision,
+                    },
+                    Op::Send {
+                        turn:
+                            Turn::Acp {
+                                id,
+                                request,
+                                text,
+                                selection,
+                            },
+                    } => Acp::Send {
+                        agent,
+                        id,
+                        request,
+                        text,
+                        selection,
+                    },
+                    Op::Cancel {
+                        binding: Cancellation::Acp { id, request },
+                    } => Acp::Cancel { agent, id, request },
+                    Op::Reconcile {
+                        target: Recovery::Acp { id, request },
+                    } => Acp::Reconcile { agent, id, request },
+                    _ => return Err(INVALID.into()),
+                };
+                Route::Acp(Some(id), request)
+            }
+            _ => return Err(INVALID.into()),
+        };
+        Ok(route)
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Frame {
+    provider: Provider,
+    // WS02 payloads remain byte-for-byte domain events. Routing metadata
+    // must not rewrite runtime/turn IDs, epochs, sequence or stop evidence.
+    event: Value,
+}
+
+struct Stream {
+    owner: Option<Provider>,
+    target: Channel<Frame>,
+}
+impl Stream {
+    fn emit(&self, event: Value) {
+        if let Some(provider) = self.owner {
+            let _ = self.target.send(Frame { provider, event });
+        }
+    }
+}
+
+trait ProviderDriver {
+    type Command;
+    async fn execute(app: AppHandle, command: Self::Command, events: Option<Stream>) -> Reply;
+}
+
+impl Route {
+    fn stream_owner(&self) -> Option<Option<Provider>> {
+        match self {
+            Self::Codex(codex::Command::Connect) => Some(Some(Provider::Codex)),
+            Self::Acp(id, _) => Some(*id),
+            Self::WindowsDsh(_) => Some(Some(Provider::DeepSeekHarness)),
+            _ => None,
+        }
+    }
+    async fn execute(self, window: WebviewWindow, events: Option<Channel<Frame>>) -> Reply {
+        let stream = match (self.stream_owner(), events) {
+            (Some(owner), Some(target)) => Some(Stream { owner, target }),
+            (None, None) => None,
+            _ => return Err(json!(INVALID)),
+        };
+        let app = window.app_handle().clone();
+        match self {
+            Self::Access => Ok(json!({"noProvider":provider_stats::no_provider_mode()})),
+            Self::Auth(request) => agent_auth::dispatch(window, app.state(), app.state(), request)
+                .await
+                .map_err(Value::String),
+            Self::Codex(command) => codex::AppServer::execute(app, command, stream).await,
+            Self::Acp(_, command) => acp::Acp::execute(app, command, stream).await,
+            Self::WindowsDsh(command) => acp::WindowsDsh::execute(app, command, stream).await,
+        }
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn provider_request(window: WebviewWindow, request: Request) -> Reply {
+    only_main_window(&window).map_err(Value::String)?;
+    request
+        .route()
+        .map_err(Value::String)?
+        .execute(window, None)
+        .await
+}
+
+#[tauri::command]
+pub(crate) async fn provider_stream(
+    window: WebviewWindow,
+    request: Request,
+    events: Channel<Frame>,
+) -> Reply {
+    only_main_window(&window).map_err(Value::String)?;
+    request
+        .route()
+        .map_err(Value::String)?
+        .execute(window, Some(events))
+        .await
+}

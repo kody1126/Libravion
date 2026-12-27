@@ -28,7 +28,7 @@ async function settle(ms = 0) { await act(async () => { await new Promise(r => s
 async function waitFor(check, label) { for (let i = 0; i < 160; i++) { if (check()) return; await settle(5) } assert.fail('timeout ' + label) }
 function buttons(root, needle) { return root.findAll(n => n.type === 'button' && textOf(n).includes(needle)) }
 function tabs(root) { return root.findAll(n => n.props && n.props.role === 'tab') }
-const { DshFixtureDiagnostics } = await loadDesktopModule('/src/DshNativePanel.tsx')
+const { DshFixtureDiagnostics } = await loadDesktopModule('/test/fixtures/DshNativePanel.tsx')
 after(closeComponentServer)
 
 test('M5-C F08 send failure keeps the session draft while per-session busy remains scoped', async () => {

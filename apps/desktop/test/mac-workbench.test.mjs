@@ -86,10 +86,39 @@ test('preferences follow the OS until overridden, synchronize only known themes 
     ['readTheme','themeDark','themeLight','themeSystem','diagnostics','quota','close'].map(d => ['preferences_action', d]))
 })
 
+test('preferences revoke only an existing opt-in and change the committed send key across views', async () => {
+  handler = (_, {destination}) => destination === 'readTheme' || destination === 'startupStatus'
+  const root = await mount(PreferencesWindow)
+  await click(buttonByText(root, '账户与连接'))
+  await click(buttonByText(root, '关闭自动连接'))
+  assert.match(textOf(root), /自动连接 Codex · 已关闭/)
+  assert.equal(root.findAllByType('button').some(node => textOf(node).includes('关闭自动连接')), false)
+  await click(buttonByText(root, '快捷键'))
+  const only = () => buttonByText(root, '仅 ⌘Enter')
+  const preference = 'libravion.composer.send'
+  await click(only())
+  assert.equal(only().props['aria-pressed'], true)
+  assert.equal(stored.get(preference), 'modifier')
+  assert.match(textOf(root), /Enter 或 ⇧Enter/)
+  await act(async () => events.dispatchEvent(new CustomEvent('libravion:send-key', { detail: 'anything' })))
+  assert.equal(only().props['aria-pressed'], true)
+  await act(async () => {
+    stored.delete(preference)
+    events.dispatchEvent(Object.assign(new Event('storage'), { key: preference }))
+  })
+  assert.equal(only().props['aria-pressed'], false)
+  handler = () => { throw Error('opaque error') }
+  await click(only())
+  assert.equal(only().props['aria-pressed'], false)
+  assert.equal(stored.has(preference), false)
+  assert.deepEqual(calls.map(([command, args]) => [command, args.destination]),
+    ['readTheme','disableStartup','sendWithCommand','sendWithCommand'].map(d => ['preferences_action', d]))
+})
+
 test('absent settings bridge reports a local problem without mounting another host', async () => {
   handler = () => { throw Error('opaque details') }
   const root = await mount(PreferencesWindow)
-  await click(buttonByText(root, '软件更新'))
+  await click(buttonByText(root, '检查更新'))
   assert.match(textOf(root.findByProps({role: 'alert'})), /未能与工作台同步/)
   assert.doesNotMatch(textOf(root), /opaque details/)
   assert.deepEqual(calls.map(([command, args]) => [command, args.destination]), [['preferences_action', 'readTheme'], ['preferences_action', 'updates']])

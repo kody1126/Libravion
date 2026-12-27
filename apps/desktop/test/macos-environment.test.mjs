@@ -212,3 +212,32 @@ test('the installer shortcut is limited to a bound package, no webview path and 
   assert.equal(root().findAllByProps({ id: 'agent-account-installer-codex' }).length, 0)
   assert.equal(calls.at(-1), 'desktop_environment')
 })
+test('a verified personal selection replaces the installer shortcut and never triggers login', async () => {
+  let changed = 0
+  answer = () => ({ ...fixture(), package: 'missing', installerBound: true, standalone: true })
+  await update({ onCliBound: () => { changed++ } })
+  assert.equal(root().findAllByProps({ id: 'agent-account-installer-codex' }).length, 0)
+  assert.match(textOf(root()), /bin\/codex/)
+  choice = () => 'verified'
+  answer = () => ({ ...fixture(), selected: true })
+  await act(async () => root().findByProps({ id: 'agent-account-select-codex' }).props.onClick())
+  assert.equal(changed, 1)
+  await act(async () => buttonByText(root(), '更多操作').props.onClick())
+  assert.match(textOf(root()), /已绑定独立版/)
+  assert.deepEqual(calls, ['desktop_environment', 'choose_local_cli', 'desktop_environment'])
+})
+
+test('closing the account page while the native picker is open still retires the old desktop binding', async () => {
+  const effects = []
+  const report = { ...fixture(), package: 'missing' }
+  await update({ onCliBound: () => effects.push('invalidate'),
+    macEnvironment: { report, refresh: () => effects.push('inspect') } })
+  let finish
+  choice = () => new Promise(resolve => { finish = resolve })
+  await act(async () => { root().findByProps({ id: 'agent-account-select-codex' }).props.onClick() })
+  await act(async () => screen.unmount())
+  screen = null
+  await act(async () => finish('verified'))
+  assert.deepEqual(effects, ['invalidate', 'inspect'])
+  assert.deepEqual(calls, ['choose_local_cli'])
+})

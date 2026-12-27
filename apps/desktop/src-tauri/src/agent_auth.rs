@@ -1,6 +1,6 @@
 //! Unified native account authorization & read-only auth-status host for the
 //! five Track A Agents (Codex, DeepSeek Harness, Antigravity, MiniMax Code,
-//! Cursor / Grok Build).
+//! legacy Cursor Agent). Grok Build is a separate product.
 //!
 //! Hard boundaries:
 //! - Never reads/copies credential files, cookies, or private daemon stores.
@@ -10,8 +10,8 @@
 //! - `agy login --status` was traced (2026-12-20) opening
 //!   `%USERPROFILE%\.gemini\config\config.json` with no isolation flags; the
 //!   automated probe therefore fails closed as `blocked`.
-//! - Cursor / Grok Build fails closed as `blocked` when only the Electron IDE
-//!   is installed and no standalone `cursor-agent` / `grok` CLI exists.
+//! - Cursor Agent fails closed as `blocked` when only the Electron IDE
+//!   is installed and no standalone Cursor CLI exists.
 //! - Official browser sign-in runs ONLY after an explicit user click, inside a
 //!   Windows Job (`ProcessTree`), with a 180s timeout, cancel support, and
 //!   automatic read-back verification (never assuming exit 0 == signed in).
@@ -183,6 +183,8 @@ impl ActiveLogin {
 struct Inner {
     ticket_seq: u64,
     snapshot_seq: u64,
+    // Local attempt number only. Never expose the vendor's login identifier.
+    codex_attempt: u64,
     codex_readback: Option<Value>,
     closed: bool,
     update_holds: usize,
@@ -245,6 +247,7 @@ impl Host {
             inner: Arc::new(Mutex::new(Inner {
                 ticket_seq: 0,
                 snapshot_seq: 0,
+                codex_attempt: 0,
                 codex_readback: None,
                 closed: false,
                 update_holds: 0,
@@ -362,6 +365,7 @@ impl Host {
             "schema": SCHEMA,
             "noProviderMode": self.no_provider,
             "revision": inner.snapshot_seq,
+            "codexAttempt": inner.codex_attempt,
             "codexReadback": inner.codex_readback,
             "agents": agents,
         }))
@@ -614,7 +618,7 @@ impl Host {
             AuthAgent::CursorAgent => {
                 let probe = cursor_install_probe();
                 let cli = probe.standalone_cli.ok_or_else(|| {
-                    probe.blocked_reason.unwrap_or_else(|| "未发现 Cursor / Grok Build 独立登录命令行".into())
+                    probe.blocked_reason.unwrap_or_else(|| "未发现 Cursor 独立登录命令行".into())
                 })?;
                 let args = probe.cli_kind.unwrap_or(CursorCliKind::CursorAgent).login_args();
                 let mut cmd = Command::new(cli);
@@ -657,6 +661,7 @@ impl Host {
             if agent == AuthAgent::Codex { inner.codex_readback = None; }
             inner.ticket_seq = inner.ticket_seq.saturating_add(1);
             let ticket = inner.ticket_seq;
+            if agent == AuthAgent::Codex { inner.codex_attempt = ticket; }
             let previous_flow = inner.flows.get(&key).cloned().unwrap_or_default();
             inner.jobs.insert(
                 key.clone(),
@@ -1288,8 +1293,7 @@ fn probe_cursor_with_install(
     probe_cli_with_install(install, "Cursor CLI", run_status)
 }
 
-#[tauri::command]
-pub async fn agent_auth_request(
+pub(crate) async fn dispatch(
     window: WebviewWindow,
     host: State<'_, Host>,
     core: State<'_, crate::Core>,
@@ -1347,6 +1351,7 @@ mod tests {
         let status = host.snapshot().unwrap();
         assert_eq!(status["agents"]["codex"]["flow"]["reason"], "cancelUnconfirmed");
         assert!(status["codexReadback"].is_null());
+        assert_eq!(status["codexAttempt"], first);
         let (second, _) = host.reserve_login(AuthAgent::Codex).unwrap();
         host.finish_codex(first, Ok(json!({"stale":true})));
         assert!(host.login_in_progress());
@@ -1354,6 +1359,7 @@ mod tests {
         let status = host.snapshot().unwrap();
         assert_eq!(status["agents"]["codex"]["flow"]["state"], "succeeded");
         assert_eq!(status["codexReadback"]["account"]["type"], "chatgpt");
+        assert_eq!(status["codexAttempt"], second);
         assert!(host.login_command(AuthAgent::Codex).is_err());
         let _hold = host.acquire_update_hold().unwrap();
         assert!(host.reserve_login(AuthAgent::Codex).is_err());

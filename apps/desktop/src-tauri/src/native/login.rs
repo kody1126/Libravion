@@ -87,6 +87,13 @@ impl Server {
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                         _ => return Err("loginTransportFailed"),
                     };
+                    // Login waits on the raw channel. A change can precede a
+                    // rejection or cancellation and must also revoke the old
+                    // session in those cases.
+                    if frame["method"] == "account/updated" {
+                        self.revoke_account();
+                        continue;
+                    }
                     if frame["method"] != "account/login/completed"
                         || frame["params"]["loginId"] != id
                     {
@@ -242,6 +249,7 @@ mod tests {
                 Instant::now() + Duration::from_secs(if mode == "login-wrong" { 1 } else { 6 }),
             );
             assert!(opened.get());
+            assert_eq!(server.account_revoked, matches!(mode, "login-success" | "login-rejected"));
             #[cfg(target_os = "macos")]
             assert!(!server.chat.as_ref().unwrap().h2_auth_only);
             assert_eq!(

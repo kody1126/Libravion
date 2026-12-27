@@ -122,7 +122,7 @@ export const ACCOUNT_AGENT_FACTS: readonly AgentAccountFacts[] = [
     integrated: true,
     loginCommand: 'codex login',
     loginNote:
-      '使用「使用官方账号登录」完成 ChatGPT 授权。macOS 隔离聊天不继承终端登录。不要使用 --with-api-key，那会把计费改为按量付费 API。',
+      '点「使用官方账号登录」完成 ChatGPT 授权。Mac 版不会导入终端账号。请勿改用 API 密钥，以免切换到按量付费 API。',
     billingOptions: [
       { source: 'subscription', note: 'ChatGPT 账号登录：用量计入套餐含额度' },
       { source: 'payg_api', note: 'API Key：按 API 价格计费，不占套餐额度' },
@@ -787,6 +787,7 @@ export type AgentAuthEntry = {
 }
 export type AgentAuthSnapshot = {
   revision?: number
+  codexAttempt?: number
   codexReadback?: CodexAccountSnapshot | null
   schema: number
   noProviderMode: boolean
@@ -851,10 +852,12 @@ export function parseAgentAuthSnapshot(value: unknown): AgentAuthSnapshot | null
   // The readback can identify the completed login but must never make an
   // old runtime appear ready, even if a peer echoed its catalog epoch.
   const readback = agents.codex?.flow.state === 'succeeded' ? parseCodexSnapshot(value['codexReadback']) : null
+  const attempt = unsigned(value['codexAttempt'])
   if (readback) delete readback.catalogEpoch
   return {
     schema: 1,
     ...(typeof value['revision'] === 'number' ? { revision: value['revision'] } : {}),
+    ...(attempt ? { codexAttempt: attempt } : {}),
     codexReadback: readback,
     noProviderMode: value['noProviderMode'] === true,
     agents,
@@ -1204,8 +1207,13 @@ export function buildAccountRows(input: {
           canReconnect: available && !gateClosed,
         }
       }
-      case 'grok-build':
-        return { ...base, ...notIntegrated(facts) }
+      case 'grok-build': {
+        const entry = notIntegrated(facts)
+        const inventory = input.preview?.agents?.['cursor-agent']?.install
+        const detected = isObject(inventory) && inventory['grokBuildDetected'] === true
+        return { ...base, ...entry, login: detected ?
+          { ...entry.login, detail: '检测到 Grok Build 命令行工具，尚未验证登录或对话接口。' } : entry.login }
+      }
       case 'cursor': {
         const previewState = input.preview?.agents?.['cursor-agent']
         const install = previewState?.install

@@ -459,6 +459,7 @@ impl Job {
     ) -> Result<()> {
         let mut s = self.lock()?;
         s.pending = None;
+        s.input = None;
         s.phase = phase;
         s.stop = stop;
         s.result = output(result);

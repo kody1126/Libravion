@@ -69,7 +69,8 @@ def build_binary(commit, package_digest):
     require(sources() == commit, "Source moved during build")
     exe = target / "release/Libravion"
     require(output("/usr/bin/lipo", "-archs", exe) == "arm64", "Non-native binary")
-    require(commit.encode("ascii") in exe.read_bytes(), "Build SHA missing from host")
+    audit = runpy.run_path(str(DESKTOP / "scripts/check-release-boundary.py"))
+    audit["check_release"](exe, DESKTOP / "dist", commit)
     libraries = output("/usr/bin/otool", "-L", exe).splitlines()[1:]
     require(libraries and all(line.strip().startswith(("/System/Library/", "/usr/lib/")) for line in libraries),
             "Non-system runtime dependency")
@@ -146,11 +147,15 @@ def build(destination, package, expected):
     require(sha(optional / PACKAGE) == expected, "Dependency copy mismatch")
     (volume / "使用说明.txt").write_text(
         "Libravion · Apple Silicon · 本机版\n\n"
-        "把 Libravion 拖入 Applications，已有同名应用时请停止，避免覆盖。\n"
-        "从应用程序打开 Libravion，在首页或「Agent 与账户」核对这台 Mac 的安装状态。\n"
-        "仅在缺少独立包时打开映像内的 Codex 文件夹，双击随附依赖包并在系统安装器中确认，再点「重新检查」。\n"
-        "已核验的独立包无需重装。推出磁盘，点「连接 Codex」，在系统对话框中确认。\n"
-        "使用独立官方登录，完成后点「重新连接并核对账号与额度」。核对后再发送，旧记录不会自动重发。\n\n"
+        "首次安装时，把 Libravion 拖入 Applications。已有同名应用时，先完全退出旧版。\n"
+        "升级前请完整备份 ~/Library/Application Support/com.libravion.desktop.personal，并另存旧应用。不要移动或重建原数据目录。\n"
+        "确认备份后再替换应用，推出磁盘，从「应用程序」打开。升级提示中点「取消」可安全退出。\n"
+        "选「备份并升级」将校验数据库备份并升级到 v12。不要让旧版打开升级后的数据库。\n\n"
+        "在「Agent 与账户」核对 Codex。已核验的安装无需重装。可选择官方 Apple Silicon 独立版 0.179.0 的 bin/codex。\n"
+        "确需安装依赖时，重新打开映像，在 Codex 文件夹中双击随附的安装包并在系统安装器中确认，再点「重新检查」。\n"
+        "需要连接时，点「连接 Codex」，在系统对话框中确认。登录只通过官方流程进行，不会导入终端凭据。\n"
+        "登录完成后请核对账号、模型及订阅额度。若未自动更新，点「重新连接并核对账号与额度」。确认计费后再发送。\n"
+        "只查看本地历史时可跳过连接。其他 Mac Agent 的安装提示仅用于识别，不代表能够聊天。\n\n"
         "本机临时签名封装，未做 Apple 公证。保持系统安全设置。如系统拦截请停止，不要绕过。\n"
         f"源码 {commit}\n", encoding="utf-8")
     image = destination / IMAGE

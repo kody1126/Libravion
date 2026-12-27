@@ -1,8 +1,10 @@
 //! Human-only command/exec PTY. Never infer terminal input from model output.
+mod transcript;
 use super::{json, Duration, Instant, Result, Server};
 use crate::engineering::{Job, TerminalInput};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::sync::mpsc::RecvTimeoutError;
+pub(super) use transcript::Transcript;
 
 impl Job {
     pub(crate) fn input(&self, request: &str, input: TerminalInput) -> Result<()> {
@@ -54,7 +56,7 @@ impl Server {
         }
         let mut deadline = Instant::now() + Duration::from_secs(305);
         let mut outstanding = None;
-        let mut bytes = Vec::new();
+        let mut output = Transcript::default();
         loop {
             if Instant::now() >= deadline {
                 return Err("终端超时".into());
@@ -104,6 +106,7 @@ impl Server {
                 }
                 if v["id"] == exec {
                     let code = v["result"]["exitCode"].as_i64().ok_or("缺少退出码")?;
+                    output.finish(job.lock()?.terminal.as_mut().ok_or("终端未就绪")?);
                     self.stop.terminated = true;
                     return Ok(code);
                 }
@@ -123,18 +126,12 @@ impl Server {
                     continue;
                 }
                 let chunk = STANDARD.decode(p["deltaBase64"].as_str().ok_or("无效输出")?)?;
-                if chunk.len() + bytes.len() > 131072 {
-                    return Err("输出超限".into());
-                }
-                bytes.extend(chunk);
-                let mut text: String = String::from_utf8_lossy(&bytes)
-                    .chars()
-                    .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
-                    .collect();
-                if p["capReached"] == true {
-                    text.push_str("\n[输出已截断]")
-                }
-                job.lock()?.terminal = Some(text);
+                output.append(
+                    job.lock()?.terminal.as_mut().ok_or("终端未就绪")?,
+                    &chunk,
+                    p["stream"] == "stderr",
+                    p["capReached"] == true,
+                )?;
             }
         }
     }

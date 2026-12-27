@@ -3,6 +3,8 @@ use crate::{
     Core, Result,
 };
 use std::time::Instant;
+#[derive(serde::Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct Request {
     pub runtime_id: String,
     pub catalog_epoch: u64,

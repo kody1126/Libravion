@@ -1,0 +1,583 @@
+//! Synthetic repositories only. Neither fixture construction nor the tests
+//! inherit developer Git config, HOME, credentials, hooks, or transports.
+use super::{
+    context_reference,
+    git::GIT,
+    repository::Repository,
+    shadow::Snapshot,
+    worktree::{bind, publish, Plan},
+    Fault, Request,
+};
+use crate::store::{Edit, Store};
+use std::{
+    fs::{self, File},
+    os::unix::fs::{symlink, PermissionsExt},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+use tempfile::TempDir;
+
+fn fixture_git(root: &Path, args: &[&str]) -> String {
+    let out = Command::new(GIT)
+        .env_clear()
+        .current_dir(root)
+        .env("HOME", root.parent().unwrap())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_ATTR_NOSYSTEM", "1")
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .stdin(Stdio::null())
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "protocol.allow=never",
+            "-c",
+            "credential.helper=",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?} failed in scratch");
+    String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
+}
+
+struct Fixture {
+    _base: TempDir,
+    root: PathBuf,
+    db: Store,
+    bound: i64,
+    sha: String,
+}
+
+pub(crate) fn test_repository() -> (TempDir, PathBuf) {
+    let Fixture {
+        _base, root, db, ..
+    } = Fixture::new();
+    drop(db);
+    (_base, root)
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let base = tempfile::Builder::new()
+            .prefix("libravion-git-test-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in("/private/tmp")
+            .unwrap();
+        let root = base.path().join("合成 repo");
+        fs::create_dir(&root).unwrap();
+        fixture_git(&root, &["init", "--initial-branch=main", "--template="]);
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("src/初始 file.txt"), "original\n").unwrap();
+        fs::write(root.join("README.md"), "offline\n").unwrap();
+        fs::write(root.join(".gitignore"), "node_modules/\n.env\n").unwrap();
+        fs::write(
+            root.join(".gitattributes"),
+            "*.txt filter=example diff=example\n",
+        )
+        .unwrap();
+        fixture_git(
+            &root,
+            &[
+                "add",
+                "--",
+                "src",
+                ".gitattributes",
+                ".gitignore",
+                "README.md",
+            ],
+        );
+        let tree = fixture_git(&root, &["write-tree"]);
+        let author = "Fixture <offline@example.invalid> 1700000000 +0000";
+        fs::write(
+            base.path().join("fixture-object"),
+            format!("tree {tree}\nauthor {author}\ncommitter {author}\n\nsynthetic tree\n"),
+        )
+        .unwrap();
+        let sha = fixture_git(
+            &root,
+            &["hash-object", "-w", "-t", "commit", "../fixture-object"],
+        );
+        fs::write(root.join(".git/refs/heads/main"), format!("{sha}\n")).unwrap();
+        let mut db = Store::open(&base.path().join("test.sqlite")).unwrap();
+        db.edit(Edit::Project {
+            name: "Synthetic".into(),
+        })
+        .unwrap();
+        let bound = db
+            .bind_project_folder(1, root.to_str().unwrap())
+            .unwrap()
+            .bound_at_ms;
+        Self {
+            _base: base,
+            root,
+            db,
+            bound,
+            sha,
+        }
+    }
+
+    fn repo(&self) -> Repository {
+        Repository::bound(&self.db, 1, Some(self.bound)).unwrap().1
+    }
+}
+
+#[test]
+fn project_git_actual_status_diff_and_context_are_bounded_and_do_not_mutate_the_live_index() {
+    let _guard = super::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new();
+    fs::create_dir(f.root.join("node_modules")).unwrap();
+    fs::write(f.root.join("node_modules/ignore.js"), "ignored").unwrap();
+    fs::write(f.root.join(".env"), "SYNTHETIC_VALUE=never_copy").unwrap();
+    let repo = f.repo();
+    let clean = Snapshot::capture(&repo).unwrap();
+    clean.report.writable().unwrap();
+    assert_eq!(repo.head().commit.as_ref(), Some(&f.sha));
+    fs::write(f.root.join("src/初始 file.txt"), "staged\n").unwrap();
+    fixture_git(&f.root, &["add", "--", "src/初始 file.txt"]);
+    fs::write(f.root.join("src/初始 file.txt"), "unstaged\n").unwrap();
+    fs::write(f.root.join("-new file.txt"), "untracked text\n").unwrap();
+    fs::remove_file(f.root.join("README.md")).unwrap();
+    let index = fs::read(f.root.join(".git/index")).unwrap();
+    let dirty = Snapshot::capture(&repo).unwrap();
+    assert_eq!(dirty.report.writable(), Err(Fault::Dirty));
+    assert_eq!(
+        dirty.report.check(&clean.report.snapshot),
+        Err(Fault::Stale)
+    );
+    assert_eq!(dirty.report.changes.len(), 3);
+    for (i, item) in dirty.report.changes.iter().enumerate() {
+        let patch = dirty.diff(&repo, i).unwrap();
+        match item.status.as_str() {
+            " D" => assert!(patch.contains("-offline")),
+            "MM" => assert!(
+                patch.contains("-original")
+                    && patch.contains("+staged")
+                    && patch.contains("+unstaged")
+            ),
+            "??" => assert!(patch.contains("+untracked text")),
+            _ => panic!("unexpected synthetic change {:?}", item),
+        }
+    }
+    assert_eq!(dirty.diff(&repo, 999), Err(Fault::Stale));
+    let reference = context_reference(&f.db, 1).unwrap();
+    assert_eq!(context_reference(&f.db, 1).unwrap(), reference);
+    assert!(
+        reference.contains(&f.sha) && reference.contains("main") && reference.contains("合成 repo")
+    );
+    assert!(
+        reference.contains("[MM] src/初始 file.txt") && reference.contains("[??] -new file.txt")
+    );
+    assert!(
+        !reference.contains("/private/")
+            && !reference.contains("never_copy")
+            && !reference.contains("unstaged")
+    );
+    assert_eq!(fs::read(f.root.join(".git/index")).unwrap(), index);
+}
+
+#[test]
+fn project_git_creates_valid_new_branch_and_worktree_then_rebinds_without_touching_existing_checkout(
+) {
+    let mut f = Fixture::new();
+    let repo = f.repo();
+    let before = fs::read(f.root.join(".git/index")).unwrap();
+    let plan = Plan::create(&repo, "review-1").unwrap();
+    let (_, message, _) = plan.confirmation(&repo, 1).unwrap();
+    assert!(message.contains("review-1") && message.contains(&f.sha));
+    let status = Snapshot::capture(&repo).unwrap();
+    let next = publish(&repo, &status, &plan).unwrap();
+    assert_eq!(fixture_git(&next.path, &["rev-parse", "HEAD"]), f.sha);
+    assert_eq!(
+        fixture_git(&next.path, &["branch", "--show-current"]),
+        "review-1"
+    );
+    assert!(fixture_git(&next.path, &["status", "--porcelain"]).is_empty());
+    assert!(
+        fixture_git(&f.root, &["worktree", "list", "--porcelain"]).contains("refs/heads/review-1")
+    );
+    assert_eq!(fs::read(f.root.join(".git/index")).unwrap(), before);
+    assert_eq!(fixture_git(&f.root, &["branch", "--show-current"]), "main");
+    assert_eq!(Plan::create(&repo, "review-1"), Err(Fault::Collision));
+    bind(&mut f.db, 1, f.bound, &next).unwrap();
+    assert!(Repository::bound(&f.db, 1, Some(f.bound)).is_err());
+    let (current, after) = Repository::bound(&f.db, 1, None).unwrap();
+    assert!(current.bound_at_ms > f.bound);
+    assert_eq!(after.path, next.path);
+    Snapshot::capture(&after)
+        .unwrap()
+        .report
+        .writable()
+        .unwrap();
+    let Plan::Switch(main) = Plan::switch(&after, 0).unwrap() else {
+        panic!()
+    };
+    let back = after.target(&main).unwrap();
+    assert_eq!(back.path, f.root);
+    bind(&mut f.db, 1, current.bound_at_ms, &back).unwrap();
+    assert_eq!(
+        f.db.project_folder(1).unwrap().unwrap().canonical_path,
+        f.root.to_str().unwrap()
+    );
+    assert_eq!(
+        fs::read(next.path.join("src/初始 file.txt")).unwrap(),
+        b"original\n"
+    );
+}
+
+#[test]
+fn project_git_status_handles_malicious_configuration_and_protects_sensitive_paths_and_diff_values()
+{
+    let f = Fixture::new();
+    let trap = f.root.join(".git/never-execute");
+    let marker = f.root.join("sentinel");
+    fs::write(&trap, format!("#!/bin/sh\n: > '{}'\n", marker.display())).unwrap();
+    fs::set_permissions(&trap, fs::Permissions::from_mode(0o700)).unwrap();
+    let trap = trap.to_str().unwrap();
+    fs::write(f.root.join(".git/config"), format!(
+        "[include]\n path = /never/read/global\n[core]\n fsmonitor = {trap}\n hooksPath = {trap}\n worktree = /invalid\n[filter \"example\"]\n clean = {trap}\n smudge = {trap}\n[diff \"example\"]\n textconv = {trap}\n command = {trap}\n[credential]\n helper = !{trap}\n"
+    )).unwrap();
+    fs::write(f.root.join("auth.json"), "synthetic withheld").unwrap();
+    fs::write(f.root.join("src/初始 file.txt"), "updated\n").unwrap();
+    fs::write(f.root.join("notes.txt"), "password=synthetic-only\n").unwrap();
+    let repo = f.repo();
+    let scan = Snapshot::capture(&repo).unwrap();
+    assert_eq!(scan.report.hidden, 1);
+    let raw = serde_json::to_string(&scan.report).unwrap();
+    assert!(!raw.contains("auth.json") && !raw.contains("synthetic") && !raw.contains(trap));
+    assert_eq!(
+        fs::metadata(scan.scratch.tree.join("auth.json"))
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        fs::metadata(scan.scratch.tree.join("notes.txt"))
+            .unwrap()
+            .len(),
+        0
+    );
+    for (i, item) in scan.report.changes.iter().enumerate() {
+        if item.path == "notes.txt" {
+            assert_eq!(scan.diff(&repo, i), Err(Fault::Protected));
+        } else {
+            assert!(scan.diff(&repo, i).unwrap().contains("+updated"));
+        }
+    }
+    assert!(!marker.exists());
+}
+
+#[test]
+fn project_git_rejects_dirty_stale_and_colliding_worktree_requests() {
+    let f = Fixture::new();
+    let repo = f.repo();
+    let plan = Plan::create(&repo, "task").unwrap();
+    let first = Snapshot::capture(&repo).unwrap();
+    fs::write(f.root.join("README.md"), "changed after approval\n").unwrap();
+    assert!(matches!(publish(&repo, &first, &plan), Err(Fault::Stale)));
+    let changed = Snapshot::capture(&repo).unwrap();
+    assert!(matches!(publish(&repo, &changed, &plan), Err(Fault::Dirty)));
+    assert!(!plan.path(&repo).exists() && !f.root.join(".git/refs/heads/task").exists());
+    fs::create_dir(plan.path(&repo)).unwrap();
+    fs::write(plan.path(&repo).join("mine"), "keep").unwrap();
+    assert_eq!(Plan::create(&repo, "task"), Err(Fault::Collision));
+    assert_eq!(fs::read(plan.path(&repo).join("mine")).unwrap(), b"keep");
+    for bad in [
+        "",
+        "main",
+        "-b",
+        "a/b",
+        "a.lock",
+        "a..b",
+        "../x",
+        "x\n",
+        "HEAD",
+        ".hidden",
+        "AUTH.json",
+    ] {
+        assert!(Plan::create(&repo, bad).is_err(), "{bad:?}");
+    }
+    fs::write(
+        f.root.join(".git/packed-refs"),
+        format!("{} refs/heads/packed\n", f.sha),
+    )
+    .unwrap();
+    assert_eq!(Plan::create(&repo, "packed"), Err(Fault::Collision));
+    fs::write(f.root.join(".git/index.lock"), "").unwrap();
+    assert!(f.repo().operation);
+}
+
+#[test]
+fn project_git_denies_link_traversal_stale_identity_unselected_projects_and_arbitrary_commands() {
+    let _guard = super::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut f = Fixture::new();
+    let outside = f.root.parent().unwrap().join("outside");
+    fs::write(&outside, "synthetic outside").unwrap();
+    symlink(&outside, f.root.join("document.md")).unwrap();
+    let repo = f.repo();
+    let scan = Snapshot::capture(&repo).unwrap();
+    assert!(scan.report.hidden > 0 && scan.report.changes.is_empty());
+    assert_eq!(scan.report.writable(), Err(Fault::Dirty));
+    fs::hard_link(&outside, f.root.join("alias.txt")).unwrap();
+    assert!(Snapshot::capture(&repo).is_err());
+    let linked = f.root.parent().unwrap().join("bad-link");
+    fs::create_dir(&linked).unwrap();
+    fs::write(
+        linked.join(".git"),
+        "gitdir: /unselected/path/.git/worktrees/bad\n",
+    )
+    .unwrap();
+    assert!(Repository::open(&linked, File::open(&linked).unwrap()).is_err());
+    fs::rename(&f.root, f.root.with_file_name("displaced")).unwrap();
+    fs::create_dir(&f.root).unwrap();
+    assert!(Repository::bound(&f.db, 1, Some(f.bound)).is_err());
+    assert_eq!(
+        crate::project_folder::read_binding(&f.db, 1)
+            .unwrap()
+            .unwrap()
+            .git
+            .unwrap()
+            .state,
+        "inaccessible"
+    );
+    f.db.edit(Edit::Project {
+        name: "Other".into(),
+    })
+    .unwrap();
+    assert!(context_reference(&f.db, 1).is_err());
+    for invalid in [
+        r#"{"boundAtMs":1,"action":{"op":"command","name":"fetch"}}"#,
+        r#"{"boundAtMs":1,"action":{"op":"status","cwd":"/tmp"}}"#,
+        r#"{"boundAtMs":1,"action":{"op":"diff","snapshot":"x","change":0,"path":"other"}}"#,
+        r#"{"boundAtMs":1,"action":{"op":"create","branch":"task","snapshot":"x","confirmed":true}}"#,
+    ] {
+        assert!(serde_json::from_str::<Request>(invalid).is_err());
+    }
+}
+
+#[test]
+fn project_git_reads_packed_heads_and_protects_existing_refs_and_branch_locks() {
+    let f = Fixture::new();
+    let git = f.root.join(".git");
+    fs::rename(
+        git.join("refs/heads/main"),
+        f.root.parent().unwrap().join("original-main"),
+    )
+    .unwrap();
+    fs::write(git.join("packed-refs"), format!(
+        "{0} refs/heads/main\n{0} refs/heads/topic/docs\n{0} refs/remotes/origin/never-list\n{0} refs/tags/v1\n", f.sha
+    )).unwrap();
+    fs::create_dir(git.join("refs/heads/topic")).unwrap();
+    fs::write(git.join("refs/heads/topic/temp"), &f.sha).unwrap();
+    let repo = f.repo();
+    assert_eq!(repo.head().commit.as_ref(), Some(&f.sha));
+    assert_eq!(
+        repo.branches
+            .iter()
+            .map(|b| b.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["main", "topic/docs", "topic/temp"]
+    );
+    assert!(!repo.branches_partial);
+    assert_eq!(Plan::create(&repo, "topic"), Err(Fault::Collision));
+    let scan = Snapshot::capture(&repo).unwrap();
+    scan.report.writable().unwrap();
+    fs::write(git.join("refs/heads/main.lock"), &f.sha).unwrap();
+    let locked = f.repo();
+    assert!(locked.operation);
+    assert_eq!(scan.revalidate(&locked), Err(Fault::Stale));
+    assert_eq!(
+        Snapshot::capture(&locked).unwrap().report.writable(),
+        Err(Fault::Dirty)
+    );
+}
+
+#[test]
+fn project_git_existing_detached_sibling_requires_reciprocal_registration_and_safe_target() {
+    let f = Fixture::new();
+    let linked = f.root.with_file_name("review");
+    fixture_git(
+        &f.root,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            linked.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    let repo = f.repo();
+    assert_eq!(repo.trees.len(), 2);
+    let plan = Plan::switch(&repo, 1).unwrap();
+    let Plan::Switch(tree) = &plan else { panic!() };
+    assert_eq!(tree.head.branch, None);
+    assert_eq!(tree.head.commit.as_ref(), Some(&f.sha));
+    let target = repo.target(tree).unwrap();
+    let old = Snapshot::capture(&target).unwrap();
+    old.report.writable().unwrap();
+    fs::write(linked.join("README.md"), "uncommitted changes").unwrap();
+    assert_eq!(old.revalidate(&target), Err(Fault::Stale));
+    assert_eq!(
+        Snapshot::capture(&target).unwrap().report.writable(),
+        Err(Fault::Dirty)
+    );
+    fs::write(
+        linked.join(".git"),
+        "gitdir: /unselected/.git/worktrees/review\n",
+    )
+    .unwrap();
+    assert!(repo.target(tree).is_err());
+    assert_eq!(
+        fs::read(linked.join("README.md")).unwrap(),
+        b"uncommitted changes"
+    );
+    fs::write(
+        f.root.join(".git/worktrees/review/gitdir"),
+        "/elsewhere/review/.git\n",
+    )
+    .unwrap();
+    let partial = f.repo();
+    assert!(partial.partial);
+    assert_eq!(partial.trees.len(), 1);
+    assert_eq!(
+        Snapshot::capture(&partial).unwrap().report.writable(),
+        Err(Fault::Dirty)
+    );
+}
+
+#[test]
+fn project_git_normalizes_dirty_index_flags_and_rejects_binary_oversize_or_private_diffs() {
+    let f = Fixture::new();
+    fixture_git(
+        &f.root,
+        &["update-index", "--assume-unchanged", "--", "README.md"],
+    );
+    fs::write(f.root.join("README.md"), "changed\n").unwrap();
+    fs::write(f.root.join("binary.bin"), b"a\0b\n").unwrap();
+    fs::write(f.root.join("oversize.md"), vec![b'x'; 96 * 1024 + 1]).unwrap();
+    fs::write(f.root.join("key.txt"), "token\n=synthetic-marker\n").unwrap();
+    fs::write(f.root.join(".env.example"), "EXAMPLE=sample\n").unwrap();
+    let repo = f.repo();
+    let scan = Snapshot::capture(&repo).unwrap();
+    assert_eq!(scan.report.changes.len(), 5);
+    for (i, item) in scan.report.changes.iter().enumerate() {
+        match item.path.as_str() {
+            "README.md" => assert!(scan.diff(&repo, i).unwrap().contains("+changed")),
+            "binary.bin" | "key.txt" => assert_eq!(scan.diff(&repo, i), Err(Fault::Protected)),
+            "oversize.md" => assert_eq!(scan.diff(&repo, i), Err(Fault::Limit)),
+            ".env.example" => assert!(scan.diff(&repo, i).unwrap().contains("+EXAMPLE=sample")),
+            _ => panic!("unexpected file"),
+        }
+    }
+}
+
+#[test]
+fn project_git_unborn_and_truncated_worktrees_never_become_clean_creatable_snapshots() {
+    let f = Fixture::new();
+    let root = f.root.with_file_name("unborn");
+    fs::create_dir(&root).unwrap();
+    fixture_git(&root, &["init", "--initial-branch=main", "--template="]);
+    let repo = Repository::open(&root, File::open(&root).unwrap()).unwrap();
+    assert_eq!(repo.head().commit, None);
+    assert_eq!(Plan::create(&repo, "review"), Err(Fault::Unborn));
+    assert!(Snapshot::capture(&repo).unwrap().report.changes.is_empty());
+    for i in 0..270 {
+        fs::write(root.join(format!("file-{i}.txt")), "").unwrap();
+    }
+    let report = Snapshot::capture(&repo).unwrap().report;
+    assert_eq!(report.changes.len(), 256);
+    assert!(report.truncated);
+    assert_eq!(report.writable(), Err(Fault::Dirty));
+    assert!(report.reference().unwrap().len() <= 8192);
+}
+
+#[test]
+fn project_git_publish_requires_the_same_pinned_target_and_binding() {
+    let mut f = Fixture::new();
+    let repo = f.repo();
+    let plan = Plan::create(&repo, "guard").unwrap();
+    let scan = Snapshot::capture(&repo).unwrap();
+    let next = publish(&repo, &scan, &plan).unwrap();
+    let stale = next.path.with_file_name("moved");
+    fs::rename(&next.path, &stale).unwrap();
+    fs::create_dir(&next.path).unwrap();
+    assert_eq!(bind(&mut f.db, 1, f.bound, &next), Err(Fault::Stale));
+    assert_eq!(
+        f.db.project_folder(1).unwrap().unwrap().bound_at_ms,
+        f.bound
+    );
+    assert_eq!(f.repo().path, f.root);
+    assert_eq!(fs::read(stale.join("README.md")).unwrap(), b"offline\n");
+}
+
+#[test]
+fn project_git_packed_objects_work_without_following_alternates_or_inheriting_attributes() {
+    let f = Fixture::new();
+    let objects = f.root.join(".git/objects");
+    fixture_git(
+        &f.root,
+        &["pack-objects", "--all", ".git/objects/pack/pack"],
+    );
+    let loose = f.root.parent().unwrap().join("loose");
+    fs::create_dir(&loose).unwrap();
+    for item in fs::read_dir(&objects).unwrap() {
+        let item = item.unwrap();
+        if item.file_name().len() == 2 {
+            fs::rename(item.path(), loose.join(item.file_name())).unwrap();
+        }
+    }
+    fs::write(objects.join("info/alternates"), "/unselected/alternate\n").unwrap();
+    let repo = f.repo();
+    let snapshot = Snapshot::capture(&repo).unwrap();
+    assert!(!snapshot
+        .scratch
+        .git
+        .join("objects/info/alternates")
+        .exists());
+    snapshot.report.writable().unwrap();
+    fs::write(f.root.join("README.md"), "new text\n").unwrap();
+    let updated = Snapshot::capture(&repo).unwrap();
+    assert!(updated.diff(&repo, 0).unwrap().contains("-offline"));
+}
+
+#[test]
+fn project_git_context_document_is_visible_but_backups_remain_private_and_dirty() {
+    let f = Fixture::new();
+    let repo = f.repo();
+    let context = f.root.join(".libravion");
+    fs::create_dir(&context).unwrap();
+    fs::write(context.join("CONTEXT.md"), "# 项目目标\n计划\n").unwrap();
+    fs::write(
+        context.join("CONTEXT.0011223344556677.bak"),
+        "never copy me",
+    )
+    .unwrap();
+    let snapshot = Snapshot::capture(&repo).unwrap();
+    let report = &snapshot.report;
+    assert_eq!(report.hidden, 1);
+    assert_eq!(report.changes.len(), 1);
+    assert_eq!(report.changes[0].path, ".libravion/CONTEXT.md");
+    assert_eq!(report.writable(), Err(Fault::Dirty));
+    assert_eq!(
+        fs::metadata(
+            snapshot
+                .scratch
+                .tree
+                .join(".libravion/CONTEXT.0011223344556677.bak")
+        )
+        .unwrap()
+        .len(),
+        0
+    );
+    assert!(!report.reference().unwrap().contains(".bak"));
+    assert!(snapshot.diff(&repo, 0).unwrap().contains("项目目标"));
+    fs::create_dir_all(f.root.join(".git/info")).unwrap();
+    fs::write(f.root.join(".git/info/exclude"), ".libravion/*.bak\n").unwrap();
+    assert_eq!(Snapshot::capture(&repo).unwrap().report.hidden, 0);
+}

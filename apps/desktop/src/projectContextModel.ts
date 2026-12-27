@@ -25,9 +25,15 @@ export type Entry = ContextRef & {
   deleted: boolean
   origin: { kind: 'manual' | 'edited' | 'deleted' } |
     { kind: 'excerpt'; source: Source } |
+    { kind: 'markdown'; digest: string } |
+    { kind: 'git' } |
     { kind: 'summary'; items: ContextRef[] }
 }
-export type ProjectRecords = { projectId: number; name: string; entries: Entry[] }
+export type ContextFolder = { path: string; boundAtMs: number; current: boolean }
+export type ProjectRecords = {
+  projectId: number; name: string; entries: Entry[]
+  transfers: boolean; folder: ContextFolder | null
+}
 export type Destination = { agentId: AgentId; modelId: string; text: string }
 export type ProjectScope = Omit<Destination, 'agentId'> & { agentId: AgentId | null; projectId: number | null; scope: string }
 export type ContextPreview = { ticket: string; preview: string }
@@ -38,6 +44,39 @@ export type ProjectHandoff = ContextPreview & {
 }
 
 type Selection = { items: ContextRef[] }
+type Review = { ticket: string; proof: string }
+type FilePreview = { review: Review; text: string }
+type ImportChange = {
+  state: 'new' | 'revise' | 'conflict' | 'same'
+  category: Category
+  body: string
+  local: ContextRef | null
+  localBody: string | null
+}
+export type TransferPreview =
+  | { kind: 'import'; data: FilePreview & { digest: string; changes: ImportChange[] } }
+  | { kind: 'export'; items: ContextRef[]; data: FilePreview & { existing: string | null; backup?: string } }
+  | { kind: 'git'; data: FilePreview }
+type TransferRequests = {
+  previewImport: [object, Extract<TransferPreview, { kind: 'import' }>['data']]
+  confirmImport: [{ review: Review; selected: number[] }, { saved: ContextRef[] }]
+  previewExport: [Selection, Extract<TransferPreview, { kind: 'export' }>['data']]
+  confirmExport: [Selection & { review: Review; overwrite: boolean }, { backup: string | null }]
+  previewGit: [object, FilePreview]
+  confirmGit: [{ review: Review }, ContextRef]
+}
+
+export function requestTransfer<K extends keyof TransferRequests>(
+  projectId: number, boundAtMs: number, op: K, fields: TransferRequests[K][0],
+): Promise<TransferRequests[K][1]> {
+  if (!Number.isSafeInteger(projectId) || projectId <= 0 || !Number.isSafeInteger(boundAtMs) || boundAtMs < 0) {
+    return Promise.reject(new Error('请在项目中选择本地文件夹。'))
+  }
+  return invoke('project_context_request', {
+    projectId, request: { op: 'transfer', boundAtMs, action: { ...fields, op } },
+  })
+}
+
 type ContextRequests = {
   list: [object, ProjectRecords]
   history: [{ id: string }, Entry[]]

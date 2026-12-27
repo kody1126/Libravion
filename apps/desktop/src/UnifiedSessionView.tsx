@@ -1,3 +1,4 @@
+import type { ContextUsage } from './providers/contextUsage'
 // Unified Agent session workbench (LIBRAVION-UX-001 4.2 #2).
 //
 // One rendering language for every Agent. Only the avatar badge differs.
@@ -34,6 +35,7 @@ export type UnifiedSessionViewProps = {
   canSend: boolean
   sendHint: string
   streamingText?: string | null
+  contextUsage?: ContextUsage | null
   execution?: ConversationExecution | null
   /** True while the Agent is producing an answer. */
   streaming?: boolean
@@ -57,6 +59,12 @@ export type UnifiedSessionViewProps = {
   notice?: string
 }
 
+function ContextMeter({ usage }: { usage: ContextUsage }) {
+  return <small className="message-context" title="Agent 返回的本轮上下文占用，与订阅额度分开计算">
+    上下文 <bdi>{usage.used.toLocaleString('zh-CN')} / {usage.size.toLocaleString('zh-CN')}</bdi> tokens
+  </small>
+}
+
 export function UnifiedSessionView({
   manifest,
   title,
@@ -72,6 +80,7 @@ export function UnifiedSessionView({
   canSend,
   sendHint,
   streamingText,
+  contextUsage,
   execution,
   streaming = false,
   stopReady = true,
@@ -136,6 +145,7 @@ export function UnifiedSessionView({
                       )}
                     </div>
                     <div className="alpha2-message-body">{text}</div>
+                    {message.contextUsage && <ContextMeter usage={message.contextUsage} />}
                   </>
                 )}
               </article>
@@ -203,6 +213,7 @@ export function UnifiedSessionView({
             </article>
           )}
 
+          {streaming && contextUsage && <ContextMeter usage={contextUsage} />}
           <div ref={end} />
         </div>
       </div>

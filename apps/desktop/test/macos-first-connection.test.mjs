@@ -1,3 +1,4 @@
+import { transportFixture } from './providerFixture.mjs'
 // Synthetic host only. Exercise Desktop's actual discovery, consent, login
 // and reconnection callbacks without opening AppKit, a browser or a provider.
 import { test, after, afterEach } from 'node:test'
@@ -15,6 +16,7 @@ const calls = []
 let host
 globalThis.__TAURI_INTERNALS__ = {
   async invoke(command, args) {
+    ;[command, args] = transportFixture(command, args)
     calls.push(command)
     return host(command, args)
   },
@@ -34,7 +36,7 @@ const click = node => act(async () => { assert.equal(!!node.props.disabled, fals
 const count = name => calls.filter(c => c === name).length
 const now = () => Math.floor(Date.now() / 1000)
 
-function setup({ confirm = () => true, offline = false, action, adapter, report = {}, admitted = true } = {}) {
+function setup({ confirm = () => true, offline = false, action, adapter, report = {}, admitted = true, ticket, completion } = {}) {
   let enabled = false
   let epoch = 0
   let emit
@@ -58,7 +60,7 @@ function setup({ confirm = () => true, offline = false, action, adapter, report 
         macHost: true, macB1Chat: enabled, executable: enabled ? 'fixture' : null, warning: null, blocked: !enabled,
         ...(enabled ? adapter : {}),
       }
-      case 'gui_test_mode': return { noProvider: offline, starts: {} }
+      case 'provider_access': return { noProvider: offline, starts: {} }
       case 'google_identity_status': return { status: 'not_configured' }
       case 'native_preview_request': {
         const stub = { connected: false, blocked: true, safeToStart: false, install: { available: false } }
@@ -85,7 +87,7 @@ function setup({ confirm = () => true, offline = false, action, adapter, report 
         if (!enabled || offline) throw Error('test gate')
         const runtimeId = 'fixture-' + ++epoch
         let seq = 0
-        emit = kind => args.events.onmessage({ version: 1, kind, runtimeId, seq: ++seq, data: null,
+        emit = (kind, data = null) => args.events.onmessage({ version: 1, kind, runtimeId, seq: ++seq, data,
           sessionId: null, requestId: null, threadId: null, turnId: null })
         emit('runtime.connecting')
         emit('connection.initialized')
@@ -95,12 +97,19 @@ function setup({ confirm = () => true, offline = false, action, adapter, report 
       }
       case 'agent_account_request': return account()
       case 'agent_auth_request': {
-        if (args.request.op !== 'startLogin' || args.request.agent !== 'codex') throw Error('unexpected login')
+        const starting = args.request.op === 'startLogin' && args.request.agent === 'codex'
+        if (starting && completion) return {
+          schema: 1, noProviderMode: false, revision: 2, codexAttempt: ticket,
+          agents: { codex: { auth: { status: 'unconfirmed', billingSource: 'unknown' }, flow: { state: 'waiting' } } },
+        }
+        if (!starting && !(completion && args.request.op === 'status')) throw Error('unexpected login')
         loggedIn = true
         const codexReadback = account()
+        emit('runtime.closing', { reason: 'account-change' })
+        emit('process.exit', { code: 0, forced: false, treeConfirmed: false, residuals: 'unknown' })
         emit('runtime.disconnected')
         return {
-          schema: 1, noProviderMode: false, revision: 3, codexReadback,
+          schema: 1, noProviderMode: false, revision: 3, codexReadback, codexAttempt: completion ?? ticket,
           agents: { codex: { auth: { status: 'signedIn', billingSource: 'subscription', checkedAt: now() },
             flow: { state: 'succeeded', finishedAt: now() } } },
         }
@@ -220,6 +229,17 @@ test('missing package gives installer instructions, only reinspection is availab
   assert.equal(count('connect'), 0)
 })
 
+test('an unverified local installation leads to selection without reinstallation or a launch', async () => {
+  await mount({ report: { package: 'missing', standalone: true, installerBound: true } })
+  assert.match(textOf(root()), /发现本机 Codex 目录/)
+  await click(buttonByText(root(), '查看连接选项'))
+  assert.match(textOf(root()), /待核验/)
+  assert.doesNotMatch(textOf(root()), /需要安装|在 Finder 中显示安装包/)
+  assert.equal(!!buttonByText(root(), '选择本机 CLI…').props.disabled, false)
+  assert.equal(count('request_mac_chat'), 0)
+  assert.equal(count('connect'), 0)
+})
+
 test('offline startup suppresses both discovery and connection', async () => {
   await mount({ offline: true })
   assert.equal(count('desktop_environment'), 0)
@@ -236,3 +256,23 @@ test('only a verified, unrestricted personal installation can request opt-in', (
   }
   assert.equal(canRequestChat(report, true), false)
 })
+for (const completion of [undefined, 31, 32]) {
+  test('only the current user-started login refreshes models and quota once, completion ' + completion, async () => {
+    await mount({ ticket: 31, completion })
+    await click(buttonByText(root(), '连接 Codex'))
+    await click(byId('agent-account-read-codex'))
+    await click(byId('agent-account-login-codex'))
+    if (completion) {
+      assert.equal(count('connect'), 1, 'waiting must not reconnect')
+      await act(async () => new Promise(resolve => setTimeout(resolve, 1650)))
+    }
+    const expected = completion === 32 ? 1 : 2
+    assert.equal(count('connect'), expected)
+    assert.equal(count('agent_account_request'), expected)
+    assert.equal(count('agent_auth_request'), completion ? 2 : 1)
+    if (expected === 2) {
+      assert.equal(peekCodexSnapshot()?.catalogEpoch, 2)
+      assert.match(textOf(root()), /已授权/)
+    } else assert.equal(peekCodexSnapshot(), null)
+  })
+}

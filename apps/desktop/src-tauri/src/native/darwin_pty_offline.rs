@@ -1,6 +1,7 @@
 //! Process-free transport checks for the frozen Mac terminal. No process
 //! creation, shell, RPC, approvals or registration in the release binary.
 //! A PTY hangup proves only endpoint closure, not process termination.
+use super::darwin_pty::AttachedPty;
 use crate::{
     engineering::{Job, TerminalInput},
     Result,
@@ -13,7 +14,7 @@ use std::{
 };
 
 struct Pair {
-    master: File,
+    port: AttachedPty,
     peer: File,
     job: Job,
 }
@@ -104,31 +105,30 @@ impl Pair {
         );
         let (master, peer) = endpoints()?;
         let job = Job::new(1, 2, owner.into(), "/synthetic/not-opened".into());
-        {
-            let mut state = job.lock()?;
-            state.phase = "running";
-            state.terminal = Some(String::new());
-        }
-        Ok(Self { master, peer, job })
+        let port = AttachedPty::attach(master, job.clone())?;
+        Ok(Self { port, peer, job })
     }
 
     fn deliver(&mut self, owner: &str) -> Result<()> {
-        let mut state = self.job.lock()?;
-        if state.request != owner || state.stop.is_some() || state.phase != "running" {
-            return Err("inactive owner".into());
-        }
-        // Deliberately consume once. A partial write is not replayable.
-        match state.input.take().ok_or("nothing queued")? {
-            TerminalInput::Line { text } => {
-                self.master.write_all(format!("{text}\n").as_bytes())?
+        self.port.deliver(owner)
+    }
+
+    fn wait_output(&mut self, expected: &str) -> Result<()> {
+        for _ in 0..32 {
+            let mut poll = libc::pollfd {
+                fd: self.port.descriptor(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            if ok(unsafe { libc::poll(&mut poll, 1, 250) })? == 0 {
+                break;
             }
-            TerminalInput::Interrupt => self.master.write_all(&[3])?,
-            TerminalInput::Resize { cols, rows } => {
-                let dims = size(cols, rows);
-                ok(unsafe { libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ, &dims) })?;
+            self.port.read_ready()?;
+            if self.job.snapshot()?["terminal"] == expected {
+                return Ok(());
             }
         }
-        Ok(())
+        Err("missing terminal output".into())
     }
 
     fn dimensions(&self) -> Result<(u16, u16)> {
@@ -141,9 +141,9 @@ impl Pair {
 #[test]
 fn mac_pty_transport_preserves_split_utf8_and_exact_owner() -> Result<()> {
     let mut pair = Pair::new("offline-a")?;
-    for file in [&pair.master, &pair.peer] {
+    for fd in [pair.port.descriptor(), pair.peer.as_raw_fd()] {
         assert_eq!(
-            unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFD) } & libc::FD_CLOEXEC,
+            unsafe { libc::fcntl(fd, libc::F_GETFD) } & libc::FD_CLOEXEC,
             libc::FD_CLOEXEC
         );
     }
@@ -183,8 +183,9 @@ fn mac_pty_transport_preserves_split_utf8_and_exact_owner() -> Result<()> {
     let reply = "分段回复·乙".repeat(7);
     let bytes = reply.as_bytes();
     pair.peer.write_all(&bytes[..1])?;
+    pair.wait_output("")?;
     pair.peer.write_all(&bytes[1..])?;
-    take_bytes(&mut pair.master, bytes)?;
+    pair.wait_output(&reply)?;
     pair.job.input("offline-a", TerminalInput::Interrupt)?;
     pair.deliver("offline-a")?;
     take_bytes(&mut pair.peer, &[3])?;
@@ -244,7 +245,7 @@ fn mac_pty_stop_discards_pending_input_and_hangup_is_not_exit_proof() -> Result<
     );
     drop(pair.peer);
     let mut poll = libc::pollfd {
-        fd: pair.master.as_raw_fd(),
+        fd: pair.port.descriptor(),
         events: libc::POLLIN,
         revents: 0,
     };
@@ -254,9 +255,41 @@ fn mac_pty_stop_discards_pending_input_and_hangup_is_not_exit_proof() -> Result<
         0
     );
     assert_eq!(job.snapshot()?["stop"], "requested");
-    job.finish("unknown", Some("requested"), "端点已关闭，任务结果未确认")?;
+    assert!(pair.port.read_ready().is_err());
+    assert_eq!(job.snapshot()?["stop"], "requested");
     assert_eq!(job.snapshot()?["phase"], "unknown");
     assert!(job.input("a", TerminalInput::Interrupt).is_err());
     assert!(job.stop("a").is_err());
+    Ok(())
+}
+#[test]
+fn mac_pty_cannot_rebind_or_deliver_to_a_moved_session() -> Result<()> {
+    let mut pair = Pair::new("owned")?;
+    let other = endpoints()?.0;
+    assert!(AttachedPty::attach(other, pair.job.clone()).is_err());
+    pair.job.input("owned", TerminalInput::Interrupt)?;
+    pair.job.lock()?.session = 3;
+    assert!(pair.deliver("owned").is_err());
+    pair.peer.write_all(b"foreign bytes")?;
+    assert!(pair.port.read_ready().is_err());
+    assert_eq!(pair.job.snapshot()?["terminal"], "");
+    assert_eq!(
+        pair.peer.read(&mut [0; 8]).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    Ok(())
+}
+
+#[test]
+fn mac_pty_detach_never_replays_pending_input_or_erases_a_proven_result() -> Result<()> {
+    let pair = Pair::new("detached")?;
+    pair.job.input("detached", TerminalInput::Interrupt)?;
+    drop(pair.port);
+    assert!(pair.job.lock()?.input.is_none());
+    assert_eq!(pair.job.snapshot()?["phase"], "unknown");
+    let finished = Pair::new("finished")?;
+    finished.job.finish("completed", None, "confirmed")?;
+    drop(finished.port);
+    assert_eq!(finished.job.snapshot()?["phase"], "completed");
     Ok(())
 }

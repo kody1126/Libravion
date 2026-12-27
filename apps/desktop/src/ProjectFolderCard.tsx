@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useRef, useState } from 'react'
-
+import { ProjectGitPanel } from './ProjectGitPanel'
 
 type GitState = 'not_git' | 'unsupported_gitdir' | 'inaccessible' | 'unborn_or_unresolved' | 'branch' | 'detached'
 const markerLabels = {
@@ -8,7 +8,7 @@ const markerLabels = {
   revert: '还原提交', bisect: '二分查找', indexLock: '索引锁',
 } as const
 type LocalStatus = { markers: string[]; linked: string[]; partial: boolean }
-type GitSummary = { state: GitState; branch: string | null; head: string | null; remote: string | null; local: LocalStatus | null }
+type GitSummary = { state: GitState; branch: string | null; head: string | null; remote: string | null; local: LocalStatus | null; canInspect: boolean }
 
 // These are repository registrations only. Never interpret a worktree name
 // as a path, or the absence of operation markers as an unmodified tree.
@@ -43,6 +43,7 @@ function parseGit(value: unknown): GitSummary | null {
     state !== 'unborn_or_unresolved' && state !== 'branch' && state !== 'detached') return null
   return {
     state,
+    canInspect: git.canInspect === true && state !== 'not_git' && state !== 'inaccessible',
     local: ['branch', 'detached', 'unborn_or_unresolved'].includes(state) ? parseLocal(git.local) : null,
     branch: typeof git.branch === 'string' && /^[A-Za-z0-9._/-]{1,768}$/.test(git.branch) ? git.branch : null,
     head: typeof git.head === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(git.head) ? git.head : null,
@@ -56,7 +57,7 @@ function gitLabel(git: GitSummary | null): string {
     case 'branch': return git.branch ? 'Git 分支：' + git.branch : 'Git 分支未读到'
     case 'detached': return 'Git：当前未在分支上'
     case 'unborn_or_unresolved': return 'Git：当前提交未确认'
-    case 'unsupported_gitdir': return 'Git：此布局暂不读取'
+    case 'unsupported_gitdir': return git.canInspect ? 'Git 目录链接待核对' : 'Git：此布局暂不读取'
     case 'inaccessible': return 'Git：无法安全读取'
     default: return 'Git 状态未读取'
   }
@@ -88,19 +89,23 @@ function ProjectFolderSelection({ projectId }: { projectId: number }) {
   const [operation, setOperation] = useState<'read' | 'pick' | 'unbind' | null>('read')
   const [error, setError] = useState('')
   const [known, setKnown] = useState(false)
+  const [gitBusy, setGitBusy] = useState(false)
+  const [changedTree, setChangedTree] = useState(false)
   const alive = useRef(false)
   const busy = useRef(true)
   const epoch = useRef(0)
 
-  function readBinding() {
+  function readBinding(afterSwitch = false) {
     const token = ++epoch.current
     busy.current = true
     setOperation('read')
+    setChangedTree(false)
     setError('')
     void invoke<unknown>('read_project_folder', { projectId })
       .then(value => {
         if (!alive.current || epoch.current !== token) return
         setBinding(parseBinding(value, projectId))
+        setChangedTree(afterSwitch)
         setKnown(true)
       })
       .catch(() => {
@@ -123,10 +128,11 @@ function ProjectFolderSelection({ projectId }: { projectId: number }) {
   }, [projectId])
 
   async function change(kind: 'pick' | 'unbind') {
-    if (!alive.current || busy.current) return
+    if (!alive.current || busy.current || gitBusy) return
     const token = ++epoch.current
     busy.current = true
     setOperation(kind)
+    setChangedTree(false)
     setError('')
     try {
       const value = await invoke<unknown>(
@@ -160,24 +166,25 @@ function ProjectFolderSelection({ projectId }: { projectId: number }) {
       <div className="alpha2-card-row">
         <div>
           <strong>本地文件夹</strong>
-          <small>仅记录项目关联的文件夹，不授权 Agent 访问文件，也不会切换 Agent 的工作目录。</small>
+          <small>关联目录不会授权 Agent 访问文件，也不会更改 Agent 的工作目录。</small>
           <small>{operation === 'read' ? '正在读取绑定…'
             : binding ? (binding.canonicalPath.split(/[/\\\\]/).filter(Boolean).at(-1) ?? binding.canonicalPath)
             : known ? '尚未绑定本地文件夹。' : '绑定状态暂未确认。'}</small>
           {binding && operation !== 'read' && <small>{gitLabel(binding.git)}</small>}
+          {binding && operation === null && changedTree && <small role="status">工作树已切换，原目录已保留。</small>}
           {binding?.git?.local && binding.git.local.markers.length > 0 && operation !== 'read' &&
             <small>检测到 Git 标记 · {binding.git.local.markers.join('、')}</small>}
         </div>
         <div className="alpha2-activity-actions">
           {(binding || (!known && error)) && <button type="button" className="control-chip"
-            disabled={operation !== null} onClick={() => { if (alive.current && !busy.current) readBinding() }}>
+            disabled={operation !== null || gitBusy} onClick={() => { if (alive.current && !busy.current && !gitBusy) readBinding() }}>
             刷新目录信息
           </button>}
-          <button type="button" className="control-chip" disabled={operation !== null} onClick={() => void change('pick')}>
+          <button type="button" className="control-chip" disabled={operation !== null || gitBusy} onClick={() => void change('pick')}>
             {operation === 'pick' ? '正在选择…' : binding ? '更换文件夹' : '选择文件夹'}
           </button>
           {binding && (
-            <button type="button" className="control-chip" disabled={operation !== null} onClick={() => void change('unbind')}>
+            <button type="button" className="control-chip" disabled={operation !== null || gitBusy} onClick={() => void change('unbind')}>
               {operation === 'unbind' ? '正在解除…' : '解除绑定'}
             </button>
           )}
@@ -198,10 +205,13 @@ function ProjectFolderSelection({ projectId }: { projectId: number }) {
               <ul>{binding.git.local.linked.map((head, i) => <li key={i}><bdi>{head}</bdi></li>)}</ul>
               : !binding.git.local.partial && <p>未发现其他工作树登记。</p>}
             {binding.git.local.partial && <p role="status">部分 Git 记录无法安全读取，列表可能不完整。</p>}
-            <small>仅读取当前仓库的 Git 登记信息。未检查文件改动、其他工作树路径或远端状态。</small>
+            <small>此处仅显示 Git 登记信息，未检查远端状态。</small>
           </>}
         </details>
       )}
+      {binding?.git?.canInspect && operation !== 'read' &&
+        <ProjectGitPanel key={binding.boundAtMs} projectId={projectId} boundAtMs={binding.boundAtMs}
+          disabled={operation !== null} onBusy={setGitBusy} onBound={() => readBinding(true)} />}
       {error && <p role="status">{error}</p>}
     </section>
   )

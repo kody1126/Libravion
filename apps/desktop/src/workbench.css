@@ -143,12 +143,19 @@
 .mac-preferences :is(p,small,summary) { font-size: 13px; color: var(--sub); line-height: 1.65; }
 .mac-preferences [role=alert] { color: var(--danger); }
 .mac-preferences summary { padding-block: 12px; cursor: pointer; }
-.mac-preferences .preferences-link, .preferences-shortcuts > div {
+.mac-preferences .preferences-link, .preferences-startup, .preferences-shortcuts > div {
   width: 100%; display: flex; padding: 13px 15px; align-items: center; justify-content: space-between;
   gap: 8px; background: transparent; border: 0; font: inherit; color: var(--ink); white-space: normal; text-align: left;
 }
 .mac-preferences .preferences-link { cursor: pointer; }
-.mac-preferences .preferences-link :is(strong,small) { display: block; }
+.mac-preferences :is(.preferences-link,.preferences-startup) :is(strong,small) { display: block; }
+.mac-preferences .preferences-startup { flex-wrap: wrap; }
+.mac-preferences .preferences-startup button {
+  font: inherit; color: var(--ink); background: var(--selected); border: 1px solid var(--line);
+  padding: 5px 10px; border-radius: 7px; cursor: pointer;
+}
+.mac-preferences .preferences-startup button:hover { background: var(--hover); }
+.mac-preferences .preferences-startup button:disabled { cursor: wait; opacity: .65; }
 .mac-preferences .preferences-link svg { color: var(--sub); flex-shrink: 0; }
 .mac-preferences section > * + * { border-top: 1px solid var(--line); }
 .mac-preferences .preferences-shortcuts kbd { color: var(--ink); }
@@ -210,4 +217,8 @@
     flex-direction: column;
     align-items: stretch;
   }
+}
+.alpha2-session .message-context {
+  display: block; color: var(--sub); font: 12px/1.6 var(--font-sans);
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere; margin-block: 5px;
 }

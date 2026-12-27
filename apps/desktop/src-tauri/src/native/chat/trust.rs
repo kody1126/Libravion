@@ -1,8 +1,12 @@
+pub(crate) mod release;
+pub(crate) mod binding;
+mod home_acl;
 use crate::Result;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
+use std::collections::BTreeSet;
 use std::{
-    collections::BTreeSet,
     ffi::{c_ulong, c_void},
     fs::{self, File, Metadata, OpenOptions},
     io::{self, Read},
@@ -152,6 +156,14 @@ fn checked(path: &Path) -> Result<File> {
 // snapshot and the open. It is empty in production; a test uses it to drive
 // the timing decision deterministically instead of by a race.
 fn checked_with<F: FnMut() + ?Sized>(path: &Path, between: &mut F) -> Result<File> {
+    checked_entry(path, None, between)
+}
+
+fn checked_entry<F: FnMut() + ?Sized>(
+    path: &Path,
+    standalone_home: Option<&Path>,
+    between: &mut F,
+) -> Result<File> {
     let before = path.symlink_metadata()?;
     between();
     if !(before.is_dir() || before.is_file()) {
@@ -162,8 +174,8 @@ fn checked_with<F: FnMut() + ?Sized>(path: &Path, between: &mut F) -> Result<Fil
         .custom_flags(0x20000000 | 4)
         .open(path)?; // O_NOFOLLOW_ANY | O_NONBLOCK
     let m = f.metadata()?;
-    // SAFETY: borrowed descriptor is live. Reject all extended ACLs, even
-    // restrictive ones. ENOENT is Darwin's absent ACL on an open file.
+    // SAFETY: borrowed descriptor is live. ENOENT means no ACL on Darwin.
+    // Package files, private data and system installations require absent ACLs.
     unsafe {
         let uid = getuid();
         if uid == 0
@@ -177,10 +189,14 @@ fn checked_with<F: FnMut() + ?Sized>(path: &Path, between: &mut F) -> Result<Fil
         }
         let acl = acl_get_fd_np(f.as_raw_fd(), 0x100);
         if !acl.is_null() {
+            let protected_home = home_acl::home_delete_protection(
+                acl, path, standalone_home, m.is_dir() && m.uid() == uid,
+            );
             acl_free(acl);
-            return Err("存在未批准的 ACL".into());
-        }
-        if io::Error::last_os_error().raw_os_error() != Some(2) {
+            if !protected_home {
+                return Err("存在未批准的 ACL".into());
+            }
+        } else if io::Error::last_os_error().raw_os_error() != Some(2) {
             return Err("ACL 未确认".into());
         }
         let mut volume: Volume = std::mem::zeroed();
@@ -288,6 +304,12 @@ fn manifest(
             .collect::<io::Result<Vec<_>>>()?;
         paths.sort();
         for p in paths {
+            if depth == 0 && p.file_name().is_some_and(|name| name == "codex")
+                && release::policy(path).is_some_and(|(_, standalone)| standalone)
+            {
+                release::installer_alias(&p)?;
+                continue;
+            }
             manifest(&p, exe, out, depth + 1, ctx)?
         }
     } else {
@@ -401,6 +423,7 @@ fn canonical_package_digest(root: &Path, files: &[Value]) -> Result<String> {
     Ok(hex(&Sha256::digest(hashes.as_bytes())))
 }
 
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 fn verify_codesign(exe: &Path) -> (bool, bool) {
     let requirement = format!(
         "anchor apple generic and identifier \"codex\" and certificate leaf[subject.OU] = \"{EXPECTED_TEAM_ID}\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
@@ -422,13 +445,15 @@ fn verify_codesign(exe: &Path) -> (bool, bool) {
     (team_ok, leaf_ok)
 }
 
-// Only the fixed standalone official package root is discoverable in production.
-// No PATH, npm, shell, environment override, project, or Desktop embedded CLI.
+// Only reviewed release roots can be inspected for production. No PATH
+// search, project discovery, shell shim or desktop-embedded binary.
 pub fn inspect(root: &Path) -> Result<(PathBuf, String, DeviceAudit)> {
-    let is_official = root == Path::new(INSTALL);
-    if is_official {
+    let source = release::policy(root);
+    let policy = source.map(|(profile, _)| profile);
+    if let Some((_, standalone)) = source {
+        let home = if standalone { release::home() } else { None };
         for dir in root.ancestors().skip(1) {
-            checked(dir)?;
+            checked_entry(dir, home, &mut || {})?;
         }
     } else if !cfg!(any(test, b1_ui_fixture)) || !root.starts_with("/private/tmp") {
         return Err("不支持此来源".into());
@@ -444,25 +469,24 @@ pub fn inspect(root: &Path) -> Result<(PathBuf, String, DeviceAudit)> {
         audit: DeviceAudit::default(),
     };
     manifest(root, &exe, &mut files, 0, &mut ctx)?;
-    if is_official {
-        let meta: Value = serde_json::from_reader(checked(&root.join("codex-package.json"))?)?;
-        if meta["version"].as_str() != Some(EXPECTED_VERSION) {
-            return Err("codex-package.json 版本与固定版本不符".into());
+    if let Some(reviewed) = policy {
+        let package = checked(&root.join("codex-package.json"))?;
+        if package.metadata()?.len() > 16 * 1024 { return Err("组件布局超限".into()); }
+        let meta: Value = serde_json::from_reader(package)?;
+        reviewed.layout(&meta)?;
+        let binary = files.iter().find(|row| row[0] == json!(exe)).ok_or("缺少主程序")?;
+        if binary[2].as_str() != Some(reviewed.program)
+            || canonical_package_digest(root, &files)? != reviewed.manifest
+        {
+            return Err("程序或发行清单与已审核版本不符".into());
         }
-        let binary = files
-            .iter()
-            .find(|row| row[0] == json!(exe))
-            .ok_or("缺少主程序")?;
-        if binary[2].as_str() != Some(EXPECTED_MAIN_SHA256) {
-            return Err("主程序 SHA256 与官方固定版本不符".into());
-        }
-        let pkg_sha = canonical_package_digest(root, &files)?;
-        if pkg_sha != EXPECTED_PACKAGE_MANIFEST_SHA256 {
-            return Err("包清单 SHA256 与官方固定版本不符".into());
-        }
-        let (team_ok, leaf_ok) = verify_codesign(&exe);
-        if !team_ok || !leaf_ok {
-            return Err("主程序签名或叶证书与官方固定版本不符".into());
+        reviewed.signatures(root, &files)?;
+        for row in &files {
+            let file = checked(Path::new(row[0].as_str().ok_or("无效文件")?))?;
+            let meta = file.metadata()?;
+            let anchor = volume_anchor(&file)?;
+            check_uniform(ctx.root_dev, meta.dev(), &ctx.root_anchor, &anchor)?;
+            if row[1] != identity(&meta, &anchor) { return Err("签名检查期间组件发生变化".into()); }
         }
     }
     let pin = json!({
@@ -471,9 +495,9 @@ pub fn inspect(root: &Path) -> Result<(PathBuf, String, DeviceAudit)> {
         "arch": "arm64",
         "root": root,
         "path": exe,
-        "source": if is_official { "official-standalone-candidate" } else { "synthetic" },
-        "version": EXPECTED_VERSION,
-        "archiveSha256": if is_official { EXPECTED_ARCHIVE_SHA256 } else { "" },
+        "source": if policy.is_some() { "official-standalone-candidate" } else { "synthetic" },
+        "version": policy.map_or(EXPECTED_VERSION, |p| p.version),
+        "archiveSha256": policy.map_or("", |p| p.archive),
         "files": files
     });
     Ok((exe, pin.to_string(), ctx.audit))
@@ -486,6 +510,7 @@ pub fn hex(bytes: &[u8]) -> String {
 // Discovery is deliberately separate from eligibility. No code in a
 // discovered installation is run. Only the standalone official candidate root
 // is inspected; Desktop-embedded ChatGPT.app CLIs are never auto-admitted.
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 pub(super) fn installations() -> Vec<Value> {
     let root = PathBuf::from(INSTALL);
     let exe = root.join(EXPECTED_MAIN_REL_PATH);
@@ -548,6 +573,7 @@ pub(super) fn installations() -> Vec<Value> {
 // The recorded identity of an admitted runtime. A policy-3 pin carries the
 // persistent volume anchor in identity slot 0, so the same runtime keeps the
 // same pin across a reboot.
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum PinMatch {
     Identical,
@@ -559,6 +585,7 @@ pub(super) enum PinMatch {
 
 // The frozen key set of a decision pin. The audit data of the device is not
 // part of it, so the serialized pin never changes with the device number.
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 const PIN_KEYS: [&str; 9] = [
     "archiveSha256",
     "arch",
@@ -571,6 +598,7 @@ const PIN_KEYS: [&str; 9] = [
     "version",
 ];
 
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 fn pin_object(pin: &str) -> Result<serde_json::Map<String, Value>> {
     let mut deserializer = serde_json::Deserializer::from_str(pin);
     let parsed: StrictObject = serde::Deserialize::deserialize(&mut deserializer)
@@ -604,6 +632,7 @@ fn pin_object(pin: &str) -> Result<serde_json::Map<String, Value>> {
 // The shape of a decision pin. A stored policy-2 pin and a current policy-3
 // pin share the same nine keys, the same row shape and the same identity
 // layout; only the value of identity slot 0 differs between them.
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 fn validate_pin_shape(object: &serde_json::Map<String, Value>) -> Result<()> {
     for key in [
         "provider",
@@ -660,12 +689,14 @@ fn validate_pin_shape(object: &serde_json::Map<String, Value>) -> Result<()> {
 // collapse a repeated key before the key set could be checked, so the reader
 // remembers every decoded key it has seen. Keys that decode to the same
 // string are the same key, including the escaped spellings of a key.
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 struct StrictObject {
     object: serde_json::Map<String, Value>,
     repeated_key: bool,
     nested_object: bool,
 }
 
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 impl<'de> serde::Deserialize<'de> for StrictObject {
     fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
     where
@@ -711,11 +742,13 @@ impl<'de> serde::Deserialize<'de> for StrictObject {
 // A pin value is a string, a number, a boolean, null or an array of those.
 // A nested object is read but refused afterwards, so the document stays
 // complete while the pin itself never carries an object of its own.
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 struct StrictValue {
     value: Value,
     nested_object: bool,
 }
 
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 impl<'de> serde::Deserialize<'de> for StrictValue {
     fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
     where
@@ -851,6 +884,7 @@ impl<'de> serde::Deserialize<'de> for StrictValue {
 // Compares a stored pin with the freshly verified one. Only two relations
 // are acceptable: an identical policy-3 pin, or a policy-2 pin that differs
 // from the current policy-3 pin in identity slot 0 alone.
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 pub(super) fn compare_pins(stored: &str, current: &str) -> Result<PinMatch> {
     let s = pin_object(stored)?;
     let c = pin_object(current)?;
@@ -876,6 +910,7 @@ pub(super) fn compare_pins(stored: &str, current: &str) -> Result<PinMatch> {
 // A stored policy-2 pin carries the device number of its own boot in
 // identity slot 0. Every other field has to be bit-identical before the
 // historical pin is accepted for a recovery.
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 fn compare_legacy_pins(
     stored: &serde_json::Map<String, Value>,
     current: &serde_json::Map<String, Value>,

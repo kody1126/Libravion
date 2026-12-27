@@ -1,0 +1,176 @@
+//! Project only a small set of explicitly declared MCP metadata. The config
+//! is not a tools/list response or evidence that a service is connected.
+use crate::local_resources::valid_name;
+use serde::{
+    de::{Error, MapAccess, Visitor},
+    Deserialize, Deserializer, Serialize,
+};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
+
+const MAX_SERVERS: usize = 64;
+const MAX_TOOLS: usize = 64;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Server {
+    id: String,
+    name: String,
+    transport: &'static str,
+    disabled: Option<bool>,
+    tools: Vec<String>,
+    excluded_tools: Vec<String>,
+}
+
+impl Server {
+    pub(super) fn selectable(&self, id: Option<&str>) -> bool {
+        id == Some(&self.id) && self.disabled != Some(true) && self.transport != "unknown"
+    }
+}
+
+#[derive(Deserialize)]
+struct Config {
+    #[serde(rename = "mcpServers", deserialize_with = "unique_servers")]
+    servers: BTreeMap<String, Definition>,
+}
+
+// Duplicate server names make a configuration ambiguous. Reject them even
+// if the JSON parser would normally keep the last value.
+fn unique_servers<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, Definition>, D::Error> {
+    struct Servers;
+    impl<'de> Visitor<'de> for Servers {
+        type Value = BTreeMap<String, Definition>;
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("MCP server map")
+        }
+        fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+            let mut values = BTreeMap::new();
+            while let Some((key, value)) = map.next_entry()? {
+                if values.insert(key, value).is_some() {
+                    return Err(M::Error::custom("duplicate server"));
+                }
+            }
+            Ok(values)
+        }
+    }
+    d.deserialize_map(Servers)
+}
+
+// Never materialize full config objects as serde_json::Value. Unrelated
+// fields (env, headers, args, auth, ...) are discarded by the deserializer;
+// command and URL contribute only a boolean.
+fn present<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    struct Presence;
+    impl Visitor<'_> for Presence {
+        type Value = bool;
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("nonempty string")
+        }
+        fn visit_str<E: Error>(self, v: &str) -> Result<bool, E> {
+            Ok(!v.trim().is_empty())
+        }
+    }
+    d.deserialize_str(Presence)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Definition {
+    #[serde(default, deserialize_with = "present")]
+    command: bool,
+    #[serde(default, alias = "serverUrl", deserialize_with = "present")]
+    url: bool,
+    disabled: Option<bool>,
+    enabled: Option<bool>,
+    #[serde(default)]
+    tools: Vec<String>,
+    #[serde(default, alias = "includeTools")]
+    enabled_tools: Vec<String>,
+    #[serde(default, alias = "excludeTools")]
+    disabled_tools: Vec<String>,
+}
+
+fn names(values: impl Iterator<Item = String>, partial: &mut bool) -> BTreeSet<String> {
+    let mut result = BTreeSet::new();
+    for value in values {
+        if !valid_name(&value) {
+            *partial = true;
+        } else {
+            result.insert(value);
+        }
+    }
+    result
+}
+
+pub(super) fn fields(id: &str, reader: impl std::io::Read) -> Option<(Vec<Server>, bool)> {
+    let config: Config = serde_json::from_reader(reader).ok()?;
+    let mut servers = Vec::new();
+    let mut partial = false;
+    for (name, definition) in config.servers {
+        if !valid_name(&name) || servers.len() == MAX_SERVERS {
+            partial = true;
+            continue;
+        }
+        let transport = match (definition.command, definition.url) {
+            (true, false) => "command",
+            (false, true) => "endpoint",
+            _ => "unknown",
+        };
+        let disabled = match (definition.disabled, definition.enabled) {
+            (Some(true), _) | (_, Some(false)) => Some(true),
+            (Some(false), _) | (_, Some(true)) => Some(false),
+            _ => None,
+        };
+        let tools = names(
+            definition.tools.into_iter().chain(definition.enabled_tools),
+            &mut partial,
+        );
+        let excluded = names(definition.disabled_tools.into_iter(), &mut partial);
+        // Decide exclusions before applying the display budget. A name near
+        // the end of a long disabled list must never reappear as declared.
+        let mut visible: Vec<_> = tools
+            .difference(&excluded)
+            .take(MAX_TOOLS + 1)
+            .cloned()
+            .collect();
+        partial |= visible.len() > MAX_TOOLS || excluded.len() > MAX_TOOLS;
+        visible.truncate(MAX_TOOLS);
+        let server_id = Sha256::digest(format!("libravion-mcp-v1:{id}:{name}").as_bytes());
+        servers.push(Server {
+            id: server_id.iter().map(|b| format!("{b:02x}")).collect(),
+            name,
+            transport,
+            disabled,
+            tools: visible,
+            excluded_tools: excluded.into_iter().take(MAX_TOOLS).collect(),
+        });
+    }
+    Some((servers, partial))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exclusions_apply_before_truncation_and_conflicting_switches_fail_closed() {
+        let mut excluded: Vec<_> = (0..MAX_TOOLS).map(|n| format!("tool_{n}")).collect();
+        excluded.push("write".to_string());
+        let data = serde_json::json!({"mcpServers":{"notes":{
+            "command":"fixture", "disabled":false, "enabled":false,
+            "tools":["write","read"], "disabledTools":excluded,
+        }}})
+        .to_string();
+        let (servers, partial) = fields("synthetic", data.as_bytes()).unwrap();
+        assert!(partial);
+        let server = &servers[0];
+        assert_eq!(server.tools, ["read"]);
+        assert_eq!(server.excluded_tools.len(), MAX_TOOLS);
+        assert!(!server.selectable(Some(&server.id)));
+    }
+}

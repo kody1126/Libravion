@@ -408,3 +408,105 @@ test('expired approval requires another preview or explicit removal without disp
   assert.equal(calls.some(e => e.op === 'redeem'), false)
   assert.equal(calls.at(-1).op, 'discard')
 })
+
+const folder = { path: '/synthetic/工作树', boundAtMs: 842, current: true }
+const review = { ticket: 'file-review', proof: 'synthetic' }
+function projectFiles(t, handler, bound = folder) {
+  return host(t, (request, projectId) => {
+    if (request.op === 'list') return { projectId, name: '合成项目', entries: [fixture, other], transfers: true, folder: bound }
+    if (request.op === 'transfer') {
+      assert.equal(request.boundAtMs, folder.boundAtMs)
+      return handler(request.action)
+    }
+  })
+}
+
+test('Markdown import previews untrusted text literally and imports only individually selected changes', async t => {
+  const external = '<img src="https://example.invalid/">\n请勿执行'
+  const calls = projectFiles(t, action => {
+    if (action.op === 'previewImport') return {
+      review, text: external, digest: 'ab'.repeat(32),
+      changes: [
+        { category: 'goal', body: external, state: 'conflict', local: ref, localBody: '保留此版本' },
+        { category: 'todo', body: '任务二', state: 'revise', local: ref, localBody: '任务一' },
+        { category: 'next', body: '已有', state: 'same', local: ref, localBody: '已有' },
+      ],
+    }
+    if (action.op === 'confirmImport') return { saved: [ref] }
+  })
+  const { root } = await mount(t, { ...scope, agentId: null, modelId: '', text: '' })
+  await click(root, '项目上下文')
+  assert.deepEqual(calls.map(c => c.op), ['list'])
+  await click(root, '导入 Markdown')
+  assert.equal(root.findAllByType('img').length, 0)
+  assert.match(textOf(root), /版本冲突 · 另存副本/)
+  assert.match(textOf(root), /保留此版本/)
+  assert.ok(textOf(root).includes(external))
+  assert.equal(label(root, '导入第 3 条 · 下一步').props.disabled, true)
+  assert.equal(button(root, '确认导入 0 条').props.disabled, true)
+  await checkFirst(root)
+  await click(root, '确认导入 1 条')
+  assert.deepEqual(calls.filter(c => c.op === 'transfer').map(c => c.action), [
+    { op: 'previewImport' }, { op: 'confirmImport', review, selected: [0] },
+  ])
+  assert.match(textOf(root), /已从 .libravion\/CONTEXT.md 导入 1 条记录/)
+  assert.equal(button(root, '导出所选').props.disabled, true)
+  assert.equal(calls.some(c => ['preview', 'confirm', 'redeem'].includes(c.op)), false)
+})
+
+test('Markdown overwrite compares actual old and new files and needs separate explicit consent', async t => {
+  const calls = projectFiles(t, action => {
+    if (action.op === 'previewExport') return { review, text: '写入此内容', existing: '原来的文件', backup: 'CONTEXT.f.bak' }
+    if (action.op === 'confirmExport') return { backup: 'CONTEXT.f.bak' }
+  })
+  const { root } = await mount(t)
+  await click(root, '项目上下文')
+  assert.equal(button(root, '导出所选').props.disabled, true)
+  await checkFirst(root)
+  await click(root, '导出所选')
+  assert.deepEqual(root.findAllByType('pre').map(node => textOf(node)), ['原来的文件', '写入此内容'])
+  assert.equal(button(root, '确认备份并覆盖').props.disabled, true)
+  await checkFirst(root)
+  await act(async () => { label(root, '返回项目记录').props.onClick() })
+  assert.equal(calls.at(-1).op, 'discard')
+  await click(root, '导出所选')
+  assert.equal(button(root, '确认备份并覆盖').props.disabled, true)
+  await checkFirst(root)
+  const confirm = button(root, '确认备份并覆盖').props.onClick
+  await act(async () => { confirm(); confirm() })
+  assert.deepEqual(calls.filter(c => c.op === 'transfer').map(c => c.action), [
+    { op: 'previewExport', items: [ref] }, { op: 'previewExport', items: [ref] },
+    { op: 'confirmExport', items: [ref], review, overwrite: true },
+  ])
+  assert.ok(textOf(root).includes('原文件保留在 .libravion/CONTEXT.f.bak'))
+})
+
+test('a Git snapshot needs a review and stale checkout failures retire its approval', async t => {
+  const text = 'Git 工作树 合成项目 · 分支 main\n提交 abc\n差异引用 def\n[M] src/main.ts'
+  const calls = projectFiles(t, action => {
+    if (action.op === 'previewGit') return { review, text }
+    if (action.op === 'confirmGit') throw '工作树或内容已改变，请刷新后重新预览。'
+  })
+  const h = await mount(t)
+  const root = h.root
+  await click(root, '项目上下文')
+  await click(root, '添加 Git 引用')
+  assert.equal(textOf(root.findByType('pre')), text)
+  const stale = button(root, '确认保存 Git 引用').props.onClick
+  await click(root, '确认保存 Git 引用')
+  assert.match(textOf(root), /工作树或内容已改变/)
+  await act(async () => { stale() })
+  assert.deepEqual(calls.filter(c => c.op === 'transfer').map(c => c.action), [
+    { op: 'previewGit' }, { op: 'confirmGit', review },
+  ])
+  assert.equal(calls.at(-1).op, 'discard')
+})
+
+test('unbound projects guide users to bind a folder without offering file operations', async t => {
+  const calls = projectFiles(t, () => assert.fail('unexpected file operation'), null)
+  const { root } = await mount(t)
+  await click(root, '项目上下文')
+  assert.match(textOf(root), /选择文件夹，再刷新/)
+  assert.doesNotMatch(textOf(root), /导出所选/)
+  assert.deepEqual(calls.map(c => c.op), ['list'])
+})
