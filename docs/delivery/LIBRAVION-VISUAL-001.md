@@ -345,3 +345,11 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 - 远端已到 `1f0def6`（此前 `809783f`）。`git merge-tree --write-tree FETCH_HEAD HEAD` **零冲突**。
 - 重叠文件 2 个：`apps/desktop/src/Desktop.tsx`（Kody 新增 `workflowDestinations` / `dispatchWorkflow`，读取 `unifiedSessions`；本轮把它改为记忆化派生，取值语义不变，合并无冲突）与 `apps/desktop/src/projectGit.css`（上一轮已记录）。
 - Kody 的工作流派发读到的 `unifiedSessions` 现在是记忆化数组，元素内容与顺序不变。
+
+### 10.8 像素不变
+
+本轮改了 React 的渲染路径，因此重新跑了视觉矩阵与窄窗口矩阵：视觉矩阵 6 张全部无横向溢出、无底栏遮挡、无术语泄漏；窄窗口矩阵 **0 / 87** 失败。
+
+更关键的是**像素**：6 张截图的 sha256 与第 9 节已验证的基线**逐张一致**（`docs/delivery/evidence/meridian-visual/render-cost-visual-matrix.json`）。把本轮三个提交回退到 `fea000a` 的组件状态再跑一次，截图同样逐字节一致——说明这轮只改了「什么时候重算」，没有改「渲染成什么样」。
+
+> 仓库里另有 `before-*.png` / `after-*.png` 一组，那是更早一轮（版面与底栏改造）的取证，不是第 9 节的 cascade 对比；第 9 节的对比证据是 `cascade-visual-matrix.json`。
