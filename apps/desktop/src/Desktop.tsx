@@ -1,6 +1,6 @@
 import { streamingContextUsage } from './providers/contextUsage'
 import { invoke } from '@tauri-apps/api/core'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Check, Pencil, Plus, Trash2 } from 'lucide-react'
 import { ActivityPanel } from './ActivityPanel'
 import { useAutomaticConnection, useProviderAccess } from './providers/useProviderAccess'
@@ -1303,6 +1303,13 @@ export function Desktop() {
   }
   const manifests = orderedManifests([codexManifest, ...previews])
 
+  // The project labels reach the sidebar rows. A fresh array every render
+  // would rebuild the whole tree, so they follow the workspace snapshot.
+  const projectLabels = useMemo(
+    () => data?.projects.map(item => ({ id: item.id, name: item.name })) ?? [],
+    [data?.projects],
+  )
+
   // ---- Cross-vendor unified session list ---------------------------------
   // The shell keeps a one-second clock, so it re-renders every second. The
   // session lists only change when their evidence changes, so they are
@@ -1621,6 +1628,14 @@ export function Desktop() {
     else if (isPreviewHostAgent(current.agentId)) void select(current.projectId, null, { agent: hostAgentOf(current.agentId), id: current.sourceId })
     else setNavigationError('这段会话没有可用的本机连接。')
   }
+
+  // The sidebar rows are memoized, so the opener they receive must keep its
+  // identity. It always calls the current implementation.
+  const selectUnifiedSessionRef = useRef(selectUnifiedSession)
+  selectUnifiedSessionRef.current = selectUnifiedSession
+  const openUnifiedSession = useCallback(
+    (item: UnifiedSession) => selectUnifiedSessionRef.current(item), [],
+  )
 
   async function sendToCodex(
     target: Item & { projectId: number | null },
@@ -2638,8 +2653,8 @@ export function Desktop() {
         destination={destination}
         switching={switching}
         navigationError={workspaceError}
-        onSelectSession={selectUnifiedSession}
-        projects={data.projects.map(item => ({ id: item.id, name: item.name }))}
+        onSelectSession={openUnifiedSession}
+        projects={projectLabels}
         activeProjectId={data.project}
         onSelectProject={projectId => void select(projectId)}
         onNewConversation={() => {

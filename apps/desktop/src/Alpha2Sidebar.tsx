@@ -4,6 +4,7 @@
 // the cross-vendor session list, the project section and the compact Agent
 // status strip with its quick status card.
 
+import { useMemo } from 'react'
 import { ProjectSessionTree } from './ProjectSessionTree'
 import {
   Archive,
@@ -60,6 +61,9 @@ export function Alpha2Sidebar({
   activeView,
   onWorkbench,
 }: Alpha2SidebarProps) {
+  // The groups are memoized by the shell. Flattening them once keeps the
+  // session list out of the clock's path as well.
+  const listedSessions = useMemo(() => groups.flatMap(group => group.items), [groups])
   return (
     <aside
       className={`alpha2-sidebar${collapsed ? ' is-collapsed' : ''}`}
@@ -138,7 +142,7 @@ export function Alpha2Sidebar({
                   <FolderPlus />
                 </button>
               </h2>
-              <ProjectSessionTree projects={projects} sessions={groups.flatMap(group => group.items)}
+              <ProjectSessionTree projects={projects} sessions={listedSessions}
                 activeKey={activeKey} activeProjectId={activeProjectId} highlightProject={activeView === undefined || activeView === 'project'}
                 onSelectProject={onSelectProject} onSelectSession={onSelectSession} onManage={onManage} />
               <button type="button" className="control-chip archive-entry" onClick={onArchiveList}>

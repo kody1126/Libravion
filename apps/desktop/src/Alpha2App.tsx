@@ -268,12 +268,14 @@ export function Alpha2App(props: Alpha2AppProps) {
     target.focus?.({ preventScroll: true })
   }, [props.activeSessionKey, props.switching, props.navigationError, props.codexView, props.previewView, view, searchOpen, inboxOpen, manage])
 
-  function openSession(session: UnifiedSession) {
+  // The sidebar keeps a long session list. A stable opener keeps the rows
+  // memoized instead of rebuilding them on every clock tick.
+  const openSession = useCallback((session: UnifiedSession) => {
     overlayReturnFocusRef.current = null
     focusConversation.current = true
     props.onSelectSession(session)
     setView('session')
-  }
+  }, [props.onSelectSession])
 
   function openHome() {
     newConversation.current?.()
