@@ -226,3 +226,18 @@ test('a verified personal selection replaces the installer shortcut and never tr
   assert.match(textOf(root()), /已绑定独立版/)
   assert.deepEqual(calls, ['desktop_environment', 'choose_local_cli', 'desktop_environment'])
 })
+
+test('closing the account page while the native picker is open still retires the old desktop binding', async () => {
+  const effects = []
+  const report = { ...fixture(), package: 'missing' }
+  await update({ onCliBound: () => effects.push('invalidate'),
+    macEnvironment: { report, refresh: () => effects.push('inspect') } })
+  let finish
+  choice = () => new Promise(resolve => { finish = resolve })
+  await act(async () => { root().findByProps({ id: 'agent-account-select-codex' }).props.onClick() })
+  await act(async () => screen.unmount())
+  screen = null
+  await act(async () => finish('verified'))
+  assert.deepEqual(effects, ['invalidate', 'inspect'])
+  assert.deepEqual(calls, ['choose_local_cli'])
+})

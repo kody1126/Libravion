@@ -531,10 +531,12 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
         }
         case 'select': {
           const result = await chooseMacCli(agent)
-          if (generation !== permissionGeneration.current) return
-          setNotice(result.message)
+          // A native binding persists even if the account tab has closed.
+          // Retire the desktop's earlier consent first, without reopening it.
           if (result.bound) props.onCliBound?.()
-          if (result.checked) local.refresh()
+          const current = generation === permissionGeneration.current
+          if (result.checked && (current || (result.bound && props.macEnvironment))) local.refresh()
+          if (current) setNotice(result.message)
           break
         }
         case 'activate': await props.macActivation?.enable(); break

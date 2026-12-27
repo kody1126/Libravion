@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Check, Pencil, Plus, Trash2 } from 'lucide-react'
 import { ActivityPanel } from './ActivityPanel'
-import { codexAutoConnectBlock, codexAutoReconnectBlock } from './connectionLifecycle'
+import { useAutomaticConnection, useProviderAccess } from './providers/useProviderAccess'
 import { ContinuityPanel } from './ContinuityPanel'
 import { ControlCenterNative, deriveCodexLiveStatus } from './ControlCenterNative'
 import {
@@ -39,14 +39,12 @@ import {
   isLiveChatAdmitted,
   isProfileAdmittedForLive,
   loadWorkspaceBindings,
-  parseHarnessCapabilities,
   parsePathListInput,
   profileLabel,
   removeWorkspaceBinding,
   saveWorkspaceBinding,
   validateWorkspaceBinding,
   type ExecutionProfileId,
-  type HarnessCapabilityState,
   type WorkspaceBindingDraft,
 } from './harness'
 import { WorkspaceIdentityCard } from './HarnessPanels'
@@ -170,10 +168,10 @@ import { nativeMac, useAppearance } from './appearance'
 import { reconnectPreviewAccount, type ReconnectResult } from './accountReconnect'
 import { invalidateCodexAccount, peekAgentAuth, peekCodexSnapshot, subscribeAgentAuth, subscribeCodexSnapshot } from './agentAccountStore'
 import { agentReadiness, type AccountAgentId } from './agentAccountModel'
-import { useMacEnvironment } from './MacEnvironment'
-import { provider, type Adapter } from './providers/driver'
+import { useMacProvider } from './providers/useMacProvider'
+import { provider } from './providers/driver'
 import { useLoginRefresh } from './accounts/useLoginRefresh'
-import { MacConnectionPrompt, useMacActivation } from './MacConnection'
+import { MacConnectionPrompt } from './MacConnection'
 import { DshLive } from './DshLive'
 import './desktop.css'
 import './alpha2.css'
@@ -249,10 +247,10 @@ const read = (edit?: object) => invoke<Snapshot>('workspace', { edit: edit ?? nu
 export function Desktop() {
   const identity = useGoogleIdentity()
   const [data, setData] = useState<Snapshot>()
-  const [adapter, setAdapter] = useState<Adapter>()
+  const access = useProviderAccess()
+  const { adapter, capabilityState, noProviderMode, autoConnectNote, setAutoConnectNote } = access
   const googleIdentity = { ...identity, macHost: adapter?.macHost === true }
   const declarationPlatform = adapter?.macHost ? 'macos' : 'windows'
-  const [capabilityState, setCapabilityState] = useState<HarnessCapabilityState>({ status: 'loading' })
   const [selectedProfile] = useState<ExecutionProfileId>('chatOnly')
   const [workspaceBindings, setWorkspaceBindings] = useState<Record<number, WorkspaceBindingDraft>>(
     () => loadWorkspaceBindings(),
@@ -339,11 +337,6 @@ export function Desktop() {
   }
   const cancelBindingRef = useRef(activityState.activeTurnBinding)
   cancelBindingRef.current = activityState.activeTurnBinding
-  const [autoConnectNote, setAutoConnectNote] = useState('')
-  const [noProviderMode, setNoProviderMode] = useState<boolean | null>(null)
-  const autoConnectAttempted = useRef(false)
-  const autoReconnectUsed = useRef(false)
-  const autoReconnectInFlight = useRef(false)
   const accountReconnectInFlight = useRef(false)
   const [continuityObservations, setContinuityObservations] = useState<ContinuityObservationBook>(
     () => emptyContinuityObservationBook(),
@@ -891,104 +884,13 @@ export function Desktop() {
       .catch(e => {
         if (current) setError(String(e))
       })
-    invoke<unknown>('harness_capabilities')
-      .then(raw => {
-        if (current) setCapabilityState(parseHarnessCapabilities(raw))
-      })
-      .catch(e => {
-        if (current) {
-          setCapabilityState({
-            status: 'blocked',
-            capabilities: null,
-            reason: `能力查询失败（已关闭连接与发送入口）：${String(e)}`,
-          })
-        }
-      })
-    provider.codex.discover()
-      .then(a => {
-        if (current) setAdapter(a)
-      })
-      .catch(e => {
-        if (current) {
-          setAdapter({
-            executable: null,
-            warning: `运行环境预检失败：${String(e)}`,
-            blocked: true,
-          })
-        }
-      })
-    provider.access()
-      .then(mode => {
-        if (current && typeof mode?.noProvider === 'boolean') setNoProviderMode(mode.noProvider)
-      })
-      .catch(() => {
-        // A missing mode receipt is not authorization to start a connection.
-        if (current) setAutoConnectNote('未能核对本机连接权限，请重新打开应用。')
-      })
-    return () => {
-      current = false
-    }
+    return () => { current = false }
   }, [])
 
-  // Persistent workbench: once the local data, adapter and harness capability
-  // are all known, try Codex exactly once. A failure is shown and leaves the
-  // manual "连接 Codex" recovery path untouched; there is no retry loop.
-  useEffect(() => {
-    if (autoConnectAttempted.current) return
-    if (noProviderMode === null) return
-    if (noProviderMode) {
-      autoConnectAttempted.current = true
-      setAutoConnectNote('无 Provider GUI 测试模式：已禁止 Codex 自动初始化')
-      return
-    }
-    if (!data || adapter === undefined || capabilityState.status === 'loading') return
-    if (busy || working.current || models.length > 0 || activityState.phase !== 'disconnected') return
-    autoConnectAttempted.current = true
-    const blocker = codexAutoConnectBlock({
-      dataLoaded: true,
-      adapter,
-      capabilityState,
-      stopBlocked,
-      phase: activityState.phase,
-      hasModels: models.length > 0,
-      busy: false,
-    })
-    if (blocker) {
-      setAutoConnectNote(`Codex 未自动初始化：${blocker}`)
-      return
-    }
-    autoReconnectUsed.current = false
-    void run('正在自动连接 Codex', connectCodex)
-  }, [data, adapter, capabilityState, busy, models.length, activityState.phase, stopBlocked, noProviderMode])
-
-  // One limited reconnect only after a confirmed old-process exit and with no
-  // pending/unknown turn. It connects (no message resend) and never loops.
-  useEffect(() => {
-    if (noProviderMode !== false) return
-    if (autoReconnectUsed.current || autoReconnectInFlight.current ||
-        ['waiting', 'cancelling'].includes(peekAgentAuth()?.agents.codex?.flow.state ?? '')) return
-    const blocker = codexAutoReconnectBlock({
-      activityState,
-      adapter,
-      capabilityState,
-      busy: !!busy || working.current,
-      unresolved,
-      autoReconnectUsed: autoReconnectUsed.current,
-    })
-    if (blocker) return
-    autoReconnectUsed.current = true
-    autoReconnectInFlight.current = true
-    autoConnectAttempted.current = true
-    setAutoConnectNote('Codex 异常断线：旧进程退出已确认且无未决轮次，正在执行一次有限重连（不重发消息）…')
-    void run('正在有限重连 Codex', async () => {
-      try {
-        await connectCodex()
-      } finally {
-        autoReconnectInFlight.current = false
-      }
-    })
-  }, [activityState, adapter, capabilityState, busy, unresolved, noProviderMode])
-
+  useAutomaticConnection(access, {
+    loaded: !!data, busy: !!busy, working, hasModels: models.length > 0,
+    activityState, unresolved, stopBlocked, run, connect: connectCodex,
+  })
 
   useEffect(() => {
     if (!isConnectedPhase(activityState.phase) && !busy) return
@@ -1155,8 +1057,7 @@ export function Desktop() {
   }
 
   function disconnect() {
-    autoConnectAttempted.current = true
-    autoReconnectUsed.current = true
+    access.manualConnection('block')
     return run('正在断开', async () => {
       await provider.codex.disconnect(runtime.current)
       connectAttempt.current++
@@ -1235,7 +1136,7 @@ export function Desktop() {
         catalogRevoked = true
         invalidateCodexAccount()
         clearConnection(true)
-        autoReconnectUsed.current = true
+        access.manualConnection('block')
         setError('Codex 账号已变化，已清除旧额度。请在「Agent 与账户」重新核对连接。')
       }
       if (event.kind === 'process.exit') {
@@ -2211,8 +2112,7 @@ export function Desktop() {
   async function reconnectCodex() {
     setExitAcknowledged(true)
     setLastExit(null)
-    autoReconnectUsed.current = false
-    autoConnectAttempted.current = true
+    access.manualConnection('allow')
     return run('正在重新连接 Codex', connectCodex)
   }
 
@@ -2248,40 +2148,16 @@ export function Desktop() {
         : '当前宿主不允许访问剪贴板，请手动复制诊断内容。',
     )
   }
-  // Discovery is metadata-only. Keep it alive across settings tabs; entering
-  // the account page must never start a provider or a login.
   const macHost = adapter?.macHost === true
-  const macLocal = useMacEnvironment(macHost, !!modeHint)
   const macBlocker = modeHint || (!macHost || !data || capabilityState.status === 'loading' ? '正在检查连接权限。'
     : !chatAdmitted ? '未能确认文本对话权限，连接已关闭。'
     : stopBlocked || unresolved || activityState.phase === 'process_unknown' ? '有任务或进程的结果待核对，请先检查活动面板。'
     : busy || preview.busy || preview.stream || activityState.phase !== 'disconnected' ? '请等待当前操作结束。' : '')
-  const macActivation = useMacActivation(macLocal, adapter?.macB1Chat === true, macBlocker,
-    async () => {
-      if (working.current || accountReconnectInFlight.current) return false
-      autoConnectAttempted.current = true
-      return run('正在连接 Codex', async () => {
-        const next = await provider.codex.discover()
-        if (next?.macHost !== true || next.macB1Chat !== true || !next.executable || next.blocked !== false)
-          throw new Error('尚未核对隔离聊天的运行环境。')
-        setAdapter(next)
-        await connectCodex()
-      })
-    })
-  // If a confirmation response was lost or superseded, the registry may
-  // already be enabled. Refresh its metadata without authorizing a retry.
-  useEffect(() => {
-    if (!macActivation.unconfirmed || macActivation.pending || !macHost || modeHint ||
-        adapter?.macB1Chat || !macLocal.report?.enabled || macLocal.report.package !== 'verified') return
-    let active = true
-    void provider.codex.discover().then(next => {
-      if (active && next?.macHost === true && next.macB1Chat === true && next.blocked === false && next.executable) {
-        autoConnectAttempted.current = true
-        setAdapter(next)
-      }
-    }).catch(() => { /* User can retry metadata discovery. */ })
-    return () => { active = false }
-  }, [macHost, modeHint, adapter?.macB1Chat, macLocal.report, macActivation.pending, macActivation.unconfirmed])
+  const { local: macLocal, activation: macActivation, onCliBound } = useMacProvider(
+    access, !!modeHint, macBlocker, work => working.current || accountReconnectInFlight.current
+      ? Promise.resolve(false) : run('正在连接 Codex', work),
+    connectCodex, setError,
+  )
   const loginRefresh = useLoginRefresh(macHost && adapter?.macB1Chat === true && !modeHint,
     (activityState.phase === 'disconnected' ||
       (activityState.phase === 'exited_user' && activityState.process.closeReason === 'account-change')) &&
@@ -2309,17 +2185,7 @@ export function Desktop() {
   const agentAccountPanel = (
     <AgentAccountCenter
       {...(macHost ? { loginRefresh } : {})}
-      onCliBound={() => {
-        // Binding can retire saved consent. A renderer must not initiate
-        // a connection or keep offering the former adapter in the meantime.
-        autoConnectAttempted.current = true
-        autoReconnectUsed.current = true
-        invalidateCodexAccount()
-        setAdapter({ macHost: true, macB1Chat: false, blocked: true, executable: null, warning: null })
-        void provider.codex.discover().then(next => {
-          if (next.macHost === true) setAdapter(next)
-        }).catch(() => setError('请重新检查连接设置。'))
-      }}
+      onCliBound={onCliBound}
       macEnvironment={macLocal}
       macActivation={macActivation}
       macHost={macHost}

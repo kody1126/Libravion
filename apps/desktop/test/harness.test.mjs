@@ -498,7 +498,10 @@ test('Desktop.tsx, ActivityPanel.tsx, and HarnessPanels.tsx wire Harness contrac
   const panel = readFileSync(new URL('../src/ActivityPanel.tsx', import.meta.url), 'utf8')
   const harnessPanels = readFileSync(new URL('../src/HarnessPanels.tsx', import.meta.url), 'utf8')
 
-  assert.match(desktop, /invoke<unknown>\('harness_capabilities'\)/)
+  const access = readFileSync(new URL('../src/providers/useProviderAccess.ts', import.meta.url), 'utf8')
+  assert.match(desktop, /const access = useProviderAccess\(\)/)
+  assert.match(access, /invoke<unknown>\('harness_capabilities'\)/)
+  assert.match(access, /setCapabilityState\(parseHarnessCapabilities\(raw\)\)/)
   assert.match(desktop, /provider\.codex\.cancel\(binding\)/)
   const driver = readFileSync(new URL('../src/providers/driver.ts', import.meta.url), 'utf8')
   assert.match(driver, /request<void>\('codex', \{ op: 'cancel', binding: \{ kind: 'appServer', target \} \}\)/)
