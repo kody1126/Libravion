@@ -819,12 +819,128 @@
         },
         "moved": true
       }
+    },
+    "code-block-before": {
+      "url": "/harness/index.html?view=session&code=1",
+      "state": "The code block before it carried the focus contract of its own.",
+      "panes": {
+        "conversation": {
+          "tabIndex": 0,
+          "tabIndexAttr": "0",
+          "role": "region",
+          "label": "会话记录",
+          "scrollable": true,
+          "clientHeight": 467,
+          "scrollHeight": 956,
+          "focusableDescendants": 2,
+          "focusableDescendantSample": [
+            "button.lr-md-copy",
+            "summary.execution-visibility__heading"
+          ]
+        },
+        "rail": {
+          "tabIndex": 0,
+          "tabIndexAttr": "0",
+          "role": "group",
+          "label": "会话与项目列表",
+          "scrollable": false,
+          "clientHeight": 520,
+          "scrollHeight": 520,
+          "focusableDescendants": 14,
+          "focusableDescendantSample": [
+            "button.icon",
+            "button.icon",
+            "button.alpha2-project-row",
+            "button.icon"
+          ]
+        },
+        "activity": null
+      },
+      "arrowScroll": {
+        "pane": "conversation",
+        "selector": ".lr-md-pre",
+        "before": {
+          "focused": true,
+          "scrollTop": 0,
+          "scrollLeft": 0,
+          "scrollHeight": 41,
+          "clientHeight": 41,
+          "scrollWidth": 8867,
+          "clientWidth": 758,
+          "scrollable": true
+        },
+        "after": {
+          "scrollTop": 0,
+          "scrollLeft": 166
+        },
+        "key": "ArrowRight",
+        "moved": true
+      }
+    },
+    "code-block-after": {
+      "url": "/harness/index.html?view=session&code=1",
+      "state": "The code block after it carries the focus contract of its own.",
+      "panes": {
+        "conversation": {
+          "tabIndex": 0,
+          "tabIndexAttr": "0",
+          "role": "region",
+          "label": "会话记录",
+          "scrollable": true,
+          "clientHeight": 467,
+          "scrollHeight": 956,
+          "focusableDescendants": 3,
+          "focusableDescendantSample": [
+            "button.lr-md-copy",
+            "pre.lr-md-pre",
+            "summary.execution-visibility__heading"
+          ]
+        },
+        "rail": {
+          "tabIndex": 0,
+          "tabIndexAttr": "0",
+          "role": "group",
+          "label": "会话与项目列表",
+          "scrollable": false,
+          "clientHeight": 520,
+          "scrollHeight": 520,
+          "focusableDescendants": 14,
+          "focusableDescendantSample": [
+            "button.icon",
+            "button.icon",
+            "button.alpha2-project-row",
+            "button.icon"
+          ]
+        },
+        "activity": null
+      },
+      "arrowScroll": {
+        "pane": "conversation",
+        "selector": ".lr-md-pre",
+        "before": {
+          "focused": true,
+          "scrollTop": 0,
+          "scrollLeft": 0,
+          "scrollHeight": 41,
+          "clientHeight": 41,
+          "scrollWidth": 8867,
+          "clientWidth": 758,
+          "scrollable": true
+        },
+        "after": {
+          "scrollTop": 0,
+          "scrollLeft": 166
+        },
+        "key": "ArrowRight",
+        "moved": true
+      }
     }
   },
   "reading": [
     "Before the change no pane of the shell was in the Tab order in either page: the conversation always holds a focusable descendant, the rail holds its rows and the drawer holds its controls.",
     "After the change every pane is in the order, and the walk grows by exactly the number of panes: 40 to 42 on the shell, 154 to 157 on the fixture. The other stops keep their order.",
     "The arrow keys move the conversation: five presses of ArrowDown take scrollTop from 0 to 600 on both pages.",
-    "With the tabindex but without the pane handling the keys, the Chromium engine default moves the conversation by 167 px over five arrow presses, about 33 px per press. The pane handles the keys itself so that the step is 120 px in every engine."
+    "With the tabindex but without the pane handling the keys, the Chromium engine default moves the conversation by 167 px over five arrow presses, about 33 px per press. The pane handles the keys itself so that the step is 120 px in every engine.",
+    "The browser engine already put the overflowing code block into the Tab order and scrolled it sideways on its own rule. What the code block lacked was a name, and in the engine the app ships with it was not reachable at all."
   ]
 }

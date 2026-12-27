@@ -15,7 +15,7 @@ import WebKit
 
 let focusPaneScript = """
 (() => {
-  const el = document.querySelector('.alpha2-stream')
+  const el = document.querySelector('__PANE__')
   if (!el) return JSON.stringify({ error: 'no conversation pane' })
   el.focus({ preventScroll: true })
   el.scrollTop = 400
@@ -26,6 +26,8 @@ let focusPaneScript = """
     role: el.getAttribute('role'),
     label: el.getAttribute('aria-label'),
     scrollTop: el.scrollTop,
+    scrollLeft: el.scrollLeft,
+    scrollWidth: el.scrollWidth,
     scrollHeight: el.scrollHeight,
     clientHeight: el.clientHeight,
     scrollable: el.scrollHeight > el.clientHeight + 1,
@@ -36,10 +38,11 @@ let focusPaneScript = """
 
 let scrollScript = """
 (() => {
-  const el = document.querySelector('.alpha2-stream')
+  const el = document.querySelector('__PANE__')
   const doc = document.scrollingElement || document.documentElement
   return el ? JSON.stringify({
     scrollTop: el.scrollTop,
+    scrollLeft: el.scrollLeft,
     focused: document.activeElement === el,
     documentScrollTop: doc ? doc.scrollTop : null,
   }) : 'null'
@@ -110,6 +113,9 @@ let outPath = argument("out", "")
 let width = Double(argument("width", "1440")) ?? 1440
 let height = Double(argument("height", "900")) ?? 900
 let tabPresses = Int(argument("tabs", "60")) ?? 60
+// The pane under test: the conversation by default, a code block or a table
+// when the reading surface is the subject.
+let paneSelector = argument("pane", ".alpha2-stream")
 let arrowPresses = Int(argument("arrows", "5")) ?? 5
 
 final class Run: NSObject, WKNavigationDelegate {
@@ -119,7 +125,7 @@ final class Run: NSObject, WKNavigationDelegate {
     var result: [String: Any] = [:]
     var tabStops: [String] = []
     var arrowReadings: [[String: Any]] = []
-    var arrowTrace: [Double] = []
+    var arrowTrace: [[Double]] = []
     var currentBefore: [String: Any] = [:]
     weak var window: NSWindow?
 
@@ -128,6 +134,8 @@ final class Run: NSObject, WKNavigationDelegate {
     let arrowKeys: [(name: String, characters: String, keyCode: UInt16)] = [
         ("arrowDown", "\u{F701}", 125),
         ("arrowUp", "\u{F700}", 126),
+        ("arrowRight", "\u{F703}", 124),
+        ("arrowLeft", "\u{F702}", 123),
         ("pageDown", "\u{F72B}", 121),
         ("space", " ", 49),
     ]
@@ -189,7 +197,7 @@ final class Run: NSObject, WKNavigationDelegate {
     }
 
     func evaluate(_ script: String, then: @escaping (Any?) -> Void) {
-        webView.evaluateJavaScript(script) { value, _ in then(value) }
+        webView.evaluateJavaScript(script.replacingOccurrences(of: "__PANE__", with: paneSelector)) { value, _ in then(value) }
     }
 
     func decode(_ value: Any?) -> [String: Any] {
@@ -210,9 +218,9 @@ final class Run: NSObject, WKNavigationDelegate {
     func runKey(index: Int) {
         guard index < arrowKeys.count else {
             let moved = arrowReadings.contains { entry in
-                let trace = entry["trace"] as? [Double] ?? []
+                let trace = entry["trace"] as? [[Double]] ?? []
                 guard let first = trace.first, let last = trace.last else { return false }
-                return last != first
+                return last[0] != first[0] || last[1] != first[1]
             }
             result["arrowMoved"] = moved
             runTabWalk(index: 0)
@@ -241,7 +249,9 @@ final class Run: NSObject, WKNavigationDelegate {
             guard let self else { return }
             self.evaluate(scrollScript) { value in
                 let data = self.decode(value)
-                self.arrowTrace.append(data["scrollTop"] as? Double ?? 0)
+                // The trace holds both axes: a code block scrolls sideways,
+                // the conversation scrolls down.
+                self.arrowTrace.append([data["scrollTop"] as? Double ?? 0, data["scrollLeft"] as? Double ?? 0])
                 self.pressAndRead(index: index + 1, key: key)
             }
         }
@@ -253,7 +263,8 @@ final class Run: NSObject, WKNavigationDelegate {
             let log = (value as? String) ?? "[]"
             let trace = self.arrowTrace
             let before = self.currentBefore
-            let after = trace.last ?? 0
+            let last = trace.last ?? [0.0, 0.0]
+            let after: [String: Any] = ["scrollTop": last[0], "scrollLeft": last[1]]
             self.arrowReadings.append([
                 "key": key.name,
                 "before": before,

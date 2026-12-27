@@ -57,6 +57,18 @@ function argument(name, fallback) {
 const url = argument('url', '/harness/index.html?view=session&turns=40')
 const outPath = argument('out', '')
 const maxPresses = Number(argument('presses', '300'))
+// The scroll surface under test: the conversation by default, a code block
+// or a table when the reading surface is the subject.
+const paneSelector = argument('pane', '.alpha2-stream')
+// The key the arrow test presses. A code block scrolls sideways, the
+// conversation scrolls down.
+const arrowKey = argument('arrow', 'ArrowDown')
+const ARROW_KEYS = {
+  ArrowDown: { windows: 40, native: 125 },
+  ArrowUp: { windows: 38, native: 126 },
+  ArrowRight: { windows: 39, native: 124 },
+  ArrowLeft: { windows: 37, native: 123 },
+}
 const ruleOnly = process.argv.includes('--rule')
 const browsers = [
   process.env.LIBRAVION_CHECK_BROWSER,
@@ -230,15 +242,18 @@ const focusPane = selector => evaluate(`(() => {
   return {
     focused: document.activeElement === el,
     scrollTop: el.scrollTop,
+    scrollLeft: el.scrollLeft,
     scrollHeight: el.scrollHeight,
     clientHeight: el.clientHeight,
-    scrollable: el.scrollHeight > el.clientHeight + 1,
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+    scrollable: el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1,
   }
 })()`)
 
 const readScroll = selector => evaluate(`(() => {
   const el = document.querySelector(${JSON.stringify(selector)})
-  return el ? { scrollTop: el.scrollTop } : null
+  return el ? { scrollTop: el.scrollTop, scrollLeft: el.scrollLeft } : null
 })()`)
 
 const pressTab = async () => {
@@ -316,18 +331,20 @@ try {
 
     // The arrow keys are the reason the pane has to be focusable: once it
     // holds the focus, the keys have to move the conversation.
-    const arrow = { pane: 'conversation', selector: '.alpha2-stream' }
+    const arrow = { pane: 'conversation', selector: paneSelector }
     const before = await focusPane(arrow.selector)
     if (before && before.scrollable) {
+      const key = ARROW_KEYS[arrowKey] || ARROW_KEYS.ArrowDown
       for (let press = 0; press < 5; press += 1) {
-        await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, nativeVirtualKeyCode: 125 })
-        await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, nativeVirtualKeyCode: 125 })
+        await call('Input.dispatchKeyEvent', { type: 'keyDown', key: arrowKey, code: arrowKey, windowsVirtualKeyCode: key.windows, nativeVirtualKeyCode: key.native })
+        await call('Input.dispatchKeyEvent', { type: 'keyUp', key: arrowKey, code: arrowKey, windowsVirtualKeyCode: key.windows, nativeVirtualKeyCode: key.native })
         await sleep(60)
       }
       const after = await readScroll(arrow.selector)
       arrow.before = before
       arrow.after = after
-      arrow.moved = after ? after.scrollTop > before.scrollTop : false
+      arrow.key = arrowKey
+      arrow.moved = after ? (after.scrollTop > before.scrollTop || after.scrollLeft > before.scrollLeft) : false
     } else {
       arrow.before = before
       arrow.after = null
@@ -336,8 +353,8 @@ try {
     }
     // The page is left as it was found: the scroll position and the focus.
     await evaluate(`(() => {
-      const el = document.querySelector('.alpha2-stream')
-      if (el) { el.scrollTop = 0; el.blur() }
+      const el = document.querySelector(${JSON.stringify(paneSelector)})
+      if (el) { el.scrollTop = 0; el.scrollLeft = 0; el.blur() }
       return true
     })()`)
 

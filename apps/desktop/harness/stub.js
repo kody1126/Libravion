@@ -322,6 +322,47 @@ if (PERF.turns > 0) {
   }
 }
 
+// Dev-only: an answer whose code block and table overflow their own box, so
+// the keyboard behaviour of the reading surface can be measured (?code=1).
+// Opt-in and inert by default, so the delivered visual matrix stays
+// reproducible.
+const WIDE_CONTENT = new URLSearchParams(window.location.search).get('code') === '1'
+
+if (WIDE_CONTENT) {
+  const cells = ['文件', '路径', '大小', '修改时间', '校验和', '状态', '备注']
+  const longLine = 'const workspace = { root: "/Users/brantwayne/Desktop/Libravion", files: ['
+    + Array.from({ length: 40 }, (_, index) => '"workspace/package-' + index + '.json"').join(', ')
+    + '] }'
+  const rows = Array.from({ length: 3 }, (_, row) => cells.map((cell, column) =>
+    cell + ' ' + row + '-' + column + ' /Users/brantwayne/Desktop/Libravion/apps/desktop/src').join(' | '))
+  workspace.turns.push({
+    id: 190000,
+    prompt: '这段代码和这张表都超出了它们的盒子',
+    reply: [
+      '下面是一段超出宽度的代码：',
+      '',
+      '```ts',
+      longLine,
+      '```',
+      '',
+      '下面是一张超出宽度的表：',
+      '',
+      '| ' + cells.join(' | ') + ' |',
+      '| ' + cells.map(() => '---').join(' | ') + ' |',
+      ...rows.map(row => '| ' + row + ' |'),
+      '',
+    ].join('\n'),
+    model: 'gpt-6.3-astra',
+    requestedEffort: 'high',
+    effectiveEffort: 'high',
+    runtimeId: catalog.runtimeId,
+    requestId: 'req-harness-wide',
+    threadId: 'thread-harness-1',
+    turnId: 'turn-harness-wide',
+    state: 'completed',
+  })
+}
+
 // The host always reports the session directory
 // (src-tauri/src/session_lifecycle.rs), and the shell reads it to decide
 // which surface to open. Without it the harness never reaches a conversation.

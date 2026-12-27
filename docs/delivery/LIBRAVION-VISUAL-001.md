@@ -579,3 +579,50 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 - 与 Kody 分支合并 **601 / 601**（合并提交 `c000838ad886448f1f82124dfe494d305c45e090`，merge tree `41831f4549d5c1422be07ad7f6919545ca12b509`，冲突 0；在 `1f0c7d8` 上复跑）。详见 `docs/delivery/evidence/meridian-visual/merge-compatibility.json`。
 
 证据：`docs/delivery/evidence/meridian-visual/scroll-pane-keyboard.json`、`session-keyboard-chromium.json`、`session-keyboard-webkit.json`、`native-keyboard-panes.json`。
+
+## 10.14 阅读面：代码块与表格的键盘可达（本轮新增）
+
+### 10.14.1 问题
+
+一条回答里的**代码块**（`pre.lr-md-pre`）和**表格**（`div.lr-md-tablewrap`）都是横向滚动的面。样式表里其实**已经**给代码块写好了焦点环，注释写着「The scrollable code area is keyboard reachable」——但那个元素**拿不到焦点**：没有 `tabindex`、没有 role、没有名称。
+
+原生 WKWebView 实测：溢出的代码块**根本不在 Tab 顺序里**（改前的停靠点只有侧栏、主题下拉、会话记录、执行过程折叠、输入框和 body），左右方向键也**完全不动**它。Chromium 里它靠引擎默认进了 Tab 顺序（滚动容器没有可聚焦后代时引擎会自己放进去），但**没有名字**，而且能不能进 Tab 顺序**取决于内容**——代码块一旦放得下，它就从 Tab 顺序里消失。
+
+也就是说：**macOS 版里，长代码行的后半段用键盘读不到。**
+
+### 10.14.2 全量审计
+
+不止那三个面板。`harness/scroll-container-audit.mjs` 把外壳里每个被引擎当成滚动容器的元素都标上号，然后真按 Tab 走查，把停靠点和这些元素对上。判据是：**Tab 能停在它上面，或者它里面有可聚焦的孩子**（用户能 Tab 进去，引擎就会带着它滚）。
+
+审计了 5 个状态（真实外壳的首页、会话、带溢出代码块的会话，离屏夹具的会话与项目），每个状态 3–9 个滚动容器。
+
+**结论：除代码块外，外壳里没有到不了的滚动面。**（表格容器目前不放得下：单元格按 `width: 100%` 换行，所以它还不是滚动容器；换成放不下的长路径时它就会溢出。）
+
+### 10.14.3 改法
+
+- 新增 `src/useOverflowFocus.ts`：`overflowsHorizontally`（判定规则，留 1px 容差）、`useOverflowFocus`（用 ResizeObserver 跟着内容长变）、`scrollSurfaceProps`（焦点契约）。
+- 代码块与表格容器**只在溢出时**带上焦点、角色 `group` 与名称（代码块叫「代码块（语言）」，表格叫「表格」）。放得下的时候**不**增加停靠点——不做事的停靠点是噪音。
+- `markdown.css` 给两个面都画上焦点环，画在自己的内缘，裁切藏不住。
+
+### 10.14.4 取证
+
+| 项目 | 改前 | 改后 |
+| --- | --- | --- |
+| 原生 Tab 走查 | 停靠点里**没有**代码块 | 停在 `pre.lr-md-pre`（紧接会话记录之后） |
+| 原生 ArrowRight ×5 | scrollLeft 0 → 0 | **0 → 27 → 40**（到头） |
+| 原生 ArrowLeft ×5 | scrollLeft 0 → 0 | **40 → 13 → 0 → 0**（回到头） |
+| 原生名称与角色 | 无 | 名称「代码块（ts）」，角色 `group` |
+| Chromium | 靠引擎默认进 Tab 顺序，且无名称 | 同样的名称与角色，不再依赖引擎默认 |
+
+### 10.14.5 新增契约
+
+`test/markdown-scroll-surface.test.mjs`（5 条）：溢出判定规则（1px 容差）；溢出时带焦点、角色与名称；放得下时不增加停靠点；代码块与表格都接上这份契约；两个面的焦点环都画。
+
+**在改动前的代码上，这个文件直接跑不起来**——它 import 的模块那时还不存在。
+
+### 10.14.6 复验
+
+- `npm run typecheck` 通过 · `npm run build` 通过 · `npm test` **568 / 568**
+- 像素不变：浏览器会话页与长对话矩阵 **12 / 12** 逐字节一致；原生 21 张截图逐字节一致；窄窗口矩阵 **0 / 87** 失败
+
+证据：`docs/delivery/evidence/meridian-visual/scroll-surface-keyboard.json`、`session-keyboard-webkit.json`、`session-keyboard-chromium.json`。

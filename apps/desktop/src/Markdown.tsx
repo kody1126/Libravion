@@ -5,6 +5,7 @@ import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'reac
 import { Check, Copy } from 'lucide-react'
 import { copyToClipboard } from './clipboard'
 import { inlineText, parseMarkdown, type Block, type Inline } from './markdownParser'
+import { scrollSurfaceProps, useOverflowFocus } from './useOverflowFocus'
 import './markdown.css'
 
 function renderInline(items: Inline[], keyPrefix: string): ReactNode[] {
@@ -30,6 +31,10 @@ function renderInline(items: Inline[], keyPrefix: string): ReactNode[] {
 function CodeBlock({ lang, value }: { lang: string; value: string }) {
   const [copied, setCopied] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // A code block that is wider than its box has to be readable with the
+  // keyboard, and it has to say what it is.
+  const preRef = useRef<HTMLPreElement>(null)
+  const overflows = useOverflowFocus(preRef)
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current)
   }, [])
@@ -53,8 +58,45 @@ function CodeBlock({ lang, value }: { lang: string; value: string }) {
           <span>{copied ? '已复制' : '复制'}</span>
         </button>
       </figcaption>
-      <pre className="lr-md-pre"><code>{value}</code></pre>
+      <pre
+        className="lr-md-pre"
+        ref={preRef}
+        {...scrollSurfaceProps(overflows, lang ? `代码块（${lang}）` : '代码块')}
+      >
+        <code>{value}</code>
+      </pre>
     </figure>
+  )
+}
+
+// A table that is wider than its box scrolls sideways, and a scroll surface
+// the keyboard cannot reach is a wall: the rest of the row stays unread.
+function TableBlock({ block, keyPrefix }: { block: Extract<Block, { kind: 'table' }>; keyPrefix: string }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const overflows = useOverflowFocus(ref)
+  return (
+    <div className="lr-md-tablewrap" ref={ref} {...scrollSurfaceProps(overflows, '表格')}>
+      <table className="lr-md-table">
+        <thead>
+          <tr>{block.header.map((cell, index) => (
+            <th key={keyPrefix + ':h' + index} scope="col" style={{ textAlign: block.align[index] ?? 'left' }}>
+              {renderInline(cell, keyPrefix + ':h' + index)}
+            </th>
+          ))}</tr>
+        </thead>
+        <tbody>
+          {block.rows.map((row, rowIndex) => (
+            <tr key={keyPrefix + ':r' + rowIndex}>
+              {row.map((cell, cellIndex) => (
+                <td key={keyPrefix + ':r' + rowIndex + ':c' + cellIndex} style={{ textAlign: block.align[cellIndex] ?? 'left' }}>
+                  {renderInline(cell, keyPrefix + ':r' + rowIndex + ':c' + cellIndex)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 
@@ -96,30 +138,7 @@ function renderBlock(block: Block, key: string): ReactNode {
     case 'quote':
       return <blockquote key={key} className="lr-md-quote">{block.blocks.map((child, index) => renderBlock(child, key + ':' + index))}</blockquote>
     case 'table':
-      return (
-        <div key={key} className="lr-md-tablewrap">
-          <table className="lr-md-table">
-            <thead>
-              <tr>{block.header.map((cell, index) => (
-                <th key={key + ':h' + index} scope="col" style={{ textAlign: block.align[index] ?? 'left' }}>
-                  {renderInline(cell, key + ':h' + index)}
-                </th>
-              ))}</tr>
-            </thead>
-            <tbody>
-              {block.rows.map((row, rowIndex) => (
-                <tr key={key + ':r' + rowIndex}>
-                  {row.map((cell, cellIndex) => (
-                    <td key={key + ':r' + rowIndex + ':c' + cellIndex} style={{ textAlign: block.align[cellIndex] ?? 'left' }}>
-                      {renderInline(cell, key + ':r' + rowIndex + ':c' + cellIndex)}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )
+      return <TableBlock key={key} block={block} keyPrefix={key} />
     case 'rule':
       return <hr key={key} className="lr-md-rule" />
   }
