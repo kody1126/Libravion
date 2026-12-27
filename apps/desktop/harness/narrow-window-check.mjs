@@ -177,7 +177,11 @@ function pageLib() {
     for (const el of root.querySelectorAll('*')) {
       const b = el.getBoundingClientRect()
       if (b.width === 0 && b.height === 0) continue
-      result = Math.max(result, b.right - box.r, box.x - b.left)
+      // What the user can see decides. A table inside a horizontal scroll
+      // container is painted inside that container, so the painted box is the
+      // one to measure, not the layout box of the scrolled content.
+      const painted = visibleBox(el)
+      result = Math.max(result, painted.r - box.r, box.x - painted.l)
     }
     return result === -Infinity ? 0 : round(result)
   }
@@ -761,6 +765,7 @@ function pageControls(L) {
       name: describe(el), tag: el.tagName.toLowerCase(), region: region(el), w: round(r.width), h: round(r.height),
       disabled: el.disabled === true || el.getAttribute('aria-disabled') === 'true',
       radius: style(el).borderTopLeftRadius,
+      display: style(el).display,
     }
   }
   const controls = qa('button, a[href], input, select, textarea, [role="option"]')
@@ -940,10 +945,15 @@ function evaluateChecks(m, end, focus, flows, controls, state) {
   }
   if (controls) {
     const c = controls
-    const live = c.owned.filter(item => !item.disabled)
+    // WCAG 2.5.8 exempts a target that sits inline in a sentence: an
+    // inline link in a paragraph keeps the size of the text around it.
+    const inline = c.owned.filter(item => item.display === 'inline')
+    const live = c.owned.filter(item => !item.disabled && item.display !== 'inline')
     // The shell's own controls: a hit area of 24 x 24 (WCAG 2.5.8), one corner
     // scale, no text below 11px, and never two hit areas on top of each other.
     set('controls.hitAreaAtLeast24', live.length > 0 && live.every(item => item.h >= 23.5 && item.w >= 23.5))
+    // An inline target has to stay text sized, never a button in disguise.
+    set('controls.inlineTargetsAreTextSized', inline.every(item => item.h <= 24 && item.w <= 400))
     set('controls.hitAreasDoNotOverlap', c.overlaps.length === 0)
     set('controls.radiusOnScale', c.owned.filter(item => item.tag !== 'textarea').every(item => c.tokens.radius.includes(item.radius)))
     // The legacy alias layer must still resolve onto the same scale.

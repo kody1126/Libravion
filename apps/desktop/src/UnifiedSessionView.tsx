@@ -17,6 +17,7 @@ import './composer.css'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { AlertTriangle, ArrowUp, Info, Square, XOctagon } from 'lucide-react'
 import { AgentBadge, AgentPicker } from './AgentPicker'
+import { Markdown } from './Markdown'
 import type { AgentCapabilityManifest, AgentId } from './agentCapability'
 import type { UnifiedMessage } from './unifiedSession'
 
@@ -144,7 +145,7 @@ export function UnifiedSessionView({
                         <span className="alpha2-message-tag">未发送</span>
                       )}
                     </div>
-                    <div className="alpha2-message-body">{text}</div>
+                    <div className="alpha2-message-body is-markdown"><Markdown value={text} /></div>
                     {message.contextUsage && <ContextMeter usage={message.contextUsage} />}
                   </>
                 )}
@@ -209,7 +210,7 @@ export function UnifiedSessionView({
                   {streaming ? '正在回复…' : '已收到回复'}
                 </span>
               </div>
-              <div className="alpha2-message-body">{answer}</div>
+              <div className="alpha2-message-body is-markdown"><Markdown value={answer} /></div>
             </article>
           )}
 

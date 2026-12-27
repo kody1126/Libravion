@@ -963,6 +963,7 @@
 .alpha2-message {
   display: grid;
   gap: 8px;
+  min-width: 0;
 }
 
 .alpha2-message.is-user {
@@ -1004,6 +1005,12 @@
   color: var(--ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* A rendered answer manages its own spacing. */
+.alpha2-message-body.is-markdown {
+  white-space: normal;
+  line-height: var(--lr-line-height-body);
 }
 
 .alpha2-message.is-not-sent .alpha2-bubble {

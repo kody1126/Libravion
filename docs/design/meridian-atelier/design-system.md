@@ -60,6 +60,20 @@
 | 列表行 | `.lr-row`：标题省略、悬停底色、选中态带钴蓝左侧标尺 |
 | 焦点 | 所有可交互元素 `:focus-visible` 均有 2px `--lr-border-focus` 轮廓 |
 
+## 5b. 回答的阅读面（`Markdown.tsx` / `markdown.css`）
+
+Agent 的回答由 `<Markdown value={answer} />` 渲染，规则：
+
+- **只产出 React 元素，永不产出 HTML**：回答文本不能注入标记（`javascript:` 链接降级为纯文本，标签按字面显示）。
+- 链接只允许 `http` / `https`，一律 `target="_blank" rel="noreferrer noopener"`。
+- 围栏代码块带语言标签与「复制」按钮（`copyToClipboard`，复用既有剪贴板模块，不新增依赖）。
+- 表格保持真实 `<table>` 语义，列宽不压缩时横向滚动，不撑破会话列。
+- 标题从 `h3` 起算：**会话里的回答永远不占用页面的 `h1` / `h2`**。
+- 流式安全：尚未闭合的围栏按代码块渲染，回答不会在打字过程中跳动。
+- 字号、行高、圆角、边框全部取自令牌；阅读面自己管理间距，不继承 `white-space: pre-wrap`。
+
+新增界面若要展示结构化内容，复用 `<Markdown>`，不要另写一套渲染。
+
 ## 6. 新增界面怎么用（工作流 / 工程工作台 / 多 Agent 管理）
 
 直接用 `patterns.css` 的范式类，再组合既有组件类：
