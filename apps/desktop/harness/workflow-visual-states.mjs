@@ -1,0 +1,126 @@
+// Dev-only: the states of the workflow surface, measured in the engine the
+// macOS app renders in.
+//
+// The workflow library belongs to the branch of Kody, so these states only
+// mount in a tree that has it. On a tree without it every state fails with
+// "the surface did not mount", which is the honest answer instead of a
+// picture of a shell that stayed closed.
+//
+//   node harness/webkit-matrix.mjs --states harness/workflow-visual-states.mjs \
+//     --label workflow-native --out <dir> --sizes 1440x900,1040x700,900x700,820x560
+//
+// The lag probe is the reason these states carry a sampling window: the
+// shell re-renders on its own clock, and the longest block of the main
+// thread is what that re-render costs the user.
+
+const MANY = 'perf=60'
+
+// The project row opens the project, the toggle opens the workflow panel.
+const openLibrary = `(() => {
+  const rows = [...document.querySelectorAll('.alpha2-project-row')]
+  const row = rows.find(r => (r.textContent || '').includes('Libravion')) || rows[rows.length - 1]
+  if (!row) return false
+  row.click()
+  const timer = setInterval(() => {
+    const toggle = document.querySelector('.wf-toggle')
+    if (!toggle) return
+    clearInterval(timer)
+    window.__lvToggleT0 = performance.now()
+    toggle.click()
+  }, 60)
+  return true
+})()`
+
+// The first saved workflow opens the run view.
+const openRun = `(() => {
+  const rows = [...document.querySelectorAll('.alpha2-project-row')]
+  const row = rows.find(r => (r.textContent || '').includes('Libravion')) || rows[rows.length - 1]
+  if (!row) return false
+  row.click()
+  const timer = setInterval(() => {
+    const toggle = document.querySelector('.wf-toggle')
+    if (!toggle) return
+    clearInterval(timer)
+    window.__lvToggleT0 = performance.now()
+    toggle.click()
+    const next = setInterval(() => {
+      const item = document.querySelector('.workflow-panel .lr-row')
+      if (!item) return
+      clearInterval(next)
+      window.__lvRowT0 = performance.now()
+      item.click()
+    }, 60)
+  }, 60)
+  return true
+})()`
+
+// The reading, taken when the surface is on the page.
+const readSurface = `(() => {
+  const panel = document.querySelector('.workflow-panel')
+  const page = document.querySelector('.workflow-panel .lr-page')
+  const picker = document.querySelector('nav[aria-label="节点与依赖"]')
+  const events = document.querySelector('section[aria-label="事件记录"]')
+  const label = events && events.querySelector('.wf-line strong')
+  const now = performance.now()
+  const toggleAt = window.__lvToggleT0 || 0
+  const rowAt = window.__lvRowT0 || 0
+  return JSON.stringify({
+    panel: !!panel,
+    openMs: toggleAt ? Math.round(now - toggleAt) : null,
+    runMs: rowAt ? Math.round(now - rowAt) : null,
+    domNodes: document.querySelectorAll('*').length,
+    libraryRows: panel ? panel.querySelectorAll('.lr-row').length : null,
+    nodeButtons: picker ? picker.querySelectorAll('button').length : null,
+    eventRows: events ? events.querySelectorAll('.wf-event').length : null,
+    eventLabel: label ? label.textContent : null,
+    pageHeight: page ? page.scrollHeight : null,
+    pageVisible: page ? page.clientHeight : null,
+    scrollable: page ? page.scrollHeight > page.clientHeight + 1 : null,
+  })
+})()`
+
+export const states = sizes => {
+  const list = []
+  for (const size of sizes) {
+    // The comparison: the same shell without the workflow surface.
+    list.push({
+      name: 'baseline-session',
+      size,
+      path: '/harness/index.html?view=session&turns=40&' + MANY,
+      afterScript: readSurface,
+      lag: true,
+      sampleMs: 4000,
+    })
+    list.push({
+      name: 'workflow-library',
+      size,
+      path: '/harness/index.html?view=session&turns=40&' + MANY,
+      script: openLibrary,
+      expect: '.workflow-panel .lr-row',
+      afterScript: readSurface,
+      lag: true,
+      sampleMs: 4000,
+    })
+    list.push({
+      name: 'workflow-run',
+      size,
+      path: '/harness/index.html?view=session&turns=40&' + MANY,
+      script: openRun,
+      expect: 'section[aria-label="事件记录"]',
+      afterScript: readSurface,
+      lag: true,
+      sampleMs: 4000,
+    })
+    list.push({
+      name: 'workflow-run-32-nodes',
+      size,
+      path: '/harness/index.html?view=session&turns=40&' + MANY + '&workflow_scale=32',
+      script: openRun,
+      expect: 'section[aria-label="事件记录"]',
+      afterScript: readSurface,
+      lag: true,
+      sampleMs: 4000,
+    })
+  }
+  return list
+}

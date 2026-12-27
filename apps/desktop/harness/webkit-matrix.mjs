@@ -16,7 +16,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const require = createRequire(import.meta.url)
 require('../scripts/viteWindowsGuard.cjs')
@@ -37,6 +37,15 @@ const sizes = (argument('sizes', '1440x900,1280x800,900x700')).split(',').map(it
   return { width, height }
 })
 const only = argument('only', null)
+const settleMs = argument('settle-ms', '400')
+// A running indicator pulses forever, so two pictures of the same state
+// are not the same picture. Freezing the animation makes the comparison
+// possible.
+const freezeAnimations = process.argv.includes('--freeze-animations')
+// The states can come from a file, for the surfaces that live in another
+// branch: the workflow library belongs to the branch of Kody, so its states
+// only mount in a tree that has it.
+const statesFile = argument('states', null)
 
 function buildTool() {
   const binary = path.join(tmpdir(), 'libravion-webkit-snapshot')
@@ -52,7 +61,7 @@ function buildTool() {
   return binary
 }
 
-function states() {
+function builtInStates() {
   const list = []
   for (const size of sizes) {
     for (const view of ['home', 'session']) {
@@ -70,7 +79,21 @@ function states() {
   return list
 }
 
+// The states of a file replace the built-in ones. The file exports an
+// array, or a function that builds one from the sizes of the run.
+async function states() {
+  if (!statesFile) return builtInStates()
+  const file = path.resolve(statesFile)
+  const mod = await import(pathToFileURL(file).href)
+  const list = typeof mod.states === 'function' ? await mod.states(sizes) : mod.states
+  if (!Array.isArray(list)) throw new Error('the states file does not export an array: ' + file)
+  return list
+}
+
 function name(state) {
+  // A state with its own name keeps it, so a surface of another branch
+  // cannot overwrite the picture of a built-in state.
+  if (state.name) return state.size.width + 'x' + state.size.height + '_' + state.name
   const parts = [
     state.size.width + 'x' + state.size.height,
     state.view,
@@ -84,6 +107,8 @@ function name(state) {
 }
 
 function url(origin, state) {
+  // A state can point at a page of its own.
+  if (state.path) return origin + state.path
   const params = new URLSearchParams({
     view: state.view,
     theme: state.theme,
@@ -101,34 +126,57 @@ function shoot(binary, target, state) {
   const png = path.join(outDir, name(state) + '.png')
   const json = path.join(outDir, name(state) + '.json')
   return new Promise(resolve => {
-    const child = spawn(binary, [
+    const args = [
       '--url', target,
       '--out', png,
       '--json', json,
       '--width', String(state.size.width),
       '--height', String(state.size.height),
       '--wait-ms', '12000',
+      '--settle-ms', String(settleMs),
+    ]
+    // A state can need a click before its surface is on the page, and it
+    // names the surface it means: a state whose surface never opens fails
+    // instead of producing a picture of a shell that stayed closed.
+    if (state.script) args.push('--script', state.script)
+    if (state.expect) args.push('--expect', state.expect)
+    if (state.afterScript) args.push('--after-script', state.afterScript)
+    if (state.expectTimeoutMs) args.push('--expect-timeout-ms', String(state.expectTimeoutMs))
+    if (state.lag) args.push('--lag', 'true')
+    if (freezeAnimations || state.freezeAnimations) args.push('--freeze-animations', 'true')
+    if (state.sampleMs) args.push('--sample-ms', String(state.sampleMs))
+    const child = spawn(binary, args, {
       // The probe runs in a temporary directory: a command line tool without
       // a bundle identifier can resolve its data container against the
       // working directory, and that folder has no business in the tree.
-    ], { cwd: tmpdir() })
+      cwd: tmpdir(),
+    })
     let stderr = ''
     child.stderr.on('data', chunk => { stderr += String(chunk) })
     const timer = setTimeout(() => { child.kill('SIGKILL') }, 120_000)
     child.on('close', code => {
       clearTimeout(timer)
-      if (code !== 0) {
-        resolve({ name: name(state), error: (stderr.trim() || 'the snapshot tool failed with code ' + code) })
-        return
-      }
-      let measurement
+      // The measurement is read even when the run failed: a state whose
+      // surface never opened still says how far it got.
+      let measurement = null
       try {
         measurement = JSON.parse(readFileSync(json, 'utf8'))
       } catch {
+        measurement = null
+      }
+      rmSync(json, { force: true })
+      if (code !== 0) {
+        resolve({
+          name: name(state),
+          error: (stderr.trim() || 'the snapshot tool failed with code ' + code),
+          measurement: measurement || null,
+        })
+        return
+      }
+      if (!measurement) {
         resolve({ name: name(state), error: 'the snapshot tool wrote no measurement' })
         return
       }
-      rmSync(json, { force: true })
       resolve({ name: name(state), file: path.basename(png), ...measurement })
     })
   })
@@ -159,7 +207,7 @@ async function main() {
     states: [],
   }
   try {
-    for (const state of states()) {
+    for (const state of await states()) {
       if (only && !name(state).includes(only)) continue
       const shot = await shoot(binary, url(origin, state), state)
       results.states.push(shot)

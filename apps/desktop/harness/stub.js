@@ -114,13 +114,71 @@ const workflowFixtures = projectId => ([
 // Dev-only: the run view of one saved workflow, with its nodes and its
 // event log. The fixture stands for no real work: nothing ran, no agent
 // turned and no session was opened.
+// Dev-only: the scale of the workflow fixture. The product accepts up to
+// 32 nodes (src/workflow/model.ts), so a scaled fixture measures the front
+// end at the largest workflow the product allows.
+const workflowScale = (() => {
+  const search = typeof window !== 'undefined' && window.location ? window.location.search : ''
+  const raw = Number(new URLSearchParams(search).get('workflow_scale') || 0)
+  return Number.isFinite(raw) && raw > 0 ? Math.min(32, Math.floor(raw)) : 0
+})()
+
+// Dev-only: a workflow of the given number of nodes, in four dependency
+// layers, with an event log. The fixture stands for no real work.
+const scaledWorkflowParts = scale => {
+  const perLayer = Math.ceil(scale / 4)
+  const definitionNodes = []
+  const nodes = []
+  for (let index = 0; index < scale; index += 1) {
+    const layer = Math.floor(index / perLayer)
+    const kind = index % 3 === 0 ? 'agent' : index % 3 === 1 ? 'approval' : 'human'
+    definitionNodes.push({
+      id: 'node-' + index,
+      title: '节点 ' + (index + 1),
+      kind,
+      agent: kind === 'agent' ? 'codex' : null,
+      dependsOn: layer === 0 ? [] : ['node-' + ((layer - 1) * perLayer)],
+      goal: '压力夹具：验证 ' + scale + ' 个节点时的前端表现',
+      context: '这不是真实工作。',
+      acceptance: '界面仍然可用',
+      priority: 5,
+      links: [],
+    })
+    const state = index < scale - 3 ? 'done' : index === scale - 3 ? 'waiting' : 'pending'
+    nodes.push({
+      id: 'node-' + index,
+      state,
+      detail: state === 'done' ? '已完成' : state === 'waiting' ? '等待人工复核' : '尚未开始',
+      attempt: state === 'done' ? 1 : 0,
+      result: '', evidence: [], requestId: null, sessionId: null,
+      allowed: state === 'waiting' ? ['complete', 'reject', 'retry'] : [],
+    })
+  }
+  const events = []
+  for (let index = 0; index < 120; index += 1) {
+    const node = nodes[index % nodes.length]
+    events.push({
+      seq: index + 1,
+      time: 1767225600000 + index * 60000,
+      nodeId: node.id,
+      label: '压力夹具事件 ' + (index + 1),
+      state: node.state,
+      attempt: node.attempt,
+      agent: null,
+      evidence: [],
+    })
+  }
+  return { definitionNodes, nodes, events }
+}
+
 const workflowFlowFixture = (projectId, id) => {
   if (id !== 101) return null
+  const scaled = workflowScale > 0 ? scaledWorkflowParts(workflowScale) : null
   const definition = {
     name: '通用交付',
     goal: '把交付物整理好，交给人工验收。',
-    policy: { parallel: 2, maxAgentTurns: 8, maxRetries: 1, ttlMinutes: 120, maxDepth: 4 },
-    nodes: [
+    policy: { parallel: 2, maxAgentTurns: scaled ? 32 : 8, maxRetries: 1, ttlMinutes: 120, maxDepth: 4 },
+    nodes: scaled ? scaled.definitionNodes : [
       { id: 'prepare', title: '整理交付物', kind: 'agent', agent: 'codex', dependsOn: [],
         goal: '整理本次交付的产物', context: '本次交付的上下文与约束', acceptance: '产物齐全且可读', priority: 5, links: [] },
       { id: 'review', title: '独立复核', kind: 'approval', agent: null, dependsOn: ['prepare'],
@@ -129,7 +187,7 @@ const workflowFlowFixture = (projectId, id) => {
         goal: '人工验收并回传结论', context: '验收清单', acceptance: '验收通过', priority: 1, links: [] },
     ],
   }
-  const nodes = [
+  const nodes = scaled ? scaled.nodes : [
     { id: 'prepare', state: 'done', detail: '产物已整理', attempt: 1, result: '已交付 3 个文件',
       evidence: ['产物清单'], requestId: null, sessionId: null, allowed: [] },
     { id: 'review', state: 'waiting', detail: '等待人工复核', attempt: 0, result: '',
@@ -137,7 +195,7 @@ const workflowFlowFixture = (projectId, id) => {
     { id: 'deliver', state: 'pending', detail: '尚未开始', attempt: 0, result: '',
       evidence: [], requestId: null, sessionId: null, allowed: [] },
   ]
-  const events = [
+  const events = scaled ? scaled.events : [
     { seq: 1, time: 1767225600000, nodeId: null, label: '工作流已创建', state: 'draft', attempt: 0, agent: null, evidence: [] },
     { seq: 2, time: 1767225660000, nodeId: 'prepare', label: '开始整理交付物', state: 'running', attempt: 1, agent: 'codex', evidence: [] },
     { seq: 3, time: 1767225720000, nodeId: 'prepare', label: '交付物已整理', state: 'done', attempt: 1, agent: 'codex',

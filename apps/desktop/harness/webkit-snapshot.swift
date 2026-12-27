@@ -109,6 +109,9 @@ let measureScript = """
     bodyFontFamily: body.fontFamily,
     overflowCount: overflow.length,
     overflow: overflow.slice(0, 20),
+    // The size of the rendered tree. A surface that renders a lot carries
+    // that cost on every tick of the shell's own clock.
+    domNodes: document.querySelectorAll('*').length,
   })
 })()
 """
@@ -118,11 +121,61 @@ document.documentElement.dataset.harnessReady === '1' ||
 document.documentElement.dataset.harnessError !== undefined
 """
 
+// The event loop lag probe. A timer reports how late it is; the longest
+// gap between two of its own ticks is the longest block of the main
+// thread, which is what a re-render of the shell costs the user.
+let lagProbeScript = """
+(() => {
+  if (window.__lvLag) return true
+  const samples = []
+  let last = performance.now()
+  window.__lvLag = { samples: samples }
+  window.__lvLagTimer = setInterval(() => {
+    const now = performance.now()
+    samples.push(Math.round((now - last) * 1000) / 1000)
+    last = now
+  }, 50)
+  return true
+})()
+"""
+
+// The reading of the lag probe. The timer asks for every 50 milliseconds,
+// so a gap of 150 milliseconds means the main thread was blocked for about
+// 100 milliseconds.
+let lagReadScript = """
+(() => {
+  const probe = window.__lvLag
+  if (!probe) return ''
+  clearInterval(window.__lvLagTimer)
+  const samples = probe.samples || []
+  const sorted = [...samples].sort((a, b) => a - b)
+  const pick = q => sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))] : null
+  const max = sorted.length ? sorted[sorted.length - 1] : null
+  return JSON.stringify({
+    ticks: samples.length,
+    intervalMs: 50,
+    maxGapMs: max,
+    maxBlockMs: max === null ? null : Math.round((max - 50) * 1000) / 1000,
+    p95GapMs: pick(0.95),
+    medianGapMs: pick(0.5),
+    gapsOver100ms: samples.filter(value => value > 100).length,
+  })
+})()
+"""
+
 func argument(_ name: String, _ fallback: String) -> String {
     guard let index = CommandLine.arguments.firstIndex(of: "--" + name) else { return fallback }
     let next = index + 1
     if next >= CommandLine.arguments.count { return fallback }
     return CommandLine.arguments[next]
+}
+
+// A selector has to reach the page as a quoted string, or the script that
+// uses it throws and the run reports a surface that never mounted.
+func jsonLiteral(_ value: String) -> String {
+    guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]),
+          let text = String(data: data, encoding: .utf8) else { return "\"\"" }
+    return text
 }
 
 guard let url = URL(string: argument("url", "")) else {
@@ -135,6 +188,22 @@ let width = Double(argument("width", "1440")) ?? 1440
 let height = Double(argument("height", "900")) ?? 900
 let settleMs = Int(argument("settle-ms", "400")) ?? 400
 let waitMs = Int(argument("wait-ms", "25000")) ?? 25000
+// A state can need a click before its surface is on the page: the script
+// runs after the page reports ready and before the measurement.
+let scriptExpression = argument("script", "")
+// The surface the state means. When it is given and never appears, the run
+// fails: a picture of a shell that stayed closed is not evidence.
+let expectSelector = argument("expect", "")
+let expectTimeoutMs = Int(argument("expect-timeout-ms", "12000")) ?? 12000
+// A reading that can only be taken when the surface is on the page.
+let afterScript = argument("after-script", "")
+// The event loop lag probe and the window it samples.
+let lagProbe = argument("lag", "false") == "true"
+let sampleMs = Int(argument("sample-ms", "0")) ?? 0
+// A running indicator pulses forever, so two pictures of the same state
+// taken at different moments are not the same picture. Freezing the
+// animation before the picture makes the comparison possible.
+let freezeAnimations = argument("freeze-animations", "false") == "true"
 
 final class Shot: NSObject, WKNavigationDelegate {
     let webView: WKWebView
@@ -144,13 +213,37 @@ final class Shot: NSObject, WKNavigationDelegate {
     let settleMs: Int
     let waitMs: Int
     var captured = false
+    // A state can need a click before its surface is on the page.
+    let scriptExpression: String
+    // The surface the state means. When it never appears, the run fails.
+    let expectSelector: String
+    let expectTimeoutMs: Int
+    // A reading that can only be taken when the surface is on the page.
+    let afterScript: String
+    // The event loop lag probe and the window it samples.
+    let lagProbe: Bool
+    let sampleMs: Int
+    let freezeAnimations: Bool
+    var scriptResult = ""
+    var afterResult = ""
+    var lagResult = ""
+    var expectMatched = false
 
-    init(url: URL, outPath: String, jsonPath: String, width: Double, height: Double, settleMs: Int, waitMs: Int) {
+    init(url: URL, outPath: String, jsonPath: String, width: Double, height: Double, settleMs: Int, waitMs: Int,
+         scriptExpression: String, expectSelector: String, expectTimeoutMs: Int, afterScript: String,
+         lagProbe: Bool, sampleMs: Int, freezeAnimations: Bool) {
         self.url = url
         self.outPath = outPath
         self.jsonPath = jsonPath
         self.settleMs = settleMs
         self.waitMs = waitMs
+        self.scriptExpression = scriptExpression
+        self.expectSelector = expectSelector
+        self.expectTimeoutMs = expectTimeoutMs
+        self.afterScript = afterScript
+        self.lagProbe = lagProbe
+        self.sampleMs = sampleMs
+        self.freezeAnimations = freezeAnimations
         let config = WKWebViewConfiguration()
         // A command line tool has no bundle identifier, so the default data
         // store resolves to a folder named 'undefined' in the working
@@ -179,7 +272,7 @@ final class Shot: NSObject, WKNavigationDelegate {
 
     func start() {
         // A page that never finishes loading must not park the run.
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(waitMs + settleMs + 15000)) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(waitMs + settleMs + expectTimeoutMs + sampleMs + 30000)) {
             if !self.captured {
                 FileHandle.standardError.write("the page did not load in time\n".data(using: .utf8)!)
                 exit(5)
@@ -204,11 +297,11 @@ final class Shot: NSObject, WKNavigationDelegate {
             guard let self else { return }
             let ready = (result as? Bool) ?? false
             if ready {
-                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(self.settleMs)) { self.capture() }
+                self.runScript()
                 return
             }
             if remaining <= 0 {
-                self.capture()
+                self.runScript()
                 return
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) {
@@ -217,11 +310,141 @@ final class Shot: NSObject, WKNavigationDelegate {
         }
     }
 
-    func capture() {
+    // The state can need a click before its surface is on the page.
+    func runScript() {
+        guard !scriptExpression.isEmpty else {
+            self.waitForSurface(remaining: expectTimeoutMs)
+            return
+        }
+        webView.evaluateJavaScript(scriptExpression) { [weak self] result, _ in
+            guard let self else { return }
+            self.scriptResult = (result as? String) ?? ""
+            self.waitForSurface(remaining: self.expectTimeoutMs)
+        }
+    }
+
+    // The surface the state means has to be on the page. A state whose
+    // surface never arrives fails: the picture of a shell that stayed
+    // closed says nothing about the surface.
+    func waitForSurface(remaining: Int) {
+        guard !expectSelector.isEmpty else {
+            self.runAfterScript()
+            return
+        }
+        let script = "!!document.querySelector(" + jsonLiteral(expectSelector) + ")"
+        webView.evaluateJavaScript(script) { [weak self] result, _ in
+            guard let self else { return }
+            if (result as? Bool) == true {
+                self.expectMatched = true
+                self.runAfterScript()
+                return
+            }
+            if remaining <= 0 {
+                self.failSurface()
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) {
+                self.waitForSurface(remaining: remaining - 100)
+            }
+        }
+    }
+
+    func runAfterScript() {
+        let afterReading = { [weak self] in
+            guard let self else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(self.settleMs)) {
+                self.startSampling()
+            }
+        }
+        guard !afterScript.isEmpty else {
+            afterReading()
+            return
+        }
+        webView.evaluateJavaScript(afterScript) { [weak self] result, _ in
+            guard let self else { return }
+            self.afterResult = (result as? String) ?? ""
+            afterReading()
+        }
+    }
+
+    // The event loop lag probe: a timer that reports how late it is. The
+    // longest gap between two of its own ticks is the longest block of the
+    // main thread, which is what a re-render of the shell costs.
+    func startSampling() {
+        guard lagProbe else {
+            self.readSampling()
+            return
+        }
+        webView.evaluateJavaScript(lagProbeScript) { [weak self] _, _ in
+            guard let self else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(self.sampleMs)) {
+                self.readSampling()
+            }
+        }
+    }
+
+    func readSampling() {
+        guard lagProbe else {
+            self.capture()
+            return
+        }
+        webView.evaluateJavaScript(lagReadScript) { [weak self] result, _ in
+            guard let self else { return }
+            self.lagResult = (result as? String) ?? ""
+            self.capture()
+        }
+    }
+
+    // The surface never arrived: the run writes what it measured and
+    // fails. No picture is written, because a picture of a shell that
+    // stayed closed would be read as evidence for the surface.
+    func failSurface() {
         webView.evaluateJavaScript(measureScript) { [weak self] result, _ in
             guard let self else { return }
             self.captured = true
-            let text = (result as? String) ?? "{}"
+            var payload = Shot.decodeObject(result)
+            payload["surface"] = ["expected": self.expectSelector, "mounted": false]
+            payload["scriptResult"] = self.scriptResult
+            let text = Shot.encode(payload)
+            if !self.jsonPath.isEmpty {
+                try? text.write(toFile: self.jsonPath, atomically: true, encoding: .utf8)
+            }
+            FileHandle.standardError.write("the surface did not mount: \(self.expectSelector)\n".data(using: .utf8)!)
+            exit(7)
+        }
+    }
+
+    // The picture is taken with the animation frozen, so a state can be
+    // compared with another run of the same state.
+    func capture() {
+        guard freezeAnimations else {
+            self.measureAndShoot()
+            return
+        }
+        let style = "*, *::before, *::after { animation: none !important; transition: none !important; }"
+        let script = "(() => { const el = document.createElement('style'); el.textContent = " + jsonLiteral(style) + "; document.head.appendChild(el); return true })()"
+        webView.evaluateJavaScript(script) { [weak self] _, _ in
+            guard let self else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) {
+                self.measureAndShoot()
+            }
+        }
+    }
+
+    func measureAndShoot() {
+        webView.evaluateJavaScript(measureScript) { [weak self] result, _ in
+            guard let self else { return }
+            self.captured = true
+            var payload = Shot.decodeObject(result)
+            payload["surface"] = [
+                "expected": self.expectSelector,
+                "mounted": self.expectSelector.isEmpty ? true : self.expectMatched,
+            ]
+            payload["scriptResult"] = self.scriptResult
+            payload["afterResult"] = self.afterResult
+            payload["lag"] = Shot.decodeObject(self.lagResult)
+            payload["frozenAnimations"] = self.freezeAnimations
+            let text = Shot.encode(payload)
             if !self.jsonPath.isEmpty {
                 try? text.write(toFile: self.jsonPath, atomically: true, encoding: .utf8)
             }
@@ -238,13 +461,26 @@ final class Shot: NSObject, WKNavigationDelegate {
             }
         }
     }
+
+    static func decodeObject(_ value: Any?) -> [String: Any] {
+        let text = (value as? String) ?? "{}"
+        return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
+    }
+
+    static func encode(_ object: [String: Any]) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])) ?? Data()
+        return String(data: data, encoding: .utf8) ?? "{}"
+    }
 }
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 
 let shot = Shot(url: url, outPath: outPath, jsonPath: jsonPath, width: width, height: height,
-                settleMs: settleMs, waitMs: waitMs)
+                settleMs: settleMs, waitMs: waitMs,
+                scriptExpression: scriptExpression, expectSelector: expectSelector,
+                expectTimeoutMs: expectTimeoutMs, afterScript: afterScript,
+                lagProbe: lagProbe, sampleMs: sampleMs, freezeAnimations: freezeAnimations)
 let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
                       styleMask: [.borderless], backing: .buffered, defer: false)
 window.contentView = shot.webView
