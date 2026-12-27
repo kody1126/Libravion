@@ -33,7 +33,7 @@
    "before": {
     "focusOnOpen": "still on the control that opened it",
     "focusAfterTab": "walked away to alpha2-agent-chip",
-    "focusAfterArrow": "walked away to alpha2-agent-chip",
+    "focusAfterArrow": "walked away to DeepSeek Harness 状态：连接暂不可用，账号未确认登录，额度不可读取，暂无运行中的任务",
     "escape": "the panel closed",
     "focusAfterEscape": "back on the control that opened it",
     "tabPressesToReachThePanel": 6,
@@ -68,60 +68,25 @@
    "engine": "WKWebView (the engine the macOS app ships with)",
    "page": "/harness/index.html?view=session&turns=40&perf=60",
    "trigger": ".alpha2-agent-chip",
-   "panel": {
-    "afterEscape": {
-     "focusCls": "alpha2-agent-chip",
-     "focusInsidePanel": false,
-     "focusIsTrigger": true,
-     "focusLabel": "Codex 状态：连接暂不可用，账号未确认登录，额度未读取，暂无运行中的任务",
-     "focusOnBody": false,
-     "focusSelected": null,
-     "focusTag": "button",
-     "panelPresent": false
-    },
-    "afterTab": {
-     "focusCls": "alpha2-agent-chip",
-     "focusInsidePanel": false,
-     "focusIsTrigger": false,
-     "focusLabel": "DeepSeek Harness 状态：连接暂不可用，账号未确认登录，额度不可读取，暂无运行中的任务",
-     "focusOnBody": false,
-     "focusSelected": null,
-     "focusTag": "button",
-     "panelPresent": true
-    },
-    "mode": true,
-    "opened": {
-     "focusCls": "alpha2-agent-chip.is-open",
-     "focusInsidePanel": false,
-     "focusIsTrigger": true,
-     "focusLabel": "Codex 状态：连接暂不可用，账号未确认登录，额度未读取，暂无运行中的任务",
-     "focusOnBody": false,
-     "focusSelected": null,
-     "focusTag": "button",
-     "panelPresent": true
-    },
-    "panel": ".alpha2-agent-popover",
-    "trigger": ".alpha2-agent-chip",
-    "walk": {
-     "presses": 6,
-     "reached": true,
-     "tookTheFocus": false
-    }
-   },
+   "panel": ".alpha2-agent-popover",
    "before": {
     "focusOnOpen": "still on the control that opened it",
-    "focusAfterTab": "walked away to alpha2-agent-chip",
+    "focusAfterTab": "walked away to DeepSeek Harness 状态：连接暂不可用，账号未确认登录，额度不可读取，暂无运行中的任务",
+    "focusAfterArrow": "walked away to DeepSeek Harness 状态：连接暂不可用，账号未确认登录，额度不可读取，暂无运行中的任务",
     "escape": "the panel closed",
     "focusAfterEscape": "back on the control that opened it",
     "tabPressesToReachThePanel": 6,
+    "panelReachedInTheWalk": true,
     "panelTookTheFocus": false
    },
    "after": {
     "focusOnOpen": "inside the panel (control-link)",
     "focusAfterTab": "inside the panel (control-link)",
+    "focusAfterArrow": "inside the panel (control-link)",
     "escape": "the panel closed",
     "focusAfterEscape": "back on the control that opened it",
     "tabPressesToReachThePanel": 0,
+    "panelReachedInTheWalk": true,
     "panelTookTheFocus": true
    }
   },
@@ -135,7 +100,7 @@
     "before": {
      "focusOnOpen": "still on the control that opened it",
      "focusAfterTab": "walked away to ",
-     "focusAfterArrow": "walked away to ",
+     "focusAfterArrow": "walked away to 模型",
      "escape": "the panel stayed open",
      "focusAfterEscape": "not on the control that opened it",
      "tabPressesToReachThePanel": null,
@@ -168,7 +133,8 @@
    "native": {
     "before": {
      "focusOnOpen": "still on the control that opened it",
-     "focusAfterTab": "walked away to ",
+     "focusAfterTab": "walked away to 模型",
+     "focusAfterArrow": "walked away to 模型",
      "escape": "the panel stayed open",
      "focusAfterEscape": "not on the control that opened it",
      "tabPressesToReachThePanel": 40,
@@ -178,6 +144,7 @@
     "after": {
      "focusOnOpen": "inside the panel (agent-picker-item.is-selected)",
      "focusAfterTab": "inside the panel (agent-picker-item)",
+     "focusAfterArrow": "inside the panel (agent-picker-item)",
      "escape": "the panel closed",
      "focusAfterEscape": "back on the control that opened it",
      "tabPressesToReachThePanel": 0,
@@ -202,5 +169,6 @@
  "stillPending": [
   "The picker was measured on a dev-only page that mounts the real component on the offline fixture manifests, not inside the whole shell: the session view locks the agent and the home view of the harness has no connected agent. The component contract is measured; the whole-shell variant is still to be pressed by a person.",
   "面板打开时会出现焦点环：视觉矩阵里没有「面板打开」这个状态，所以像素没动；真实应用里打开面板会看到焦点环（这是想要的）。"
- ]
+ ],
+ "measurementOrder": "open -> one Tab -> one ArrowDown -> Escape -> the walk that counts the presses it takes to reach the panel"
 }

@@ -7,7 +7,7 @@
 // measured in the engine the app ships with and in the browser engine.
 //
 // It is not part of the shipped desktop bundle and never imported by src/.
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AgentPicker } from '../src/AgentPicker'
 import { fixtureManifests } from './narrow-window-fixture'
@@ -36,6 +36,11 @@ function Probe() {
   const [agentId, setAgentId] = useState<AgentId>(initial.agentId)
   const [modelId, setModelId] = useState(initial.models[0]?.id ?? '')
   const [thinking, setThinking] = useState('')
+  // The page announces that it is ready after the first render, so a probe
+  // never measures a page that has not mounted.
+  useEffect(() => {
+    document.documentElement.dataset.harnessReady = '1'
+  }, [])
   return (
     <div className="alpha2">
       <div className="alpha2-composer">
@@ -56,7 +61,6 @@ function Probe() {
 
 try {
   createRoot(document.getElementById('root')!).render(<Probe />)
-  document.documentElement.dataset.harnessReady = '1'
 } catch (error) {
   document.documentElement.dataset.harnessError = String(error)
 }

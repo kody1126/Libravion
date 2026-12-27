@@ -424,11 +424,19 @@ let auditFocusScript = """
                     DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) {
                         self.panelReading { afterTab in
                             self.result["panelAfterTab"] = afterTab
-                            self.sendKey(character: "\u{1B}", keyCode: 53)
-                            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(450)) {
-                                self.panelReading { afterEscape in
-                                    self.result["panelAfterEscape"] = afterEscape
-                                    self.beginPanelWalk()
+                            // The arrow key of a list: the option that is
+                            // selected has to keep it.
+                            self.sendKey(character: "\u{F701}", keyCode: 125)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) {
+                                self.panelReading { afterArrow in
+                                    self.result["panelAfterArrow"] = afterArrow
+                                    self.sendKey(character: "\u{1B}", keyCode: 53)
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(450)) {
+                                        self.panelReading { afterEscape in
+                                            self.result["panelAfterEscape"] = afterEscape
+                                            self.beginPanelWalk()
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -928,6 +936,7 @@ let auditFocusScript = """
                     "panel": panelPanel,
                     "opened": self.result["panelOpened"] as? [String: Any] ?? [:],
                     "afterTab": self.result["panelAfterTab"] as? [String: Any] ?? [:],
+                    "afterArrow": self.result["panelAfterArrow"] as? [String: Any] ?? [:],
                     "afterEscape": self.result["panelAfterEscape"] as? [String: Any] ?? [:],
                     "walk": self.result["panelWalk"] as? [String: Any] ?? [:],
                 ],
