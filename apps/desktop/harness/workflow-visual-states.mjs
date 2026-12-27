@@ -99,6 +99,11 @@ const watchClock = `(() => {
   return true
 })()`
 
+// The probe page asks the stub for the shipped provider transport, so the
+// shell really connects and its own one-second clock really starts. The
+// page can switch that clock off, so the two runs differ by the clock.
+const probePage = extra => '/harness/perf-probe.html?transport=provider&view=session&turns=40&perf=60' + extra
+
 export const states = sizes => {
   const list = []
   for (const size of sizes) {
@@ -154,5 +159,44 @@ export const states = sizes => {
       sampleMs: 4000,
     })
   }
+  // The clock of the shell, with and without. These states are measured
+  // at one size: the reading is about the clock, not about the window.
+  const first = sizes[0]
+  list.push({
+    name: 'clock-on-baseline',
+    size: first,
+    path: probePage(''),
+    afterScript: readSurface,
+    lag: true,
+    sampleMs: 4000,
+  })
+  list.push({
+    name: 'clock-off-baseline',
+    size: first,
+    path: probePage('&clock=off'),
+    afterScript: readSurface,
+    lag: true,
+    sampleMs: 4000,
+  })
+  list.push({
+    name: 'clock-on-workflow-32',
+    size: first,
+    path: probePage('&workflow_scale=32'),
+    script: openRun,
+    expect: 'section[aria-label="事件记录"]',
+    afterScript: readSurface,
+    lag: true,
+    sampleMs: 4000,
+  })
+  list.push({
+    name: 'clock-off-workflow-32',
+    size: first,
+    path: probePage('&workflow_scale=32&clock=off'),
+    script: openRun,
+    expect: 'section[aria-label="事件记录"]',
+    afterScript: readSurface,
+    lag: true,
+    sampleMs: 4000,
+  })
   return list
 }
