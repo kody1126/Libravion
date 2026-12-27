@@ -9,104 +9,46 @@
 
 <h1 align="center">Libravion</h1>
 
-<p align="center"><strong>Libravion — Cloud-first infrastructure for human-governed AI collaboration.</strong></p>
-
+<p align="center"><strong>面向个人的 AI 工作台 · macOS 优先 · 项目与会话保存在本机</strong></p>
 <p align="center">
-  <a href="docs/README.md">中文文档入口</a> ·
-  <a href="docs/design/README.md">Design index</a> ·
-  <a href="docs/architecture/master-blueprint.md">Master Blueprint</a> ·
-  <a href="HANDOFF.md">Handoff</a>
+  <a href="docs/GOAL.md">产品目标</a> ·
+  <a href="https://github.com/waynewayne893/Libravion/issues/49">当前进度</a> ·
+  <a href="docs/architecture/personal-stable.md">架构与边界</a> ·
+  <a href="HANDOFF.md">开发交接</a>
 </p>
 
-## Project Overview
+## Personal Stable 01 候选
 
-Libravion is a desktop workspace in design for people who work with multiple AI agents.
-You could start an independent session for a research question, then bring a coding task
-into a project where you decide what agents may change and what evidence to review.
+在同一工作台里组织项目和独立会话，按项目保存决策、文件引用与下一步。重新打开项目时，可挑选已确认的内容，预览后再交给另一个工具。没有连接 Agent 也能浏览本地历史、整理项目和使用 Markdown 交接。
 
-For software engineering, the proposed workflow connects a GitHub issue to a fixed
-commit, a proposed change, and an independent review. A person decides whether to
-accept the result. **The project is in design. There is no released desktop app.**
+**当前为 Apple Silicon 个人验证版，真实双 Agent 接续和受控工程执行仍待验收。** 本机检测、连接、登录、额度和发送权限分别显示。Mac 优先支持经过核验的 Codex；其他 Agent 可以检查安装，不能据此判断能否聊天。Windows 保留原有宿主与安全机制，兼容性以原生 CI 为准。
 
-## Workspace Design Preview
+## 安装与升级
 
-The [v0.2 concept](docs/design/README.md) opens in **Workspace**. The session composer
-below shows how you could choose an agent and an environment without linking a project.
-An optional **Control Center** would bring project permissions and evidence together.
+1. 使用开发者交付的本机 DMG，对照 [#49](https://github.com/waynewayne893/Libravion/issues/49) 中对应提交的 SHA-256。此包使用本机临时签名，未经 Apple 公证。保持 Gatekeeper 开启，系统拦截时停止安装。
+2. 若已有旧版，先正常退出，另存旧应用，完整备份 `~/Library/Application Support/com.libravion.desktop.personal`。保留原目录及其身份标识。不要移动 Preview 数据，也不要用空目录替代个人工作台。
+3. 将 Libravion 拖入「应用程序」，推出磁盘后从「应用程序」启动。旧库升级须确认，取消即退出。选择「备份并升级」会先保存并校验数据库副本，再迁移到 v12。升级后请勿用旧版打开该库。
+4. 在「Agent 与账户」核对 Codex。支持 Apple Silicon 官方独立版 0.179.0 和随附的系统安装。已有合适版本可直接选择 `bin/codex`。仅缺少时按映像内说明安装依赖。
+5. 由账户本人决定是否连接并完成官方登录。核实订阅、模型和额度后再发送；不确定时可跳过。切换账号后重新核对，应用不会自动重发未确认的消息。
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/preview/workspace-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/preview/workspace-light.png">
-  <img src="docs/assets/preview/workspace-light.png" alt="Workspace concept with a session composer and four example agent cards. Design concept · Mock data · Not a released product">
-</picture>
+## 用项目记录交接
 
-**Design concept · Mock data · Not a released product**
+- 绑定本地目录后，可查看 Git 状态、分支和差异。创建或切换工作树前检查未提交内容。应用不会自动推送或合并。
+- 在项目上下文中选择目标、决策、摘录或 Git 引用，检查导出预览，再写入 `.libravion/CONTEXT.md`。导入时逐项选择，外部编辑出现冲突时重新读取。上下文不自动执行或外发。
+- 本地 Skill 和 MCP 声明可以按项目选择。选择资源不会安装脚本或启动服务。GitHub 只读工具还需单独的项目授权与本次调用确认。
 
-[Light preview](docs/assets/preview/workspace-light.png) · [Dark preview](docs/assets/preview/workspace-dark.png)
+## 本地开发
 
-## Core Principles
+在仓库根目录使用 Node.js 24、锁定依赖、Rust 工具链和对应平台的 Tauri 构建依赖。Mac 的 Git 工作树操作需要 Apple Command Line Tools。
 
-- **Cloud-first, local-optional.** Prefer available cloud environments. Allow local work when a task needs local files or tools.
-- **GitHub-first for engineering.** Keep tasks, changes, and evidence on GitHub. Leave general sessions independent of GitHub.
-- **Evidence-first.** Record the input version, the change, the checks, and their limits.
-- **Human governance.** People set permissions, approve consequential actions, and make acceptance decisions.
-- **Provider independence.** Describe the role, model, and runtime separately. Verify each provider’s capabilities before assigning work.
-
-## System Architecture
-
-The [Master Blueprint](docs/architecture/master-blueprint.md) proposes this workflow for
-a governed engineering project. One coordinator manages the authorized scope. The
-Harness would track tasks and their evidence through execution and review.
-
-```mermaid
-flowchart TD
-    S["Optional strategic adviser"] -.-> H["Human sets scope"]
-    H --> C["Project coordinator"]
-    C --> L["Libravion Harness"]
-    L --> W["Agent workers via adapters"]
-    W --> G["GitHub changes and evidence"]
-    G --> R["Independent review"]
-    R --> A["Human acceptance decision"]
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+npm run typecheck
+npm run build
+npm test
+node --test apps/desktop/src-tauri/tests/desktop.test.mjs
+cd apps/desktop/src-tauri
+cargo test --locked --bin Libravion -- --test-threads=1
 ```
 
-## Agent Ecosystem
-
-A project could assign roles according to the task and the permissions available.
-The [research record](HANDOFF.md) covers only specific experiments.
-
-- **Codex** is a candidate engineering coordinator.
-- **Antigravity** is a candidate independent reviewer or standby coordinator.
-- **MiniMax** and **DeepSeek Harness** are candidate workers. The historical DeepSeek mock tested a simulated run.
-
-Names in the design and research identify examples. They imply no vendor endorsement,
-affiliation, or verified integration.
-
-## Development Status
-
-- **Implemented** — This repository contains [engineering rules](AGENTS.md), a [task template](.github/ISSUE_TEMPLATE/engineering-task.md), and [research records](docs/README.md#wf5-研究与历史).
-- **Experimentally Verified** — Earlier supervised Codex and Antigravity trials have [limited acceptance records](HANDOFF.md). The results apply only to those trials.
-- **In Design** — Workspace, Control Center, the Harness, and provider adapters.
-- **Candidate (local, Windows, #23)** — A persistent *Native Preview* workbench for Codex, DeepSeek Harness, and Antigravity exists in the desktop source: eligible agents auto-initialize for the workbench lifetime; Antigravity stays independently blocked until its official isolated-home hooks behavior is live-proven (no global hooks are modified). It is tested with synthetic peers only; production admission remains blocked and no real account session has been run. See [Native Preview limits](apps/desktop/src-tauri/NATIVE_PREVIEW.md).
-- **Planned** — Define implementation tasks and acceptance criteria for human approval.
-- **Not Yet Verified** — Cross-provider dispatch, session isolation, cancellation, recovery, and unattended operation.
-
-## Roadmap
-
-1. Review the desktop design and resolve open questions in the Master Blueprint.
-2. Agree on the scope, permissions, and acceptance checks for each implementation task.
-3. Test provider capabilities, isolation, evidence collection, and recovery in bounded trials.
-4. Use the results to decide whether to proceed with implementation and deployment.
-
-## Documentation
-
-- [中文项目文档索引 / Chinese documentation](docs/README.md) · [Engineering handoff](HANDOFF.md)
-- [Design and brand index](docs/design/README.md) · [Master Blueprint](docs/architecture/master-blueprint.md)
-- [WF5-Core architecture](docs/v5/architecture.md) · [WF5-Bridge tracks](docs/v5/tracks.md) · [Shared contract](docs/v5/shared-contract.md)
-- [WF5 research and historical records](docs/README.md#wf5-研究与历史) · [V4 archive](docs/history/v4/archive.md) · [V4 frozen decision and evidence](https://github.com/waynewayne893/Libravion/blob/ed637c00109c206803b13dba512c190bf22c820f/README.md#r01-证据索引)
-
-## Contributing & License
-
-Please discuss proposed changes in [GitHub Issues](https://github.com/waynewayne893/Libravion/issues)
-before starting work. Follow the [engineering rules](AGENTS.md) and [task template](.github/ISSUE_TEMPLATE/engineering-task.md).
-
-No repository license has been specified. Licensing and contribution terms remain open for human review.
+默认测试使用合成会话与临时目录。涉及真实身份、付费请求、系统安装、终端或项目写入的验收由本人单独授权。查看 [PR 检查](.github/workflows/personal-stable.yml)、[协作规则](AGENTS.md) 和[历史设计与交付记录](docs/README.md)。
