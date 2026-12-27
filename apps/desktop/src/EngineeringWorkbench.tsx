@@ -4,6 +4,7 @@ import { FileDiff, RefreshCw, Terminal, X } from 'lucide-react'
 import type { AccountAgentId } from './agentAccountModel'
 import type { HarnessCapabilityState } from './harness'
 import { Tier1aHostSurface } from './Tier1aHostSurface'
+import { pageScrollProps, useVerticalOverflow } from './useOverflowFocus'
 import './engineering.css'
 
 type Scope = { session: number; project: number }
@@ -140,6 +141,11 @@ export function EngineeringWorkbench({ target, capabilities, port = codex }: Pro
     ['engineeringReadOnly', 'controlledWorkspaceWrite', 'controlledToolExecution'].every(profile =>
       capabilitiesReady.profiles.some(p => p.profile === profile && p.available))
   const draft = drafts[key] ?? ''
+  // The task log of the panel is a scroll surface of its own. The hooks sit
+  // above the early return below, or the component would render a different
+  // number of hooks from one render to the next.
+  const scroll = useRef<HTMLDivElement>(null)
+  const scrolls = useVerticalOverflow(scroll, open)
 
   useEffect(() => { setOpen(false); setError(''); setData(null) }, [key])
   useEffect(() => {
@@ -205,7 +211,7 @@ export function EngineeringWorkbench({ target, capabilities, port = codex }: Pro
         <button aria-label="只读核对工程任务" onClick={() => { setError(''); refresh(n => n + 1) }}><RefreshCw size={16} /></button>
         <button aria-label="收起工程工作台" onClick={() => setOpen(false)}><X size={17} /></button>
       </header>
-      <div className="eng-scroll">
+      <div className="eng-scroll" ref={scroll} {...pageScrollProps(scrolls, '工程工作台记录')}>
         {error && <p role="alert">{error}</p>}
         {view && !admitted && <p className="eng-warning">工程尚未准入。Shell、文件访问和权限批准已禁用，聊天权限保持不变。</p>}
         <Tier1aHostSurface projectId={project ?? null} />

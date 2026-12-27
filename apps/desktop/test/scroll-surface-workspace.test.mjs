@@ -58,6 +58,19 @@ test('the body of the quota dialog carries the focus contract', () => {
     'the quota body is a region of its own')
 })
 
+test('the task log of the engineering panel carries the focus contract', () => {
+  const source = readFileSync(
+    fileURLToPath(new URL('../src/EngineeringWorkbench.tsx', import.meta.url)), 'utf8',
+  )
+  assert.match(source, /eng-scroll[\s\S]{0,200}pageScrollProps\(/,
+    'the task log carries the focus contract')
+  const css = readFileSync(
+    fileURLToPath(new URL('../src/engineering.css', import.meta.url)), 'utf8',
+  )
+  assert.match(css, /\.eng-scroll:focus-visible[\s\S]{0,160}outline-offset:\s*-2px/,
+    'the task log draws its ring inside')
+})
+
 test('the focus ring of both scroll surfaces is drawn inside', () => {
   const alpha2 = readFileSync(
     fileURLToPath(new URL('../src/alpha2.css', import.meta.url)), 'utf8',

@@ -24,6 +24,8 @@
 .eng-panel footer button:last-child { background: var(--brand-cobalt); color: var(--lr-text-on-brand); }
 .eng-panel textarea { resize: vertical; flex: 1; min-width: 120px; background: var(--bg); color: var(--ink); padding: 9px; border-radius: var(--lr-radius-lg); border: 1px solid var(--line); }
 .eng-scroll { overflow: auto; padding: 18px; flex: 1; }
+/* The panel takes the focus when it scrolls, so its ring is drawn inside. */
+.eng-scroll:focus-visible { outline: 2px solid var(--lr-border-focus); outline-offset: -2px; }
 .eng-scroll > header, .eng-panel h3 { margin: 22px 0 10px; font-size: var(--lr-type-13); }
 .eng-panel :is(small, span, p) { color: var(--sub); }
 .eng-panel :is(.eng-warning, [role=alert]) { color: var(--warning); }

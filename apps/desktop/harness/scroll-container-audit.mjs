@@ -131,6 +131,13 @@ const STATES = [
     note: '额度中心（模态）',
   },
   {
+    name: 'shell-engineering',
+    path: '/harness/index.html?view=session&' + MANY,
+    prepare: "(() => { const b = [...document.querySelectorAll('button.control-chip')].find(node => node.textContent.includes('工程')); if (!b) return false; b.click(); return true })()",
+    expect: 'aside.eng-panel',
+    note: '原生工程工作台（会话页顶栏的「工程」入口）',
+  },
+  {
     name: 'shell-activity',
     path: '/harness/index.html?view=session&turns=40&' + MANY,
     prepare: "(() => { const b = document.querySelector('button.alpha2-activity-pill'); if (!b) return false; b.click(); return true })()",

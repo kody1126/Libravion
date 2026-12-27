@@ -72,7 +72,8 @@ let focusScript = """
   if (!el) return 'none'
   if (el === document.body) return 'body'
   const cls = typeof el.className === 'string' ? el.className : ''
-  const pane = el.matches('__PANE__') ? 'PANE:' : ''
+  const known = ['.alpha2-stream', '.alpha2-side-scroll', '.alpha2-drawer-body', '.session-search-list', '.quota-body', 'main.alpha2-content']
+  const pane = (el.matches('__PANE__') || known.some(selector => el.matches(selector))) ? 'PANE:' : ''
   return pane + el.tagName.toLowerCase() + '.' + cls.split(/\\s+/).slice(0, 2).join('.')
 })()
 """
@@ -179,7 +180,8 @@ let forceOverflowSelector = argument("force-overflow", "")
 // it, so the whole cycle is visible and not only the part after the pane.
 let releaseFocus = argument("release-focus", "false")
 let expectSelector = argument("expect", "")
-let arrowPresses = Int(argument("arrows", "5")) ?? 5
+let ruleMode = argument("rule", "false") == "true"
+let arrowPresses = ruleMode ? 0 : (Int(argument("arrows", "5")) ?? 5)
 
 // A selector has to reach the page as a quoted string, or the script that
 // uses it throws and the run reports a surface that never mounted.
@@ -247,10 +249,30 @@ final class Run: NSObject, WKNavigationDelegate {
         webView.evaluateJavaScript(prepared) { value, _ in then(value) }
     }
 
+// A synthetic page for the engine rule: the elements differ only in what
+// they are and whether they carry a tabindex, so the order the Tab key
+// produces names the rule of the engine.
+let ruleHTML = """
+<!doctype html><html><head><meta charset='utf-8'><style>body{margin:0;font:14px system-ui}details{margin:8px 0}</style></head><body>
+  <button class='r-button'>button</button>
+  <button class='r-button-tabindex' tabindex='0'>button with a tabindex</button>
+  <a class='r-link' href='#a'>link</a>
+  <a class='r-link-tabindex' href='#b' tabindex='0'>link with a tabindex</a>
+  <input class='r-input' aria-label='input'>
+  <select class='r-select'><option>one</option></select>
+  <details class='r-details'><summary class='r-summary'>summary</summary>text</details>
+  <div class='r-div-tabindex' tabindex='0'>div with a tabindex</div>
+  <div class='r-div'>plain div</div>
+</body></html>
+"""
     func start() {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(60000)) {
             FileHandle.standardError.write("the run did not finish in time\n".data(using: .utf8)!)
             exit(5)
+        }
+        if ruleMode {
+            webView.loadHTMLString(ruleHTML, baseURL: nil)
+            return
         }
         webView.load(URLRequest(url: url))
     }
@@ -265,6 +287,10 @@ final class Run: NSObject, WKNavigationDelegate {
     }
 
     func waitReady(remaining: Int) {
+        if ruleMode {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(400)) { self.beginKeys() }
+            return
+        }
         webView.evaluateJavaScript("document.documentElement.dataset.harnessReady === '1' || document.documentElement.dataset.harnessError !== undefined || !!document.querySelector('.alpha2-app, .alpha2-sidebar, .alpha2-stream')") { [weak self] result, _ in
             guard let self else { return }
             if (result as? Bool) == true {
@@ -545,6 +571,7 @@ final class Run: NSObject, WKNavigationDelegate {
                 "schema": "libravion.webkit-keyboard.v1",
                 "engine": "WKWebView (the engine the macOS app ships with)",
                 "url": self.url.absoluteString,
+                "mode": ruleMode ? "engine-rule" : "app",
                 "surface": self.result["surface"] as? [String: Any] ?? ["expected": "", "mounted": false],
                 "focusTarget": self.result["focusTarget"] as? [String: Any] ?? [:],
                 "panes": panes,
