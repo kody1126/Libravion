@@ -97,6 +97,11 @@ export function deriveSessions(input: SessionDerivationInput, nowMs: number): De
   return { codexSessions, allSessions, unifiedSessions, archivedSessions, sessionGroups }
 }
 
+/** The local calendar day. The session groups are day buckets. */
+export function dayKey(nowMs: number): string {
+  return new Date(nowMs).toDateString()
+}
+
 /**
  * The shell keeps a one-second clock, so it re-renders every second. The
  * session lists only change when their evidence changes, so they are derived
@@ -104,7 +109,7 @@ export function deriveSessions(input: SessionDerivationInput, nowMs: number): De
  * calendar days, so the day is part of the memo key.
  */
 export function useDerivedSessions(input: SessionDerivationInput): DerivedSessions {
-  const day = new Date().toDateString()
+  const day = dayKey(Date.now())
   return useMemo(() => deriveSessions(input, Date.now()), [
     input.codexSessions,
     input.codexTurns,

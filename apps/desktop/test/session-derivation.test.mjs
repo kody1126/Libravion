@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { act, closeComponentServer, loadDesktopModule, React, TestRenderer } from './componentHarness.mjs'
 
-const { deriveSessions, useDerivedSessions } = await loadDesktopModule('/src/sessionDerivation.ts')
+const { dayKey, deriveSessions, useDerivedSessions } = await loadDesktopModule('/src/sessionDerivation.ts')
 const { createActivityState } = await loadDesktopModule('/src/runtime.ts')
 after(closeComponentServer)
 
@@ -97,4 +97,30 @@ test('the shell derives its session lists through the memoized hook', () => {
   assert.doesNotMatch(desktopSource, /groupUnifiedSessions\(/)
   assert.doesNotMatch(desktopSource, /codexSessionsToUnified\(/)
   assert.doesNotMatch(desktopSource, /previewSessionsToUnified\(/)
+})
+
+test('the memo key follows the local calendar day', () => {
+  const midnight = new Date(2026, 0, 2, 0, 0, 0, 0).getTime()
+  assert.notEqual(dayKey(midnight - 1000), dayKey(midnight), 'the day turns at local midnight')
+  assert.equal(dayKey(midnight), dayKey(midnight + 3600_000), 'one hour later is the same day')
+})
+
+test('a dated session moves from today to yesterday when the day turns over', () => {
+  const midnight = new Date(2026, 0, 2, 0, 0, 0, 0).getTime()
+  const snapshot = {
+    schema: 3,
+    sessions: [{
+      id: 'dsh-1', agent: 'dsh', title: '夜间会话', nativeSessionId: 'n1', cwd: '/tmp',
+      createdAt: Math.floor((midnight - 3600_000) / 1000), model: null, effort: null,
+      config: null, open: true, present: true, locked: false, history: [],
+    }],
+    agents: {},
+  }
+  const labelOf = view => view.sessionGroups
+    .filter(group => group.items.some(item => item.key === 'dsh:dsh-1'))
+    .map(group => group.label)[0]
+  const before = deriveSessions(input({ previewSnapshot: snapshot }), midnight - 1000)
+  const after = deriveSessions(input({ previewSnapshot: snapshot }), midnight + 1000)
+  assert.equal(labelOf(before), '今天')
+  assert.equal(labelOf(after), '昨天')
 })

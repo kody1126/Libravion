@@ -1,6 +1,6 @@
 import { streamingContextUsage } from './providers/contextUsage'
 import { invoke } from '@tauri-apps/api/core'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Check, Pencil, Plus, Trash2 } from 'lucide-react'
 import { ActivityPanel } from './ActivityPanel'
 import { useAutomaticConnection, useProviderAccess } from './providers/useProviderAccess'
@@ -1630,9 +1630,13 @@ export function Desktop() {
   }
 
   // The sidebar rows are memoized, so the opener they receive must keep its
-  // identity. It always calls the current implementation.
+  // identity. It always calls the current implementation. The ref is written
+  // after the commit, so a discarded render can never leave it pointing at
+  // state that was never committed.
   const selectUnifiedSessionRef = useRef(selectUnifiedSession)
-  selectUnifiedSessionRef.current = selectUnifiedSession
+  useLayoutEffect(() => {
+    selectUnifiedSessionRef.current = selectUnifiedSession
+  })
   const openUnifiedSession = useCallback(
     (item: UnifiedSession) => selectUnifiedSessionRef.current(item), [],
   )
