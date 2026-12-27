@@ -1,0 +1,284 @@
+{
+  "schema": "libravion.webkit-keyboard.v1",
+  "purpose": "Prove where the Tab key stops in the engine the macOS app ships with, and how far the arrow keys move the conversation there.",
+  "engine": "WKWebView (the engine the macOS app ships with)",
+  "probe": "apps/desktop/harness/webkit-keyboard.swift",
+  "method": "Real key events are sent to the web view; the page records the event.key it receives and the scroll position is read after every single press.",
+  "runs": {
+    "engine-default": {
+      "url": "http://127.0.0.1:5199/harness/index.html?view=session&turns=40",
+      "panes": {
+        "activity": null,
+        "conversation": {
+          "label": "会话记录",
+          "role": "region",
+          "scrollable": true,
+          "tabIndex": 0
+        },
+        "rail": {
+          "label": "会话与项目列表",
+          "role": "group",
+          "scrollable": false,
+          "tabIndex": 0
+        }
+      },
+      "arrowMoved": true,
+      "arrowKeys": [
+        {
+          "after": {
+            "scrollTop": 467
+          },
+          "before": {
+            "clientHeight": 554,
+            "focusableDescendants": 1,
+            "focused": true,
+            "label": "会话记录",
+            "role": "region",
+            "scrollable": true,
+            "scrollHeight": 32486,
+            "scrollTop": 400,
+            "tabIndex": 0
+          },
+          "key": "arrowDown",
+          "keys": "[{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"}]",
+          "trace": [
+            400,
+            426,
+            440,
+            440,
+            467
+          ]
+        },
+        {
+          "after": {
+            "scrollTop": 333
+          },
+          "before": {
+            "clientHeight": 554,
+            "focusableDescendants": 1,
+            "focused": true,
+            "label": "会话记录",
+            "role": "region",
+            "scrollable": true,
+            "scrollHeight": 32486,
+            "scrollTop": 400,
+            "tabIndex": 0
+          },
+          "key": "arrowUp",
+          "keys": "[{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"}]",
+          "trace": [
+            400,
+            374,
+            360,
+            360,
+            333
+          ]
+        },
+        {
+          "after": {
+            "scrollTop": 31900
+          },
+          "before": {
+            "clientHeight": 554,
+            "focusableDescendants": 1,
+            "focused": true,
+            "label": "会话记录",
+            "role": "region",
+            "scrollable": true,
+            "scrollHeight": 32486,
+            "scrollTop": 400,
+            "tabIndex": 0
+          },
+          "key": "pageDown",
+          "keys": "[{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"End\",\"code\":\"PageDown\",\"keyCode\":34,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"End\",\"code\":\"PageDown\",\"keyCode\":34,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"End\",\"code\":\"PageDown\",\"keyCode\":34,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"End\",\"code\":\"PageDown\",\"keyCode\":34,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"End\",\"code\":\"PageDown\",\"keyCode\":34,\"prevented\":false,\"target\":\"alpha2-stream\"}]",
+          "trace": [
+            22112,
+            29613,
+            31362,
+            31789,
+            31900
+          ]
+        },
+        {
+          "after": {
+            "scrollTop": 2775
+          },
+          "before": {
+            "clientHeight": 554,
+            "focusableDescendants": 1,
+            "focused": true,
+            "label": "会话记录",
+            "role": "region",
+            "scrollable": true,
+            "scrollHeight": 32486,
+            "scrollTop": 400,
+            "tabIndex": 0
+          },
+          "key": "space",
+          "keys": "[{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"End\",\"code\":\"PageDown\",\"keyCode\":34,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"End\",\"code\":\"PageDown\",\"keyCode\":34,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"End\",\"code\":\"PageDown\",\"keyCode\":34,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"End\",\"code\":\"PageDown\",\"keyCode\":34,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"End\",\"code\":\"PageDown\",\"keyCode\":34,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\" \",\"code\":\"Space\",\"keyCode\":32,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\" \",\"code\":\"Space\",\"keyCode\":32,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\" \",\"code\":\"Space\",\"keyCode\":32,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\" \",\"code\":\"Space\",\"keyCode\":32,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\" \",\"code\":\"Space\",\"keyCode\":32,\"prevented\":false,\"target\":\"alpha2-stream\"}]",
+          "trace": [
+            829,
+            1322,
+            1812,
+            2307,
+            2775
+          ]
+        }
+      ],
+      "tabPresses": 7,
+      "tabStops": [
+        "summary.execution-visibility__heading",
+        "textarea.alpha2-composer-input",
+        "body",
+        "PANE:div.alpha2-side-scroll",
+        "select.",
+        "PANE:div.alpha2-stream",
+        "summary.execution-visibility__heading"
+      ],
+      "panesReached": [
+        "div.alpha2-side-scroll",
+        "div.alpha2-stream"
+      ]
+    },
+    "with-the-pane-handling-the-keys": {
+      "url": "http://127.0.0.1:5199/harness/index.html?view=session&turns=40",
+      "panes": {
+        "activity": null,
+        "conversation": {
+          "label": "会话记录",
+          "role": "region",
+          "scrollable": true,
+          "tabIndex": 0
+        },
+        "rail": {
+          "label": "会话与项目列表",
+          "role": "group",
+          "scrollable": false,
+          "tabIndex": 0
+        }
+      },
+      "arrowMoved": true,
+      "arrowKeys": [
+        {
+          "after": {
+            "scrollTop": 1000
+          },
+          "before": {
+            "clientHeight": 554,
+            "focusableDescendants": 1,
+            "focused": true,
+            "label": "会话记录",
+            "role": "region",
+            "scrollable": true,
+            "scrollHeight": 32486,
+            "scrollTop": 400,
+            "tabIndex": 0
+          },
+          "key": "arrowDown",
+          "keys": "[{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"}]",
+          "trace": [
+            520,
+            640,
+            760,
+            880,
+            1000
+          ]
+        },
+        {
+          "after": {
+            "scrollTop": 0
+          },
+          "before": {
+            "clientHeight": 554,
+            "focusableDescendants": 1,
+            "focused": true,
+            "label": "会话记录",
+            "role": "region",
+            "scrollable": true,
+            "scrollHeight": 32486,
+            "scrollTop": 400,
+            "tabIndex": 0
+          },
+          "key": "arrowUp",
+          "keys": "[{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"}]",
+          "trace": [
+            280,
+            160,
+            40,
+            0,
+            0
+          ]
+        },
+        {
+          "after": {
+            "scrollTop": 31932
+          },
+          "before": {
+            "clientHeight": 554,
+            "focusableDescendants": 1,
+            "focused": true,
+            "label": "会话记录",
+            "role": "region",
+            "scrollable": true,
+            "scrollHeight": 32486,
+            "scrollTop": 400,
+            "tabIndex": 0
+          },
+          "key": "pageDown",
+          "keys": "[{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"End\",\"code\":\"PageDown\",\"keyCode\":34,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"End\",\"code\":\"PageDown\",\"keyCode\":34,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"End\",\"code\":\"PageDown\",\"keyCode\":34,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"End\",\"code\":\"PageDown\",\"keyCode\":34,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"End\",\"code\":\"PageDown\",\"keyCode\":34,\"prevented\":false,\"target\":\"alpha2-stream\"}]",
+          "trace": [
+            31932,
+            31932,
+            31932,
+            31932,
+            31932
+          ]
+        },
+        {
+          "after": {
+            "scrollTop": 2795
+          },
+          "before": {
+            "clientHeight": 554,
+            "focusableDescendants": 1,
+            "focused": true,
+            "label": "会话记录",
+            "role": "region",
+            "scrollable": true,
+            "scrollHeight": 32486,
+            "scrollTop": 400,
+            "tabIndex": 0
+          },
+          "key": "space",
+          "keys": "[{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowDown\",\"code\":\"ArrowDown\",\"keyCode\":40,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"ArrowUp\",\"code\":\"ArrowUp\",\"keyCode\":38,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"End\",\"code\":\"PageDown\",\"keyCode\":34,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"End\",\"code\":\"PageDown\",\"keyCode\":34,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"End\",\"code\":\"PageDown\",\"keyCode\":34,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"End\",\"code\":\"PageDown\",\"keyCode\":34,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\"End\",\"code\":\"PageDown\",\"keyCode\":34,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\" \",\"code\":\"Space\",\"keyCode\":32,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\" \",\"code\":\"Space\",\"keyCode\":32,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\" \",\"code\":\"Space\",\"keyCode\":32,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\" \",\"code\":\"Space\",\"keyCode\":32,\"prevented\":false,\"target\":\"alpha2-stream\"},{\"key\":\" \",\"code\":\"Space\",\"keyCode\":32,\"prevented\":false,\"target\":\"alpha2-stream\"}]",
+          "trace": [
+            863,
+            1350,
+            1795,
+            2308,
+            2795
+          ]
+        }
+      ],
+      "tabPresses": 7,
+      "tabStops": [
+        "summary.execution-visibility__heading",
+        "textarea.alpha2-composer-input",
+        "body",
+        "PANE:div.alpha2-side-scroll",
+        "select.",
+        "PANE:div.alpha2-stream",
+        "summary.execution-visibility__heading"
+      ],
+      "panesReached": [
+        "div.alpha2-side-scroll",
+        "div.alpha2-stream"
+      ]
+    }
+  },
+  "reading": [
+    "The Tab walk stops at the two panes of the shell: the rail and the conversation. The panes are in the order of the engine the app ships with.",
+    "The engine default moves the conversation by about 13 px per arrow press and does not move it at all when the pane is already at the top. The app handler moves it by a fixed 120 px per press, in both directions, and stops at the ends.",
+    "The space key is left to the engine: WebKit scrolls a focused scrollable region by about 490 px per press."
+  ]
+}

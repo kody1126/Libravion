@@ -101,6 +101,44 @@ test('the activity pane takes the focus and has a name', async t => {
   assertKeyboardPane(paneOf(renderer, 'alpha2-drawer-body'), 'the activity pane')
 })
 
+test('the conversation pane scrolls itself with the arrow keys', async t => {
+  let renderer
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(UnifiedSessionView, {
+      manifest, title: '会话', messages: [], modelId: 'plain', thinking: '',
+      onModelChange: () => {}, onThinkingChange: () => {}, agentId: 'codex',
+      draft: '', onDraftChange: () => {}, onSend: () => {}, canSend: false, sendHint: '',
+    }))
+  })
+  t.after(async () => { await act(async () => { renderer.unmount() }) })
+  const pane = paneOf(renderer, 'alpha2-stream')
+  assert.equal(typeof pane.props.onKeyDown, 'function', 'the pane handles the keys itself')
+  // WebKit leaves the focused pane where it is when the arrow keys are
+  // pressed, so the pane has to move itself.
+  const element = { scrollTop: 0, scrollHeight: 1000, clientHeight: 200 }
+  let prevented = 0
+  const event = {
+    key: 'ArrowDown', shiftKey: false, target: element, currentTarget: element,
+    preventDefault: () => { prevented += 1 },
+  }
+  pane.props.onKeyDown(event)
+  assert.equal(element.scrollTop, 120, 'the pane scrolled down by one step')
+  assert.equal(prevented, 1, 'the engine default was replaced')
+  element.scrollTop = 500
+  pane.props.onKeyDown({ ...event, key: 'ArrowUp' })
+  assert.equal(element.scrollTop, 380, 'the pane scrolled up')
+  pane.props.onKeyDown({ ...event, key: 'PageDown' })
+  assert.equal(element.scrollTop, 580, 'the pane scrolled a page down')
+  pane.props.onKeyDown({ ...event, key: 'End' })
+  assert.equal(element.scrollTop, 800, 'the pane jumped to the end')
+  pane.props.onKeyDown({ ...event, key: 'Home' })
+  assert.equal(element.scrollTop, 0, 'the pane jumped to the top')
+  // A key event from a control inside the pane belongs to that control.
+  const child = { scrollTop: 0, scrollHeight: 1000, clientHeight: 200 }
+  pane.props.onKeyDown({ ...event, target: child })
+  assert.equal(element.scrollTop, 0, 'the pane did not scroll for a control inside it')
+})
+
 test('the focus of a scroll pane is drawn where the pane cannot clip it', () => {
   const css = readFileSync(
     fileURLToPath(new URL('../src/alpha2-narrow-window.css', import.meta.url)), 'utf8',

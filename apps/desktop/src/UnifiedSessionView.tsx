@@ -115,6 +115,42 @@ function ContextMeter({ usage }: { usage: ContextUsage }) {
   </small>
 }
 
+// The two engines disagree about the arrow keys. Chromium scrolls a focused
+// scroll container, WebKit does not: there the arrow keys scroll the document
+// and the pane itself stays where it is (measured in WKWebView, see
+// docs/delivery/evidence/meridian-visual/session-keyboard-webkit.json). So the
+// pane scrolls itself, and the engine default is replaced wherever the pane
+// is the focused element. A key event from a child control is left alone.
+const KEYBOARD_SCROLL_STEP = 120
+
+export function scrollPaneWithKeyboard(event: {
+  key: string
+  shiftKey: boolean
+  target: unknown
+  currentTarget: {
+    scrollTop: number
+    scrollHeight: number
+    clientHeight: number
+  }
+  preventDefault: () => void
+}): void {
+  if (event.target !== event.currentTarget) return
+  const pane = event.currentTarget
+  const page = Math.max(1, pane.clientHeight)
+  const step = event.shiftKey ? page : KEYBOARD_SCROLL_STEP
+  let next: number | null = null
+  if (event.key === 'ArrowDown') next = pane.scrollTop + step
+  else if (event.key === 'ArrowUp') next = pane.scrollTop - step
+  else if (event.key === 'PageDown') next = pane.scrollTop + page
+  else if (event.key === 'PageUp') next = pane.scrollTop - page
+  else if (event.key === 'Home') next = 0
+  else if (event.key === 'End') next = pane.scrollHeight
+  else return
+  event.preventDefault()
+  const limit = Math.max(0, pane.scrollHeight - pane.clientHeight)
+  pane.scrollTop = Math.max(0, Math.min(next, limit))
+}
+
 export function UnifiedSessionView({
   manifest,
   title,
@@ -204,6 +240,7 @@ export function UnifiedSessionView({
         onScroll={({ currentTarget }) => {
           follow.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 64
         }}
+        onKeyDown={scrollPaneWithKeyboard}
       >
         <div className="alpha2-stream-inner">
           {messages.length === 0 && !streaming && !execution && (
