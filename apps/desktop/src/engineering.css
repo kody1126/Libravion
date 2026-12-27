@@ -27,9 +27,10 @@
 .eng-scroll > header, .eng-panel h3 { margin: 22px 0 10px; font-size: var(--lr-type-13); }
 .eng-panel :is(small, span, p) { color: var(--sub); }
 .eng-panel :is(.eng-warning, [role=alert]) { color: var(--warning); }
-.eng-tool, .eng-approval { background: var(--side); border-radius: var(--lr-radius-lg); border: 1px solid var(--line); padding: 12px; margin: 10px 0; }
+.eng-tool { background: var(--side); border-radius: var(--lr-radius-lg); border: 1px solid var(--line); padding: 12px; margin: 10px 0; }
+.eng-approval { background: var(--side); border-radius: var(--lr-radius-lg); border: 1px solid var(--warning); padding: 12px; margin: 10px 0; }
 .eng-tool header { margin-bottom: 7px; }
-.eng-approval { border-color: var(--warning); }
+
 .eng-approval footer { justify-content: flex-end; }
 .eng-panel pre { margin: 8px 0; padding: 10px; border-radius: var(--lr-radius-md); background: var(--bg); font: var(--lr-type-12)/1.6 Consolas, monospace; white-space: pre-wrap; overflow: auto; max-height: 34vh; }
 .eng-panel .eng-add { color: var(--ready); }

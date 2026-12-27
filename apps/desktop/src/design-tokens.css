@@ -37,6 +37,8 @@
    ========================================================================== */
 
 :root {
+  color-scheme: dark;
+
   /* ---------------------------------------------------------- brand accent */
   /* Cobalt blue: the single primary-action colour of the scheme. */
   --lr-color-brand-blue: #3B5BDB;
@@ -254,6 +256,8 @@
 }
 
 :root[data-theme='light'] {
+  color-scheme: light;
+
   /* ---------------------------------------------------------- brand accent */
   --lr-color-brand-blue: #2541B2;
   --lr-color-brand-blue-hover: #1D3596;

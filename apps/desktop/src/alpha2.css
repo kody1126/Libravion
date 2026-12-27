@@ -126,14 +126,16 @@
   min-width: 0;
 }
 
+/* Hierarchy: the display face belongs to the page title and nothing else. */
 .alpha2-topbar-title {
+  font-family: var(--lr-font-display);
   font-size: var(--lr-type-13-5);
   font-weight: 600;
+  letter-spacing: -0.012em;
   color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 320px;
 }
 
 .alpha2-body {
@@ -275,10 +277,12 @@
   color: var(--ink);
 }
 
+/* The active session reads as one object, not as a tinted row. */
 .alpha2-session-row.is-active {
   background: var(--selected);
   color: var(--ink);
   font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--brand-primary);
 }
 
 .alpha2-session-title {
@@ -373,7 +377,6 @@
 }
 
 .alpha2-dock-profile-chevron,
-.alpha2-dock-profile-settings kbd,
 .alpha2-dock-profile-panel small {
   color: var(--muted);
 }
@@ -384,20 +387,22 @@
 }
 
 .alpha2-dock-profile-settings kbd {
+  color: var(--muted);
   margin-left: auto;
   white-space: nowrap;
 }
 
-.alpha2-dock-profile-summary,
-.alpha2-dock-profile-account {
+.alpha2-dock-profile-summary {
   display: grid;
   gap: 2px;
   padding: 4px 8px;
 }
 
 .alpha2-dock-profile-account {
-  grid-template-columns: minmax(0, 1fr);
+  display: grid;
   gap: 6px;
+  padding: 4px 8px;
+  grid-template-columns: minmax(0, 1fr);
   font-size: var(--lr-type-13);
   line-height: 1.55;
   padding-top: 10px;
@@ -756,6 +761,7 @@
   text-align: center;
 }
 
+/* The home mark keeps the macOS squircle proportion, on the radius scale. */
 .alpha2-home-mark {
   display: inline-flex;
   align-items: center;
@@ -770,9 +776,10 @@
 
 .alpha2-home-head h1 {
   margin: 0;
-  font-size: var(--lr-type-22);
+  font-family: var(--lr-font-display);
+  font-size: var(--lr-type-24);
   font-weight: 600;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.012em;
   color: var(--ink);
 }
 
@@ -782,6 +789,7 @@
   color: var(--sub);
 }
 
+/* Composer: one surface, one border, one focus ring. */
 .alpha2-composer {
   display: grid;
   gap: 10px;
@@ -789,10 +797,13 @@
   border-radius: var(--radius-lg);
   border: 1px solid var(--line);
   background: var(--panel);
+  transition: border-color var(--lr-duration-fast) var(--lr-ease-standard),
+    box-shadow var(--lr-duration-fast) var(--lr-ease-standard);
 }
 
 .alpha2-composer:focus-within {
   border-color: var(--lr-border-focus);
+  box-shadow: 0 0 0 3px var(--lr-color-brand-blue-soft);
 }
 
 .alpha2-composer-input {
@@ -834,6 +845,7 @@
   min-width: 0;
 }
 
+/* The send button is the only filled control in the composer. */
 .alpha2-send {
   display: inline-flex;
   flex: 0 0 auto;
@@ -843,6 +855,7 @@
   padding: 3px 14px;
   border-radius: var(--radius-sm);
   white-space: nowrap;
+  font-weight: 600;
 }
 
 .alpha2-compose-hint {
@@ -905,11 +918,6 @@
   border: 1px solid var(--line);
   background: var(--panel);
   text-align: left;
-}
-
-.alpha2-quick-card:hover {
-  border-color: var(--border);
-  background: var(--inset);
 }
 
 .alpha2-quick-card strong {
@@ -1266,10 +1274,12 @@
   color: var(--ink);
 }
 
+/* The settings rail marks the current section the same way. */
 .alpha2-settings-nav button.is-active {
   background: var(--selected);
   color: var(--ink);
   font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--brand-primary);
 }
 
 .alpha2-settings-body {
@@ -1334,15 +1344,41 @@
 }
 
 .software-update-row,
-.software-update-release-head,
-.software-update-install-row,
-.software-update-rollback,
-.software-update-confirm {
+.software-update-release-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
   min-width: 0;
+}
+
+.software-update-install-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  min-width: 0;
+}
+
+.software-update-rollback {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  min-width: 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--line);
+}
+
+.software-update-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 14px;
+  min-width: 0;
+  font-size: var(--lr-type-12);
+  color: var(--ink);
 }
 
 .software-update-row {
@@ -1366,11 +1402,23 @@
   gap: 6px;
 }
 
-.software-update-channels .control-chip.is-active,
-.software-update-eyebrow {
+.software-update-channels .control-chip.is-active {
   color: var(--lr-text-link);
   border-color: var(--lr-color-brand-blue-soft-border);
   background: var(--lr-color-brand-blue-soft);
+}
+
+.software-update-eyebrow {
+  color: var(--lr-text-link);
+  background: var(--lr-color-brand-blue-soft);
+  display: inline-flex;
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--lr-radius-pill);
+  font-size: var(--lr-type-10-5);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .software-update-sha {
@@ -1438,17 +1486,6 @@
   letter-spacing: -0.02em;
 }
 
-.software-update-eyebrow {
-  display: inline-flex;
-  padding: 2px 7px;
-  border: 1px solid transparent;
-  border-radius: var(--lr-radius-pill);
-  font-size: var(--lr-type-10-5);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
 .software-update-meta {
   display: flex;
   flex-wrap: wrap;
@@ -1470,10 +1507,6 @@
   line-height: 1.7;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.software-update-install-row {
-  align-items: flex-start;
 }
 
 .software-update-progress {
@@ -1500,19 +1533,6 @@
   border-radius: inherit;
   background: var(--brand-primary);
   transition: width 160ms ease;
-}
-
-.software-update-rollback {
-  align-items: flex-start;
-  padding: 12px 0 0;
-  border-top: 1px solid var(--line);
-}
-
-.software-update-confirm {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  font-size: var(--lr-type-12);
-  color: var(--ink);
 }
 
 @media (max-width: 900px) {
@@ -1722,17 +1742,18 @@
 }
 
 .alpha2-diagnostics,
-.alpha2-diag-section,
-.alpha2-diag-grid,
-.alpha2-diag-box {
+.alpha2-diag-section {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
   min-width: 0;
 }
 
 .alpha2-diagnostics {
   gap: 20px;
+}
+
+.alpha2-diag-section {
+  gap: 10px;
 }
 
 .alpha2-diag-section > h3 {
@@ -1741,12 +1762,18 @@
 }
 
 .alpha2-diag-grid {
+  display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 10px;
+  min-width: 0;
 }
 
 .alpha2-diag-box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 4px;
+  min-width: 0;
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
@@ -2081,18 +2108,6 @@
     color var(--lr-duration-fast) var(--lr-ease-standard);
 }
 
-/* Hierarchy: the display face belongs to the page title and nothing else. */
-.alpha2-topbar-title,
-.alpha2-home-head h1 {
-  font-family: var(--lr-font-display);
-  letter-spacing: -0.012em;
-}
-
-.alpha2-home-head h1 {
-  font-size: var(--lr-type-24);
-  font-weight: 600;
-}
-
 /* The English subtitle stays a subtitle: quiet, tracked out, one step down. */
 .alpha2-home-subtitle {
   margin: 0;
@@ -2102,37 +2117,7 @@
   color: var(--muted);
 }
 
-/* The home mark keeps the macOS squircle proportion, on the radius scale. */
-.alpha2-home-mark {
-  border-radius: var(--radius-lg);
-}
-
-/* The active session reads as one object, not as a tinted row. */
-.alpha2-session-row.is-active {
-  box-shadow: inset 2px 0 0 var(--brand-primary);
-}
-
 .alpha2-session-row.is-active .alpha2-session-title {
-  font-weight: 600;
-}
-
-/* The settings rail marks the current section the same way. */
-.alpha2-settings-nav button.is-active {
-  box-shadow: inset 2px 0 0 var(--brand-primary);
-}
-
-/* Composer: one surface, one border, one focus ring. */
-.alpha2-composer {
-  transition: border-color var(--lr-duration-fast) var(--lr-ease-standard),
-    box-shadow var(--lr-duration-fast) var(--lr-ease-standard);
-}
-
-.alpha2-composer:focus-within {
-  box-shadow: 0 0 0 3px var(--lr-color-brand-blue-soft);
-}
-
-/* The send button is the only filled control in the composer. */
-.alpha2-send {
   font-weight: 600;
 }
 
@@ -2240,12 +2225,5 @@
 .alpha2 .alpha2-agent-chip:focus-visible {
   outline: 2px solid var(--lr-border-focus);
   outline-offset: -2px;
-}
-
-/* Long identifiers wrap instead of pushing the layout apart. */
-.alpha2-dock-profile-email,
-.alpha2-context-preview pre,
-.alpha2-message-body {
-  overflow-wrap: anywhere;
 }
 

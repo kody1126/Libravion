@@ -1,8 +1,9 @@
 .native.app { --rail:clamp(186px,18vw,260px); grid-template-rows:50px minmax(0,1fr) 32px }
 .native .brand { font-size:var(--lr-type-16); gap:10px; padding:0 16px }
 .native header { gap:16px }
-.native .crumb,.library span,.native-bar strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
-.native .crumb { flex:1; color:var(--muted) }
+.library span,.native-bar strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.native .crumb { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; flex:1; color:var(--muted) }
+
 .library { grid-row:2/4; padding:16px 12px; overflow:auto; background:var(--side); border-right:1px solid var(--line) }
 .library>button { padding:9px; width:100%; margin-bottom:3px }
 .library small { margin:8px }

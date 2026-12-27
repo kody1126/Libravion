@@ -207,3 +207,64 @@ LIBRAVION_CHECK_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google C
 
 - **打包后的原生窗口外壳**（标题栏、交通灯、窗口阴影、与系统深浅主题的联动、真实拖拽与缩放手感）仍需目标机人工看一眼：给**窗口**拍照需要「屏幕录制」权限，本会话拿不到。本轮证据覆盖的是**同一 WebKit 引擎下的网页内容渲染**（版面、字体、高 DPI、溢出），不是窗口照片。
 - **中文输入法的候选框行为**（真实按键输入时的 composition 过程）仍需人工验证；代码层面的 IME 门禁有单元测试覆盖。
+
+## 9. 重复选择器收敛（本轮新增）
+
+### 9.1 问题
+
+同一选择器在多处重复声明：后写的覆盖先写的，先写的那份是**死代码**；互补的声明被拆进两三条规则，则让同一个组件散落在文件里，改一处要记得改另一处。
+
+### 9.2 方法
+
+- 解析全部出厂样式表（清单从 `src/` 目录派生，新增样式表无法绕过），列出「**同一文件 + 同一 at-rule 上下文 + 同一选择器**」的全部重复，并逐条判定胜出规则。
+- 合并原则：**只保留胜出值**。互补声明并入同一条规则；被覆盖的属性从较早的规则里删掉；被拆散的组件写回它自己的规则。
+- 选择器列表按**顶层逗号**拆分（`:is(...)` 括号内不拆），引号统一，避免 `:root[data-theme="light"]` 与 `:root[data-theme='light']` 被当成两条。
+- 两个独立检测器交叉核对，结论一致。
+
+### 9.3 结果
+
+| 指标 | 改前 | 改后 |
+| --- | --- | --- |
+| 同文件重复选择器组 | 104 | 60（全部属性互补） |
+| **属性级冲突（同一属性两个值）** | **33** | **0** |
+
+分布（改前）：`styles.css` 29 组、`alpha2.css` 22 组、`localResources.css` 15 组、`projectContext.css` 12 组，其余 9 张表共 26 组。
+
+顺带把 `color-scheme` 从 4 处收敛到令牌层 1 处（`design-tokens.css` 的 `:root` 与 `:root[data-theme='light']`）——主题色系归令牌层所有，与「所有颜色走 `--lr-*`」一致。
+
+### 9.4 验证：计算样式逐项比对
+
+截图比不了悬停与聚焦态，因此加了一个**计算样式探针**：
+
+- `apps/desktop/harness/style-probe.html` + `style-probe.tsx`：静态夹具，带着出厂样式表**按出厂顺序**加载，承载真实类名（会话行、快捷卡片、输入区、本地资源、工程面板、执行可见性、软件更新卡片、旧外壳控件……）。
+- `apps/desktop/harness/css-cascade-probe.mjs`：Chromium headless over CDP，读每个探针元素的**全部**计算样式；悬停用**真实指针移动**触发，聚焦用输入框**真实获得焦点**触发（探针自报 `matches(':hover')` / `matches(':focus-within')` 为真才算数）。
+
+结果：**636 个节点 × 深浅 2 主题 × 基础/悬停/聚焦 3 态，差异 0**。`docs/delivery/evidence/meridian-visual/css-cascade-probe-summary.json` 存了每个节点改前改后的 sha256，可独立复核。
+
+其余复验：
+
+| 检查 | 结果 |
+| --- | --- |
+| 视觉回归（6 张：深浅 × 3 尺寸） | 改前改后**逐字节一致** |
+| 窄窗口矩阵 | 0 / 87 失败 |
+| 原生 WebKit 矩阵 | 21 / 21，dpr=2，横向溢出 0 |
+| 全量测试 | **538 / 538**（新增 3 条契约） |
+| `typecheck` / `build` | 通过 |
+
+### 9.5 新增契约（防回归）
+
+`apps/desktop/test/css-cascade-contract.test.mjs`，3 条：
+
+1. 每张出厂样式表都必须被某个模块或样式表引入；五张全局表在 `main.tsx` 与 `harness/main.tsx` 中的**顺序一致**（否则浏览器验收量的是旧版面）。
+2. 同一文件、同一 at-rule 上下文下，一个选择器**不得用不同的值声明同一个属性两次**。这条就是本轮 33 处冲突的守门人；同一选择器出现在多条规则里是允许的，只要各条规则拥有不同属性——那正是「基础配方 + 局部微调」的写法。
+3. 主题色系 `color-scheme` 只归令牌层所有。
+
+### 9.6 保留的分层（不是重复）
+
+跨文件仍有 3 组同名选择器（`.alpha2 .alpha2-drawer`、`.alpha2 .alpha2-side-scroll`、`.alpha2 .alpha2-topbar-right`），属于**窄屏收容层按特异性覆盖**的设计——`alpha2-narrow-window.css` 文件头已写明它靠特异性而不是源码顺序取胜。两层属性互不重叠，因此保留，不做跨文件搬运。
+
+### 9.7 与 Kody 分支
+
+- 远端仍是 `809783f`，`git merge-tree --write-tree` **零冲突**。
+- 重叠文件只有 1 个：`apps/desktop/src/projectGit.css`。我改的是 `.project-git .pg-new` 那条重复声明；Kody 改的是新增的 `.pg-recovery` 规则块，行段不交叠。
+- ⚠ 合并后 Kody 的 `.project-git .pg-recovery code { font-size: 12px }` 会触发字号刻度契约，请改为 `var(--lr-type-12)`。

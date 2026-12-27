@@ -1,6 +1,4 @@
 /* Shared desktop shell, system chrome and local-only preferences. */
-:root[data-theme='dark'] { color-scheme: dark; }
-:root[data-theme='light'] { color-scheme: light; }
 
 .mac-shell .alpha2-brand { padding-inline: 84px 8px; }
 .mac-shell .alpha2-brand-button { min-width: 0; gap: 6px; }

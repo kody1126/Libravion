@@ -218,9 +218,16 @@
 /* Open, Stop and the inbox entry keep their size and stay on one line. */
 .alpha2 .alpha2-drawer .alpha2-activity-actions { flex: 0 0 auto; }
 
+/* Open, Stop and the inbox entry keep their size and stay on one line, and
+   every one of them can be hit: at least 24 x 24. The padding widens the hit
+   area and the negative margin leaves every row where it was, so the two links
+   of a card (10px apart) never overlap. */
 .alpha2 .alpha2-drawer .control-link {
   flex: 0 0 auto;
   white-space: nowrap;
+  min-height: 24px;
+  padding: 3px 2px;
+  margin: -3px -2px;
 }
 
 .alpha2 .alpha2-drawer .alpha2-recent-row {
@@ -283,20 +290,6 @@
 .alpha2 .alpha2-stream:focus-visible,
 .alpha2 .alpha2-side-scroll:focus-visible,
 .alpha2 .alpha2-drawer-body:focus-visible { outline-offset: -2px; }
-
-/* ------------------------------------------------------------ basic controls
-   One recipe for the controls of the shell. The bottom dock and the composer
-   keep theirs: they are in flight on other branches. */
-
-/* Every control can be hit: at least 24 x 24. The text links of the activity
-   drawer were a bare 17px line, and Stop is one of them. The padding widens
-   the hit area and the negative margin leaves every row where it was, so the
-   two links of a card (10px apart) never overlap. */
-.alpha2 .alpha2-drawer .control-link {
-  min-height: 24px;
-  padding: 3px 2px;
-  margin: -3px -2px;
-}
 
 /* The brand button is the way home: as tall as the icon buttons beside it. */
 .alpha2 .alpha2-brand-button {
