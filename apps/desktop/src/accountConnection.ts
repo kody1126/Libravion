@@ -26,6 +26,21 @@ const observedLabel = (observed: unknown, yes: string, no: string) =>
 // starting a process, admitting a chat, reading an account or handling OAuth.
 export function describeConnection(row: AccountRow, host: AccountHost, auth: AgentAuthSnapshot | null,
   snapshot: CodexAccountSnapshot | null, nowMs: number) {
+  const offline = hostUnavailable(host, auth)
+  if (row.id === 'grok-build') {
+    // Schema 1 may detect this executable in a legacy scan. Installation is
+    // the only admissible fact. There is no Grok host to query or control.
+    const candidate = host.previewSnapshot?.agents['cursor-agent']?.install
+    const detected = !offline && candidate?.available === true && candidate.cliKind === 'grok'
+    return {
+      installation: detected ? '已发现 CLI' : '未知',
+      discovered: detected ? '可发现' : '未知', connection: '未知', authorization: '未知',
+      run: '受限', reason: offline ? null : 'Grok Build 的独立连接尚未开放。',
+      historical: false, sourceLabel: '本机安装检查', hasUsage: false, refreshOnly: true,
+      cursor: detected ? '已发现 Grok Build 命令行工具。' : null, models: [] as string[],
+      lockProbe: true, lockRead: true, lockAuth: true, lockConnection: true,
+    }
+  }
   const key = row.id === 'cursor' ? 'cursor-agent' : row.id
   const previewKey = key === 'deepseek-harness' ? 'dsh' : key
   const manifest = host.manifests?.find(item => item.agentId === key)
@@ -39,7 +54,9 @@ export function describeConnection(row: AccountRow, host: AccountHost, auth: Age
     : key === 'cursor-agent' && install?.ideDetected === true ? '已安装编辑器'
     : key === 'minimax-code' && typeof install?.version === 'string' && install.version.trim() ? '已安装'
     : '未知'
-  const available = codex ? host.codexDiscovered : install?.available
+  const available = codex ? host.codexDiscovered
+    : key === 'cursor-agent' && install?.available === true && install.cliKind !== 'cursor-agent'
+      ? undefined : install?.available
   const discovered = observedLabel(available, '可发现', '未发现')
   const connected = codex ? runtime?.connected : state?.connected
   const cursor = key === 'cursor-agent'
@@ -51,7 +68,6 @@ export function describeConnection(row: AccountRow, host: AccountHost, auth: Age
   const knownCli = !cursor || discovery.product !== null
   const cliMismatch = cursor && discovery.mismatch
   const isolation = install?.isolation as { safe?: boolean } | undefined
-  const offline = hostUnavailable(host, auth)
   const verified = !offline && !cursor && readiness.auth === 'authorized' && row.login.state === 'signed_in'
   const pending = preview?.sessions.some(session => session.agent === previewKey &&
     (session.locked || session.history.some(turn => turn.state === 'pending' || turn.state === 'unknown')))
@@ -112,17 +128,18 @@ export function describeConnection(row: AccountRow, host: AccountHost, auth: Age
   const sourceLabel = [source, checked, historical ? '仅供参考，请重新核对' : null].filter(Boolean).join(' · ')
   const lockProbe = Boolean(offline || busy || row.loginWaiting || preview?.closed || state?.blocked || preview?.storeError)
   const locked = Boolean(offline || busy || row.loginWaiting || hostBlocked || missing || available !== true ||
+    (cursor && (cliMismatch || connected !== false)) ||
     (codex ? runtime?.blocked !== false : state?.safeToStart !== true || state.blocked !== false))
   return {
     installation, discovered, connection, authorization, run, reason, historical, sourceLabel,
     hasUsage: codex && codexUsageLines(snapshot).length > 0,
-    refreshOnly: available !== true || state?.safeToStart !== true || !knownCli,
+    refreshOnly: cursor || available !== true || state?.safeToStart !== true || !knownCli,
     cursor: cursor ? (discovery.product ? `本机探测到 ${discovery.product} 命令行工具。`
-      : 'Cursor、Grok Build 共用一个入口，独立命令行工具尚未确认。') : null,
+      : '尚未确认 Cursor 独立命令行工具。') : null,
     models: connected && !restricted && !cursor ? manifest?.models.map(model => model.label) ?? [] : [],
     lockProbe,
     lockRead: Boolean(busy || row.loginWaiting || hostBlocked || runtime?.connected === false),
-    lockAuth: locked || verifyLogin,
-    lockConnection: locked || (restricted && !verifyLogin) || (codex && connected !== false),
+    lockAuth: cursor || locked || verifyLogin,
+    lockConnection: cursor || locked || (restricted && !verifyLogin) || (codex && connected !== false),
   }
 }

@@ -8,7 +8,7 @@
 
 import type { PreviewSession, PreviewSnapshot } from './nativePreviewModel'
 
-export type AccountAgentId = 'codex' | 'deepseek-harness' | 'antigravity' | 'minimax-code' | 'cursor'
+export type AccountAgentId = 'codex' | 'deepseek-harness' | 'antigravity' | 'minimax-code' | 'cursor' | 'grok-build'
 
 /** How the vendor bills this Agent's usage. `unknown` is an answer, not a gap to fill. */
 export type BillingSource = 'subscription' | 'plan_key' | 'payg_api' | 'account_wallet' | 'unknown'
@@ -50,6 +50,7 @@ export type QuotaWindow = {
 export type QuotaBucket = {
   limitId: string | null
   limitName: string | null
+  normalModelSlug?: string | null
   planType: string | null
   primary: QuotaWindow | null
   secondary: QuotaWindow | null
@@ -69,6 +70,8 @@ export type TokenUsage = {
 /** Mirrors `agent_account.rs` (schema 1): what the host projects from three official reads. */
 export type CodexAccountSnapshot = {
   catalogEpoch?: number
+  /** Local display generation only. Never accepted as an authorization. */
+  accountRevision?: number | null
   schema: number
   readAt: number | null
   connection: string
@@ -83,6 +86,8 @@ export type CodexAccountSnapshot = {
   quota: {
     status: string
     ordinaryUsageAllowed: boolean | null
+    accountMatched?: boolean | null
+    spendControlReached?: boolean | null
     resetCreditsAvailable: number | null
     buckets: QuotaBucket[]
     failure: ReadFailure | null
@@ -176,12 +181,24 @@ export const ACCOUNT_AGENT_FACTS: readonly AgentAccountFacts[] = [
   },
   {
     id: 'cursor',
-    displayName: 'Cursor / Grok Build',
+    displayName: 'Cursor',
     badge: 'CR',
     integrated: false,
     loginCommand: 'cursor-agent login',
     loginNote:
-      'Cursor 与 Grok Build 共用一个连接入口，不能据此认定两者为同一软件或共享授权。请核对本机命令行工具（cursor-agent 或 grok），再刷新登录状态。',
+      '只识别 Cursor 独立命令行工具。安装编辑器不能证明已登录。',
+    billingOptions: [
+      { source: 'unknown', note: '请在 Cursor 中核对账户和计费方式' },
+    ],
+    quotaNote: '当前连接未提供可核实的个人额度，请在 Cursor 中查看。',
+  },
+  {
+    id: 'grok-build',
+    displayName: 'Grok Build',
+    badge: 'GB',
+    integrated: false,
+    loginCommand: null,
+    loginNote: '可检查本机的 Grok Build 安装。独立连接尚未开放，未读取其他应用的授权。',
     billingOptions: [
       { source: 'subscription', note: 'X Subscription / 套餐含额度用量池' },
       {
@@ -190,7 +207,7 @@ export const ACCOUNT_AGENT_FACTS: readonly AgentAccountFacts[] = [
       },
     ],
     quotaNote:
-      '官方 CLI 暂未提供个人剩余额度查询接口；完成登录并接通后可查看登录态与可用模型，个人额度请以官方网页仪表盘（grok.com/dashboard/usage）或编辑器设置为准。',
+      '当前未接入个人额度查询，请在 Grok 账户内查看。',
   },
 ]
 
@@ -214,6 +231,8 @@ export function formatClock(ms: number): string {
 
 export function formatPercent(value: number): string {
   const rounded = Math.round(value * 10) / 10
+  if (rounded === 0 && value > 0) return '<0.1%'
+  if (rounded === 100 && value < 100) return '>99.9%'
   return `${Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1)}%`
 }
 
@@ -227,7 +246,8 @@ export function windowLabel(minutes: number | null): string {
 /** Remaining time until a reset, coarse on purpose: it is an estimate. */
 export function countdown(targetMs: number, nowMs: number): string {
   const minutes = Math.floor((targetMs - nowMs) / 60000)
-  if (minutes <= 0) return '已到重置时间'
+  if (targetMs <= nowMs) return '已到重置时间'
+  if (minutes < 1) return '不到 1 分钟后'
   const days = Math.floor(minutes / 1440)
   const hours = Math.floor((minutes % 1440) / 60)
   const rest = minutes % 60
@@ -258,6 +278,13 @@ function timestamp(value: unknown): number | null {
 }
 const optionalBoolean = (value: unknown): boolean | null => (typeof value === 'boolean' ? value : null)
 const optionalText = (value: unknown): string | null => (typeof value === 'string' ? value : null)
+const quotaId = (value: unknown) => typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,64}$/.test(value)
+  ? value : null
+const quotaLabel = (value: unknown) => typeof value === 'string' && value.trim() && value.length <= 160 &&
+  !/[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(value) ? value.trim() : null
+const creditAmount = (value: unknown) => typeof value === 'string' && value.length <= 32 &&
+  /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value) && Number.isFinite(Number(value))
+  ? value : null
 const maskedEmail = (value: unknown) => typeof value === 'string' && /^[^@\s]?\*{3}(?:@[^@\s]+)?$/u.test(value)
   ? value : null
 
@@ -278,7 +305,7 @@ function parseWindow(value: unknown): QuotaWindow | null {
   return {
     usedPercent: used,
     remainingPercent: remaining,
-    windowMinutes: unsigned(value['windowMinutes']),
+    windowMinutes: unsigned(value['windowMinutes']) || null,
     resetsAt: timestamp(value['resetsAt']),
   }
 }
@@ -287,19 +314,20 @@ function parseBucket(value: unknown): QuotaBucket | null {
   if (!isObject(value)) return null
   const credits = value['credits']
   return {
-    limitId: optionalText(value['limitId']),
-    limitName: optionalText(value['limitName']),
-    planType: optionalText(value['planType']),
+    limitId: quotaId(value['limitId']),
+    limitName: quotaLabel(value['limitName']),
+    normalModelSlug: quotaId(value['normalModelSlug']),
+    planType: quotaId(value['planType']),
     primary: parseWindow(value['primary']),
     secondary: parseWindow(value['secondary']),
     credits: isObject(credits)
       ? {
           hasCredits: optionalBoolean(credits['hasCredits']),
           unlimited: optionalBoolean(credits['unlimited']),
-          balance: optionalText(credits['balance']),
+          balance: creditAmount(credits['balance']),
         }
       : null,
-    limitReached: optionalText(value['limitReached']),
+    limitReached: quotaId(value['limitReached']),
     spendControlReached: optionalBoolean(value['spendControlReached']),
   }
 }
@@ -329,19 +357,22 @@ export function parseCodexSnapshot(value: unknown): CodexAccountSnapshot | null 
   return {
     schema: 1,
     ...(unsigned(value['catalogEpoch']) !== null ? { catalogEpoch: Number(value['catalogEpoch']) } : {}),
+    accountRevision: unsigned(value['accountRevision']) || null,
     readAt: timestamp(value['readAt']),
     connection: optionalText(value['connection']) ?? 'unknown',
     account: {
       status: accountStatus,
       type: optionalText(account['type']),
-      planType: optionalText(account['planType']),
+      planType: quotaId(account['planType']),
       emailMasked: maskedEmail(account['emailMasked']),
-      workspaceName: optionalText(account['workspaceName']),
+      workspaceName: quotaLabel(account['workspaceName']),
       failure: parseFailure(account['failure']),
     },
     quota: {
       status: quotaStatus,
       ordinaryUsageAllowed: optionalBoolean(quota['ordinaryUsageAllowed']),
+      accountMatched: optionalBoolean(quota['accountMatched']),
+      spendControlReached: optionalBoolean(quota['spendControlReached']),
       resetCreditsAvailable: unsigned(quota['resetCreditsAvailable']),
       buckets: buckets.map(parseBucket).filter((bucket): bucket is QuotaBucket => bucket !== null),
       failure: parseFailure(quota['failure']),
@@ -368,14 +399,18 @@ const CODEX_FAILURE_COPY: Record<string, string> = {
   busy: 'Codex 正忙（对话进行中），稍后再读取',
   noProvider: '无 Provider GUI 测试模式，未读取',
   signedOut: 'Codex 报告未登录，未请求额度',
-  accountUnconfirmed: '未确认到 Codex 账号，未请求额度',
+  accountUnconfirmed: '未能核对 Codex 账户，请重新连接后刷新',
+  accountMismatch: '读取期间账户发生变化或额度归属不一致，请重新连接后核对',
+  subscriptionOnly: '仅支持读取 ChatGPT 订阅额度',
+  readRestricted: '当前连接未开放这项读取',
+  usageNotReturned: 'Codex 未返回用量数据',
   quotaNotReturned: 'Codex 未返回可用的额度数据',
   unknownAccountType: 'Codex 返回了无法识别的账号类型',
 }
 
 export function codexFailureDetail(failure: ReadFailure | null): string {
   if (!failure) return '未取得结果'
-  const copy = CODEX_FAILURE_COPY[failure.kind] ?? '未取得结果'
+  const copy = Object.hasOwn(CODEX_FAILURE_COPY, failure.kind) ? CODEX_FAILURE_COPY[failure.kind]! : '未取得结果'
   return typeof failure.code === 'number' ? `${copy}（错误码 ${failure.code}）` : copy
 }
 
@@ -476,6 +511,24 @@ export function codexBillingView(snapshot: CodexAccountSnapshot | null): PartVie
   return UNKNOWN_BEFORE_READ
 }
 
+export function codexSpendCapped(quota: CodexAccountSnapshot['quota']) {
+  return quota.spendControlReached === true || quota.buckets.some(bucket => bucket.spendControlReached === true)
+}
+
+export function codexWindowExpired(quota: CodexAccountSnapshot['quota'], nowMs: number) {
+  return quota.buckets.some(bucket => [bucket.primary, bucket.secondary].some(
+    window => window?.resetsAt != null && window.resetsAt * 1000 <= nowMs,
+  ))
+}
+
+/** Eligibility is a vendor boolean. A clock transition never restores a plan. */
+export function codexOrdinaryQuota(snapshot: CodexAccountSnapshot, nowMs: number): boolean | null {
+  const quota = snapshot.quota
+  if (codexBillingSource(snapshot) !== 'subscription' || quota.status !== 'ok' || quota.failure ||
+      isStale(snapshot.readAt, nowMs) || codexWindowExpired(quota, nowMs)) return null
+  return codexSpendCapped(quota) ? false : quota.ordinaryUsageAllowed
+}
+
 export function codexQuotaView(snapshot: CodexAccountSnapshot | null, nowMs: number): PartView {
   if (!snapshot) {
     return {
@@ -486,15 +539,16 @@ export function codexQuotaView(snapshot: CodexAccountSnapshot | null, nowMs: num
     }
   }
   const quota = snapshot.quota
-  if (quota.status === 'ok' && !quota.failure && snapshot.connection === 'connected' &&
-      snapshot.account.status === 'signedIn' && !snapshot.account.failure) {
+  if (quota.status === 'ok' && !quota.failure && codexBillingSource(snapshot) === 'subscription') {
+    const stale = isStale(snapshot.readAt, nowMs) || codexWindowExpired(quota, nowMs)
     return {
       state: 'ok',
-      label: QUOTA_STATE_LABELS.ok,
+      label: stale ? '缓存已过期' : QUOTA_STATE_LABELS.ok,
       detail: `更新于 ${snapshot.readAt === null ? '时间未提供' : formatClock(snapshot.readAt * 1000)}${
-        isStale(snapshot.readAt, nowMs) ? '（超过 15 分钟，可能已过期，请重新读取）' : ''
+        isStale(snapshot.readAt, nowMs) ? '（超过 15 分钟或时间异常，请重新读取）'
+          : stale ? '（已到重置时间，请重新读取）' : ''
       }`,
-      tone: 'is-ready',
+      tone: stale ? 'is-idle' : 'is-ready',
     }
   }
   return {
@@ -526,7 +580,7 @@ const compact = (value: number) => new Intl.NumberFormat('zh-CN').format(value)
 
 /** One line per quota window. Each Agent keeps its own lines; nothing is added up. */
 export function codexQuotaLines(snapshot: CodexAccountSnapshot | null, nowMs: number): string[] {
-  if (!snapshot || snapshot.connection !== 'connected' || snapshot.account.status !== 'signedIn' || snapshot.account.failure ||
+  if (!snapshot || codexBillingSource(snapshot) !== 'subscription' ||
       snapshot.quota.status !== 'ok' || snapshot.quota.failure) return []
   const quota = snapshot.quota
   const lines: string[] = []
@@ -543,7 +597,9 @@ export function codexQuotaLines(snapshot: CodexAccountSnapshot | null, nowMs: nu
     }
   }
   if (lines.length === 0) lines.push('Codex 未返回任何额度窗口。')
-  if (quota.ordinaryUsageAllowed === null) lines.push('普通额度是否可用：未提供')
+  if (isStale(snapshot.readAt, nowMs) || codexWindowExpired(quota, nowMs)) lines.push('以上为上次记录，请重新读取额度。')
+  else if (codexSpendCapped(quota)) lines.push('普通额度受限，已达消费上限')
+  else if (quota.ordinaryUsageAllowed === null) lines.push('普通额度是否可用：未提供')
   else if (quota.ordinaryUsageAllowed) lines.push('普通额度可用：是')
   else lines.push('普通额度可用：否（已达套餐限制）')
   if (quota.resetCreditsAvailable !== null) {
@@ -553,7 +609,7 @@ export function codexQuotaLines(snapshot: CodexAccountSnapshot | null, nowMs: nu
 }
 
 export function codexUsageLines(snapshot: CodexAccountSnapshot | null): string[] {
-  if (!snapshot || snapshot.connection !== 'connected' || snapshot.account.status !== 'signedIn' || snapshot.account.failure ||
+  if (!snapshot || codexBillingSource(snapshot) !== 'subscription' ||
       snapshot.usage.status !== 'ok' || snapshot.usage.failure) return []
   const usage = snapshot.usage
   const count = (value: number | null, unit: string) => (value === null ? null : `${compact(value)} ${unit}`)
@@ -748,10 +804,15 @@ export const CURSOR_IDENTITY_UNKNOWN = '当前连接的产品身份未知，无�
 
 export function cursorDiscovery(install: Record<string, unknown> | undefined, entry?: AgentAuthEntry) {
   const kind = install?.available === true ? install.cliKind : undefined
-  const product = kind === 'cursor-agent' ? 'Cursor' : kind === 'grok' ? 'Grok Build' : null
-  const label = kind === 'cursor-agent' ? 'Cursor Agent CLI' : kind === 'grok' ? 'Grok Build CLI' : null
+  const product = kind === 'cursor-agent' ? 'Cursor' : null
+  const label = kind === 'cursor-agent' ? 'Cursor Agent CLI' : null
   const mismatch = entry?.auth.status === 'signedIn' && entry.auth.accountLabel !== label
   return { product, mismatch }
+}
+
+export function codexLoginFailure(result: AgentAuthSnapshot): string {
+  const state = flowOverlay(result.agents.codex)
+  return state ? `${state.label}。${state.detail}` : '未确认登录结果，请重新核对。'
 }
 
 export function parseAgentAuthSnapshot(value: unknown): AgentAuthSnapshot | null {
@@ -760,7 +821,9 @@ export function parseAgentAuthSnapshot(value: unknown): AgentAuthSnapshot | null
   const rawAgents = value['agents']
   const agents: Record<string, AgentAuthEntry> = {}
   for (const [key, entry] of Object.entries(rawAgents)) {
-    if (!ACCOUNT_AGENT_FACTS.some(item => authAgentKeyFor(item.id) === key)) continue
+    // No independent Grok host exists in schema 1. Never ingest an invented
+    // Grok identity, or reinterpret a legacy Cursor record as one.
+    if (key === 'grok-build' || !ACCOUNT_AGENT_FACTS.some(item => authAgentKeyFor(item.id) === key)) continue
     if (!isObject(entry) || !isObject(entry['auth']) || !isObject(entry['flow'])) continue
     const auth = entry['auth']
     const flow = entry['flow']
@@ -784,10 +847,15 @@ export function parseAgentAuthSnapshot(value: unknown): AgentAuthSnapshot | null
       },
     }
   }
+  // Login closes the originating App Server and invalidates that catalog.
+  // The readback can identify the completed login but must never make an
+  // old runtime appear ready, even if a peer echoed its catalog epoch.
+  const readback = agents.codex?.flow.state === 'succeeded' ? parseCodexSnapshot(value['codexReadback']) : null
+  if (readback) delete readback.catalogEpoch
   return {
     schema: 1,
     ...(typeof value['revision'] === 'number' ? { revision: value['revision'] } : {}),
-    codexReadback: agents.codex?.flow.state === 'succeeded' ? parseCodexSnapshot(value['codexReadback']) : null,
+    codexReadback: readback,
     noProviderMode: value['noProviderMode'] === true,
     agents,
   }
@@ -1024,7 +1092,8 @@ export function buildAccountRows(input: {
   nowMs: number
 }): AccountRow[] {
   return ACCOUNT_AGENT_FACTS.map((facts): AccountRow => {
-    const authEntry = input.auth?.agents[authAgentKeyFor(facts.id)]
+    const authEntry = facts.id === 'grok-build' || facts.id === 'cursor'
+      ? undefined : input.auth?.agents[authAgentKeyFor(facts.id)]
     const loginWaiting = authEntry?.flow.state === 'waiting' || authEntry?.flow.state === 'cancelling'
     const base = {
       id: facts.id,
@@ -1135,16 +1204,14 @@ export function buildAccountRows(input: {
           canReconnect: available && !gateClosed,
         }
       }
+      case 'grok-build':
+        return { ...base, ...notIntegrated(facts) }
       case 'cursor': {
         const previewState = input.preview?.agents?.['cursor-agent']
         const install = previewState?.install
-        const available = isObject(install) && install['available'] === true
-        const gateClosed = previewState?.safeToStart === false
+        const available = cursorDiscovery(install).product === 'Cursor'
         const ideDetected = isObject(install) && install['ideDetected'] === true
-        const cliKind = isObject(install) && install['cliKind'] === 'grok' ? 'grok' : 'cursor-agent'
-        const effectiveLoginCommand = cliKind === 'grok' ? 'grok login' : 'cursor-agent login'
         const installCommand = "irm 'https://cursor.com/install?win32=true' | iex"
-        const flow = flowOverlay(authEntry)
         const billing: PartView = {
           state: 'unknown', label: BILLING_SOURCE_LABELS.unknown,
           detail: '当前通道未提供与连接产品绑定的计费来源。', tone: 'is-idle',
@@ -1153,10 +1220,9 @@ export function buildAccountRows(input: {
           const baseCursor = notIntegrated(facts)
           return {
             ...base,
-            loginCommand: effectiveLoginCommand,
             installCommand,
             integrated: false,
-            login: flow ?? {
+            login: {
               ...baseCursor.login,
               detail: ideDetected
                 ? '检测到桌面编辑器，仍需独立命令行工具。请核对安装后刷新状态。'
@@ -1169,15 +1235,14 @@ export function buildAccountRows(input: {
             canReconnect: false,
           }
         }
-        const cursorLogin: PartView = flow ?? {
+        const cursorLogin: PartView = {
           state: 'unconfirmed', label: LOGIN_STATE_LABELS.unconfirmed, tone: 'is-idle',
           detail: previewState?.connected ? CURSOR_IDENTITY_UNKNOWN : '命令行工具的登录记录无法证明运行时身份。',
         }
         return {
           ...base,
-          loginCommand: effectiveLoginCommand,
           installCommand: null,
-          integrated: !gateClosed,
+          integrated: false,
           login: cursorLogin,
           billing,
           quota: {
@@ -1187,8 +1252,8 @@ export function buildAccountRows(input: {
             tone: 'is-blocked',
           },
           canProbe: true,
-          canLogin: true,
-          canReconnect: !gateClosed,
+          canLogin: false,
+          canReconnect: false,
         }
       }
     }
@@ -1209,8 +1274,17 @@ export type RuntimeEvidence = {
 export function agentReadiness(id: AccountAgentId, codex: RuntimeEvidence | undefined,
   snapshot: CodexAccountSnapshot | null, auth: AgentAuthSnapshot | null,
   preview: PreviewSnapshot | null, nowMs: number) {
+  // Legacy snapshots report an executable candidate, never the identity of
+  // the running process. Neither product owns that connection or its catalog.
+  if (id === 'cursor' || id === 'grok-build') {
+    return {
+      agentId: id, runtime: 'unknown', auth: 'unknown', loginFlow: 'idle', models: 'unknown',
+      quota: 'unknown', chat: 'unconfirmed', engineering: 'blocked', terminal: 'blocked',
+      evidenceAt: null, reasons: ['尚未确认独立连接'],
+    } as const
+  }
   const entry = auth?.agents[authAgentKeyFor(id)]
-  const key = id === 'deepseek-harness' ? 'dsh' : id === 'cursor' ? 'cursor-agent' : id
+  const key = id === 'deepseek-harness' ? 'dsh' : id
   const state = key === 'codex' ? undefined : preview?.agents?.[key]
   const connected = key === 'codex' ? codex?.connected : state?.connected
   const blocked = key === 'codex' ? codex?.blocked : state?.blocked || state?.safeToStart === false || preview?.closed
@@ -1223,16 +1297,18 @@ export function agentReadiness(id: AccountAgentId, codex: RuntimeEvidence | unde
   const verifying = flow === 'waiting' || flow === 'cancelling'
   const verifiedCatalog = state?.authState === 'verified' && state.connected && !blocked &&
     (state.catalog?.models?.length ?? 0) > 0
-  const authorization = key === 'dsh' || key === 'cursor-agent' || auth?.noProviderMode ||
+  const authorization = key === 'dsh' || auth?.noProviderMode ||
     preview?.noProviderMode || verifying || !matching ? 'unknown'
     : state?.authState === 'needsLogin' || (fresh && status === 'signedOut') ? 'signedOut'
     : status === 'blocked' || status === 'signedOut' ? 'unknown'
     : (verifiedCatalog && key === 'antigravity') ||
-      (fresh && status === 'signedIn' && entry?.auth?.reason !== 'notChecked') ? 'authorized'
+      // Codex's generic probe is never performed. Its authority comes from
+      // the fresh, epoch-bound account/read above, not the generic record.
+      (fresh && status === 'signedIn' && (key === 'codex' || entry?.auth?.reason !== 'notChecked')) ? 'authorized'
     : 'unknown'
-  const quota = key === 'codex' && authorization === 'authorized' && snapshot?.quota.status === 'ok' && !snapshot.quota.failure
-    ? snapshot.quota.ordinaryUsageAllowed : null
-  const models = key === 'codex' ? codex?.hasModels : key === 'cursor-agent' ? false : state?.catalog?.models?.length || preview?.sessions.some(s =>
+  const quota = key === 'codex' && authorization === 'authorized' && snapshot
+    ? codexOrdinaryQuota(snapshot, nowMs) : null
+  const models = key === 'codex' ? codex?.hasModels : state?.catalog?.models?.length || preview?.sessions.some(s =>
     s.agent === key && s.open && !s.locked && !s.configRecheckNeeded && s.config?.models.length)
   const reasons: string[] = []
   if (blocked || auth?.noProviderMode || preview?.noProviderMode) reasons.push('运行受限')

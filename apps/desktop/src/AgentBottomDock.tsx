@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { ChevronUp, Code2, Rocket, Settings, Sparkles, SquareTerminal, UserRound, Waves } from 'lucide-react'
-import type { GoogleIdentityControls } from './googleIdentity'
+import { ChevronUp, Code2, Orbit, Rocket, Settings, Sparkles, SquareTerminal, UserRound, Waves } from 'lucide-react'
 import { GoogleAccount } from './GoogleAccount'
+import type { GoogleIdentityControls } from './googleIdentity'
+import { nativeMac } from './appearance'
 import { presentAgentStatus, type AgentCapabilityManifest } from './agentCapability'
 import { peekAgentAuth, peekCodexSnapshot, subscribeAgentAuth, subscribeCodexSnapshot } from './agentAccountStore'
 import { buildQuickStatuses, type QuickStatusInput } from './quickStatusModel'
@@ -21,6 +22,7 @@ const primary = [
   { id: 'antigravity', Icon: Rocket },
   { id: 'minimax-code', Icon: Sparkles },
   { id: 'cursor-agent', Icon: Code2 },
+  { id: 'grok-build', Icon: Orbit },
 ] as const
 
 export function AgentBottomDock({
@@ -77,7 +79,7 @@ export function AgentBottomDock({
       onSettings()
     }
     const handleShortcut = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat ||
+      if ((nativeMac() && !event.metaKey) || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat ||
           !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key !== ',') return
       event.preventDefault()
       openSettings()
@@ -87,11 +89,13 @@ export function AgentBottomDock({
       setAnchor(null)
     }
     window.addEventListener('keydown', handleShortcut)
-    window.addEventListener('libravion:open-agent-settings', closeDock)
+    const closeOn = ['libravion:open-agent-settings', 'libravion:open-search', 'libravion:open-quota',
+      'libravion:open-identity', 'libravion:open-updates', 'libravion:open-resources', 'libravion:new-session']
+    for (const event of closeOn) window.addEventListener(event, closeDock)
     window.addEventListener('libravion:open-settings', openSettings)
     return () => {
       window.removeEventListener('keydown', handleShortcut)
-      window.removeEventListener('libravion:open-agent-settings', closeDock)
+      for (const event of closeOn) window.removeEventListener(event, closeDock)
       window.removeEventListener('libravion:open-settings', openSettings)
     }
   }, [onSettings])
@@ -138,8 +142,10 @@ export function AgentBottomDock({
           <div id="agent-dock-profile-panel" className="alpha2-agent-popover alpha2-dock-profile-panel"
             role="group" aria-label="Libravion 账户与设置">
             <div className="alpha2-dock-profile-summary">
-              <strong>本地模式</strong>
-              <small>无需登录即可使用</small>
+              {googleIdentity?.view?.status !== 'signed_in' && <strong>本地模式</strong>}
+              {googleIdentity?.view && googleIdentity.view.status !== 'not_configured'
+                ? <GoogleAccount controls={googleIdentity} disabled={accountHost.noProviderMode === true} />
+                : <small>无需登录即可使用</small>}
             </div>
             <button type="button" className="alpha2-dock-profile-settings" aria-label="设置" aria-keyshortcuts={macShortcuts ? 'Meta+,' : 'Control+,'}
               onClick={() => { profileButton.current?.focus(); setOpen(null); onSettings() }}>
@@ -147,9 +153,14 @@ export function AgentBottomDock({
               <span>设置</span>
               <kbd aria-hidden="true">{macShortcuts ? '⌘,' : 'Ctrl+,'}</kbd>
             </button>
-            <div className="alpha2-dock-profile-account">
-              <GoogleAccount controls={googleIdentity} disabled={previewSnapshot?.noProviderMode === true} />
-            </div>
+            <button className="alpha2-dock-profile-settings" type="button" onClick={() => {
+              setOpen(null)
+              window.dispatchEvent(new Event('libravion:open-identity'))
+            }}><UserRound size={17} aria-hidden="true"/><span>Libravion 主账户</span></button>
+            <button className="alpha2-dock-profile-settings" type="button" onClick={() => {
+              setOpen(null)
+              onAgentSettings()
+            }}><SquareTerminal size={17} aria-hidden="true"/><span>Agent 与账户</span></button>
           </div>
         )}
       </div>
@@ -180,7 +191,9 @@ export function AgentBottomDock({
                 }
               }}>
               <Icon size={19} aria-hidden="true" />
-              <span className={'status-dot ' + (summary?.connectionTone ?? state.tone)} aria-hidden="true" />
+              <span className="dock-agent-label">{agent.displayName}</span>
+              {(summary?.connectionTone ?? state.tone) === 'is-ready' &&
+                <span className="status-dot is-ready" aria-hidden="true" />}
             </button>
           )
         })}
@@ -201,7 +214,7 @@ export function AgentBottomDock({
           <>
             <div className="alpha2-agent-popover-head">
               <current.Icon size={22} aria-hidden="true" />
-              <div><strong>{manifest.displayName}</strong><small>{quick.connectionLabel}</small></div>
+              <strong>{manifest.displayName}</strong>
             </div>
             {quick.connectionReason && <p className="alpha2-agent-popover-reason">{quick.connectionReason}</p>}
             <div className="alpha2-agent-popover-grid">
@@ -210,7 +223,8 @@ export function AgentBottomDock({
               <div><small>额度</small><span>{quick.quotaLabel}</span></div>
               <div><small>任务</small><span>{quick.tasks.label}</span></div>
             </div>
-            <p className="alpha2-agent-quick-detail">{quick.accountDetail}</p>
+            {quick.accountDetail && !['未确认登录', '未接入'].includes(quick.accountLabel) &&
+              <p className="alpha2-agent-quick-detail">{quick.accountDetail}</p>}
             {quick.readAt != null && (
               <p className="alpha2-agent-quick-detail">
                 上次读取 · {formatStamp(quick.readAt * 1000)}
@@ -228,6 +242,10 @@ export function AgentBottomDock({
                 setAnchor(null)
                 onAgentSettings()
               }}>管理 Agent 与账户</button>
+              <button type="button" className="control-link" onClick={() => {
+                setOpen(null)
+                window.dispatchEvent(new CustomEvent('libravion:open-quota', { detail: manifest.agentId }))
+              }}>额度详情</button>
               <button type="button" className="control-link" onClick={() => {
                 document.getElementById('agent-dock-' + manifest.agentId)?.focus()
                 setOpen(null)

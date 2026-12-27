@@ -340,11 +340,11 @@ test('default account copy carries no engineering identifiers', () => {
   }
 })
 
-test('the center lists five Agents; only integrated ones carry live values', () => {
-  assert.deepEqual(ACCOUNT_AGENT_FACTS.map(facts => facts.id), ['codex', 'deepseek-harness', 'antigravity', 'minimax-code', 'cursor'])
+test('the center lists six Agents; only integrated ones carry live values', () => {
+  assert.deepEqual(ACCOUNT_AGENT_FACTS.map(facts => facts.id), ['codex', 'deepseek-harness', 'antigravity', 'minimax-code', 'cursor', 'grok-build'])
   const rows = buildAccountRows({ snapshot: null, preview: null, nowMs: NOW })
-  assert.equal(rows.length, 5)
-  for (const id of ['minimax-code', 'cursor']) {
+  assert.equal(rows.length, 6)
+  for (const id of ['minimax-code', 'cursor', 'grok-build']) {
     const row = rows.find(item => item.id === id)
     assert.equal(row.integrated, false)
     assert.equal(row.login.state, 'not_integrated')
@@ -423,12 +423,12 @@ test('multi-agent auth snapshots keep AGY, MiniMax and Cursor states honest and 
   assert.equal(mm.login.state, 'signed_in')
   assert.equal(mm.billing.state, 'subscription')
   const cu = rows.find(r => r.id === 'cursor')
-  assert.equal(cu.displayName, 'Cursor / Grok Build')
+  assert.equal(cu.displayName, 'Cursor')
   assert.equal(cu.integrated, false)
   assert.equal(cu.canLogin, false)
   assert.equal(cu.installCommand, "irm 'https://cursor.com/install?win32=true' | iex")
   assert.equal(cu.loginCommand, 'cursor-agent login')
-  assert.equal(cu.login.state, 'cancelled')
+  assert.equal(cu.login.state, 'not_integrated', 'a legacy unbound cancellation does not identify Cursor')
   for (const row of [agy, mm, cu]) {
     const joined = [row.login.label, row.login.detail, row.billing.label, row.billing.detail, row.quota.label, row.quota.detail].join(' ')
     for (const token of ['ACP', 'PID', 'Runtime ID', 'Medium IL', 'strictMediumVerified', 'policy=null', 'LIBRAVION_AGY_ISOLATION_PROVEN', 'fixture', 'SQLite', 'UNKNOWN', 'Pool']) {
@@ -436,15 +436,30 @@ test('multi-agent auth snapshots keep AGY, MiniMax and Cursor states honest and 
     }
   }
 
-  // When a standalone grok CLI is detected, login opens and loginCommand switches to `grok login`.
-  const grokPreview = previewWith([])
-  grokPreview.agents['cursor-agent'] = { connected: true, blocked: false, safeToStart: true, install: { available: true, cliKind: 'grok' } }
-  const grokRow = buildAccountRows({ snapshot: null, preview: grokPreview, auth: null, nowMs: NOW }).find(r => r.id === 'cursor')
-  assert.equal(grokRow.integrated, true)
-  assert.equal(grokRow.canLogin, true)
-  assert.equal(grokRow.canReconnect, true)
-  assert.equal(grokRow.installCommand, null)
-  assert.equal(grokRow.loginCommand, 'grok login')
+  // The old candidate can describe an installation only. Never use it to
+  // start, reconnect, cancel, authenticate or assign a model to either brand.
+  for (const cliKind of ['grok', 'cursor-agent', undefined]) {
+    const old = previewWith([])
+    old.agents['cursor-agent'] = { connected: true, blocked: false, safeToStart: true,
+      install: { available: true, cliKind }, catalog: { models: [{ name: 'private-model' }] } }
+    const legacy = { agents: { 'cursor-agent': { auth: { status: 'signedIn', accountLabel: 'Grok Build CLI',
+      billingSource: 'subscription' }, flow: { state: 'waiting' } } } }
+    const candidates = buildAccountRows({ snapshot: null, preview: old, auth: legacy, nowMs: NOW })
+    for (const id of ['cursor', 'grok-build']) {
+      const row = candidates.find(r => r.id === id)
+      assert.equal(row.integrated, false)
+      assert.equal(row.canLogin, false)
+      assert.equal(row.canReconnect, false)
+      assert.equal(row.loginWaiting, false)
+      assert.equal(row.billing.state, 'unknown')
+      assert.equal(row.loginCommand, id === 'cursor' ? 'cursor-agent login' : null)
+      const status = agentReadiness(id, undefined, null, legacy, old, NOW)
+      assert.equal(status.models, 'unknown')
+      assert.equal(status.auth, 'unknown')
+      assert.equal(status.runtime, 'unknown')
+      assert.equal(status.chat, 'unconfirmed')
+    }
+  }
 })
 
 test('cancelling flow stays retryable and safeToStart=false keeps MiniMax and Cursor non-integrated', () => {

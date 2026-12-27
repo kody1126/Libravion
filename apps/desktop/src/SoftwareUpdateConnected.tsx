@@ -1,3 +1,4 @@
+import { nativeMac } from './appearance'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import {
   SoftwareUpdatePanel,
@@ -31,11 +32,11 @@ const updateApi: SoftwareUpdateApi = {
 }
 
 export function SoftwareUpdateConnected() {
-  return <SoftwareUpdatePanel api={updateApi} mode="simple" />
+  return <SoftwareUpdatePanel api={updateApi} mode="simple" macHost={nativeMac()} />
 }
 
 export function SoftwareUpdateDiagnosticsConnected() {
-  return <SoftwareUpdatePanel api={updateApi} mode="diagnostics" />
+  return <SoftwareUpdatePanel api={updateApi} mode="diagnostics" macHost={nativeMac()} />
 }
 
 export function UpdateAvailabilityConnected() {

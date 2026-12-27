@@ -1,4 +1,3 @@
-import { cursorDiscovery } from './agentAccountModel.ts'
 import { isPreviewSnapshot, type PreviewAgent, type PreviewSnapshot } from './nativePreviewModel.ts'
 
 export type ReconnectResult = 'connected' | 'busy' | 'disconnectUnknown' | 'connectUnknown'
@@ -12,7 +11,7 @@ function observedAgent(snapshot: PreviewSnapshot | null, agent: PreviewAgent) {
   if (!state || state.connecting !== false || state.blocked !== false || state.safeToStart !== true ||
       state.install?.available !== true) return null
   if (agent === 'antigravity' && (state.install.isolation as { safe?: boolean } | undefined)?.safe !== true) return null
-  if (agent === 'cursor-agent' && !cursorDiscovery(state.install).product) return null
+  if (agent === 'cursor-agent') return null
   return state
 }
 
@@ -38,6 +37,6 @@ export async function reconnectPreviewAccount(agent: PreviewAgent, initial: Prev
   const connected = observedAgent(await run({ op: 'connect', agent }).catch(() => null), agent)
   if (signal.aborted || connected?.connected !== true || !connected.runtime || !connected.transport ||
       connected.runtime === before.runtime || connected.transport === before.transport ||
-      connected.manualDisconnect !== false) return 'connectUnknown'
+      connected.manualDisconnect !== false || connected.install.cliKind !== before.install.cliKind) return 'connectUnknown'
   return 'connected'
 }

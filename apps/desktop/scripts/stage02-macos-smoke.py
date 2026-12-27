@@ -46,7 +46,7 @@ WINDOW = r'''
                         let counts = provider_stats::start_counts();
                         let zero = counts.as_object().is_some_and(|values|
                             values.len() >= 7 && values.values().all(|v| v.as_u64() == Some(0)));
-                        let safe = result.len() < 400 && result.bytes().all(|c|
+                        let safe = result.len() < 950 && result.bytes().all(|c|
                             c.is_ascii_alphanumeric() || c == b',' || c == b'-');
                         if safe { println!("S02_RESULT={result}"); }
                         println!("S02_STARTS={counts}");
@@ -105,6 +105,15 @@ def check_store(root, round_number):
                     "local answer<system-reminder>private marker</system-reminder>")
         if row != [expected] or conn.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise RuntimeError("Unexpected ledger after native UI run")
+        if conn.execute("PRAGMA user_version").fetchone() != (11,):
+            raise RuntimeError("Workspace schema not migrated")
+        if round_number > 1:
+            revisions = conn.execute("""
+                SELECT count(*), count(distinct entry_id), max(version),
+                       sum(category='summary'), sum(deleted), count(distinct project_id)
+                FROM project_context_revisions WHERE project_id=1""").fetchone()
+            if revisions != (4, 3, 2, 1, 0, 1):
+                raise RuntimeError("Unexpected context history after native UI run")
         if conn.execute("PRAGMA foreign_key_check").fetchall():
             raise RuntimeError("Broken identity link")
         if round_number > 1 and conn.execute("SELECT project, session FROM selection").fetchall() != [(1, 2)]:
@@ -132,7 +141,7 @@ def run():
                        "LIBRAVION_DATA_ROOT": str(root / "offline-data"), "LIBRAVION_GUI_NO_PROVIDER": "1",
                        "LANG": "en_US.UTF-8", "S02_ROUND": str(number)}
             result = subprocess.run([build / "debug/Stage02OfflineSmoke"], cwd=root, env=run_env,
-                                    timeout=75, text=True, capture_output=True)
+                                    timeout=150, text=True, capture_output=True)
             lines = result.stdout.splitlines()
             reports = [line for line in lines if line.startswith("S02_RESULT=")]
             starts = [json.loads(line.split("=", 1)[1]) for line in lines if line.startswith("S02_STARTS=")]

@@ -11,7 +11,7 @@ import type { ModelSpec } from './models'
 import type { HarnessCapabilityState } from './harness'
 import type { PreviewAgentState, PreviewCatalog, PreviewSnapshot } from './nativePreviewModel'
 
-export type AgentId = 'codex' | 'deepseek-harness' | 'antigravity' | 'minimax-code' | 'cursor-agent'
+export type AgentId = 'codex' | HostAgentId | 'grok-build'
 
 /** The agents that are driven by the local multi-agent host. */
 export type HostAgentId = 'deepseek-harness' | 'antigravity' | 'minimax-code' | 'cursor-agent'
@@ -63,6 +63,7 @@ export const AGENT_DISPLAY_NAMES: Record<AgentId, string> = {
   antigravity: 'Antigravity',
   'minimax-code': VENDOR_ACP_CANDIDATES['minimax-code'].label,
   'cursor-agent': VENDOR_ACP_CANDIDATES['cursor-agent'].label,
+  'grok-build': 'Grok Build',
 }
 
 export const AGENT_BADGE_CODES: Record<AgentId, string> = {
@@ -71,6 +72,7 @@ export const AGENT_BADGE_CODES: Record<AgentId, string> = {
   antigravity: 'AG',
   'minimax-code': 'MM',
   'cursor-agent': 'CU',
+  'grok-build': 'GB',
 }
 
 export const THINKING_LEVEL_LABELS: Record<ThinkingLevel, string> = {
@@ -116,6 +118,22 @@ function orderLevels(levels: ThinkingLevel[]): ThinkingLevel[] {
 
 export function isAgentSelectable(manifest: AgentCapabilityManifest): boolean {
   return manifest.availability !== 'blocked_by_gate'
+}
+
+/** A connection entry can remain visible while it cannot own a new draft.
+ * Some ACP hosts choose the model when a session opens. Codex needs a
+ * confirmed catalog and, on the Mac, the current account preflight. */
+export function composerUnavailable(manifest: AgentCapabilityManifest | undefined, codexAccountRequired = false): string {
+  if (!manifest) return '请选择可用的 Agent。'
+  if (manifest.availability !== 'ready' || manifest.connecting) {
+    return manifest.connecting ? '正在连接' : presentAgentStatus(manifest).reason ?? '未连接'
+  }
+  if (!manifest.capabilities.plainTextChat) return '此连接暂不支持对话。'
+  if (manifest.agentId === 'codex') {
+    if (codexAccountRequired) return '请先核对 Codex 账号与额度。'
+    if (manifest.models.length === 0) return '尚未获得可用模型。'
+  } else if (!isPreviewHostAgent(manifest.agentId)) return '此连接暂不支持对话。'
+  return ''
 }
 
 export function presentAgentStatus(manifest: AgentCapabilityManifest) {
@@ -441,7 +459,7 @@ export function buildMinimaxManifest(input: MinimaxManifestInput): AgentCapabili
     },
   }
   if (gateClosed) {
-    manifest.blockReasonUserCopy = 'MiniMax Code 当前启动门禁已关闭，请检查安全隔离条件或等待验收完成。'
+    manifest.blockReasonUserCopy = 'MiniMax Code 暂未开放连接，请在「Agent 与账户」查看原因。'
   } else if (!available) {
     manifest.blockReasonUserCopy = '尚未发现本机 MiniMax Code 命令行运行时。'
   } else if (signedOut) {
@@ -483,12 +501,12 @@ export function buildCursorManifest(input: CursorManifestInput): AgentCapability
   }
   if (!available) {
     manifest.blockReasonUserCopy = ideDetected
-      ? '本机仅安装了 Cursor / Grok Build 桌面编辑器，尚未安装官方独立命令行工具；请先安装并在「设置 › Agent 与账户」刷新状态后登录连接。'
-      : '尚未安装 Cursor / Grok Build 官方独立命令行工具；安装后可在「设置 › Agent 与账户」刷新状态并登录连接。'
+      ? '检测到 Cursor 编辑器，请在「Agent 与账户」检查独立命令行工具。'
+      : '尚未确认 Cursor 命令行工具，请在「Agent 与账户」检查安装。'
   } else if (gateClosed) {
-    manifest.blockReasonUserCopy = 'Cursor / Grok Build 启动门禁已关闭，待独立运行与安全验收通过后启用。'
+    manifest.blockReasonUserCopy = 'Cursor 独立连接暂未开放。'
   } else if (hostBlocked) {
-    manifest.blockReasonUserCopy = 'Cursor / Grok Build 当前无法连接，请在诊断页核对运行状态。'
+    manifest.blockReasonUserCopy = 'Cursor 当前无法连接，请核对安装或查看诊断。'
   } else if (connected) {
     manifest.blockReasonUserCopy = CURSOR_IDENTITY_UNKNOWN
   } else if (signedOut) {
@@ -500,6 +518,20 @@ export function buildCursorManifest(input: CursorManifestInput): AgentCapability
 // ---------------------------------------------------------------------------
 // Registry
 // ---------------------------------------------------------------------------
+
+// A separate product identity, never a second alias for a historical ACP host.
+// No transport, credentials or active catalog are inferred from cursor-agent.
+export function buildGrokManifest(): AgentCapabilityManifest {
+  return {
+    agentId: 'grok-build', displayName: AGENT_DISPLAY_NAMES['grok-build'], badgeCode: AGENT_BADGE_CODES['grok-build'],
+    availability: 'blocked_by_gate', executionScope: 'local', models: [],
+    blockReasonUserCopy: 'Grok Build 独立连接尚未开放。可在「Agent 与账户」检查安装。',
+    capabilities: {
+      plainTextChat: false, attachments: false, workspaceWriteAdmitted: false,
+      cloudRelayAdmitted: false, autoDispatchAdmitted: false, quotaReporting: 'disabled_by_gate',
+    },
+  }
+}
 
 export function buildPendingAcpManifests(): AgentCapabilityManifest[] {
   return (['minimax-code', 'cursor-agent'] as const).map(agentId => ({

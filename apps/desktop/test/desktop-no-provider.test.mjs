@@ -123,7 +123,7 @@ test('Alpha.2 no-provider GUI mode: Codex auto-init is skipped and the host star
   assert.match(textOf(profile), /离线验收模式已禁用登录/)
   assert.ok(!profile.findAllByType('button').some(node => textOf(node).includes('使用 Google 登录')))
   assert.equal(commandCalls.includes('google_identity_start'), false)
-  await act(async () => { renderer.root.findByProps({ id: 'agent-dock-profile-panel' }).findByType('button').props.onClick() })
+  await act(async () => { renderer.root.findByProps({ id: 'agent-dock-profile-panel' }).findByProps({ 'aria-label': '设置' }).props.onClick() })
   await tick(20)
   await act(async () => { buttonByText(renderer.root, '诊断（开发者）').props.onClick() })
   await tick(30)

@@ -13,9 +13,10 @@ func require(_ condition: Bool, _ message: String) {
 }
 
 let args = CommandLine.arguments
-require(args.count == 4, "Expected app-path, commit and scratch or first-install")
+require(args.count == 4, "Expected app-path, commit and scratch, migration or first-install")
 let installed = args[3] == "first-install"
-require(installed || args[3] == "scratch", "Unknown profile")
+let migration = args[3] == "migration"
+require(installed || migration || args[3] == "scratch", "Unknown profile")
 let app = URL(fileURLWithPath: args[1]).standardizedFileURL
 let fm = FileManager.default
 let id = "com.libravion.desktop.personal"
@@ -57,16 +58,117 @@ func fileID(_ url: URL) throws -> UInt64 {
     return (mode[.systemFileNumber] as! NSNumber).uint64Value
 }
 
+// Only touch a scratch root this process has just created. The v10 fixture
+// removes the two v11-only tables from an otherwise empty, clean schema.
+// No existing profile, authorization or personal database is ever imported.
+func sql(_ path: URL, _ statement: String, writable: Bool = false) throws -> String {
+    let sqlite = Process()
+    sqlite.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+    if writable {
+        require(migration && path == database && root.deletingLastPathComponent().path == scratch.path &&
+                path.resolvingSymlinksInPath().path == path.path, "Refused non-fixture mutation")
+        var info = stat()
+        require(lstat(path.path, &info) == 0 && info.st_nlink == 1 && info.st_uid == geteuid(),
+                "Untrusted fixture path")
+    }
+    sqlite.arguments = ["-batch", "-bail", "-init", "/dev/null"] + (writable ? [] : ["-readonly"]) +
+        [path.path, statement]
+    let stdout = Pipe()
+    sqlite.standardOutput = stdout
+    try sqlite.run()
+    let bytes = stdout.fileHandleForReading.readDataToEndOfFile()
+    sqlite.waitUntilExit()
+    require(sqlite.terminationStatus == 0, "Fixture query failed")
+    return String(decoding: bytes, as: UTF8.self)
+}
+
+func verifyMigration(pass: Int) throws {
+    if pass == 1 {
+        let empty = try sql(database, """
+            SELECT (SELECT count(*) FROM projects)+(SELECT count(*) FROM sessions)+
+                   (SELECT count(*) FROM turns)+(SELECT count(*) FROM project_context_revisions)+
+                   (SELECT count(*) FROM google_desktop_client);
+            """)
+        require(empty == "0\n", "Migration requires an empty scratch workspace")
+        let seeded = try sql(database, """
+            PRAGMA foreign_keys=ON;
+            BEGIN EXCLUSIVE;
+            DROP TABLE google_desktop_client;
+            DROP TABLE project_context_revisions;
+            PRAGMA user_version=10;
+            INSERT INTO projects VALUES(1,'Cedar');
+            INSERT INTO sessions VALUES(1,1,'兰花','fixture-thread');
+            INSERT INTO sessions VALUES(2,NULL,'历史',NULL);
+            INSERT INTO session_lifecycle VALUES(2,1,1);
+            UPDATE selection SET project=1,session=1 WHERE id=1;
+            INSERT INTO turns(id,session,native_id,prompt,reply,state,request_id)
+              VALUES(1,1,'fixture-turn','问题','回答','completed','answered');
+            INSERT INTO turns(id,session,prompt,state,request_id) VALUES(2,1,'未确认','pending','pending');
+            CREATE TABLE IF NOT EXISTS engineering_runs(
+              request TEXT PRIMARY KEY,project INTEGER NOT NULL,session INTEGER NOT NULL,
+              thread TEXT,turn TEXT,phase TEXT NOT NULL,tree_exited INTEGER NOT NULL DEFAULT 0);
+            INSERT INTO engineering_runs VALUES('offline',1,1,'fixture-thread','fixture-turn','completed',1);
+            COMMIT;
+            PRAGMA integrity_check; PRAGMA foreign_key_check; PRAGMA user_version;
+            """, writable: true)
+        require(seeded == "ok\n10\n", "v10 fixture incomplete")
+        print("seed=v10 synthetic=true pending=1 completed=1 archived=1 engineering_record=1")
+        return
+    }
+    let saved = try fm.contentsOfDirectory(at: database.deletingLastPathComponent(),
+                                           includingPropertiesForKeys: nil).filter {
+        $0.lastPathComponent.hasPrefix("workspace.sqlite3.pre-stage02-v10-") && $0.pathExtension == "bak"
+    }
+    require(saved.count == 1, "Expected one durable pre-migration backup")
+    _ = try fileID(saved[0])
+    let query = """
+        PRAGMA integrity_check; PRAGMA foreign_key_check; PRAGMA user_version;
+        SELECT p.name,s.name,t.prompt,t.reply FROM projects p JOIN sessions s ON s.project=p.id
+          JOIN selection a ON a.project=p.id AND a.session=s.id JOIN turns t ON t.session=s.id
+          WHERE t.state='completed' AND t.request_id='answered';
+        SELECT request_id,state,prompt FROM turns WHERE id=2;
+        SELECT archived,revision FROM session_lifecycle WHERE session=2;
+        SELECT request,phase,tree_exited FROM engineering_runs WHERE project=1 AND session=1;
+        SELECT count(*) FROM turns;
+        """
+    let old = try sql(saved[0], query)
+    let live = try sql(database, query)
+    let suffix = "1|1\noffline|completed|1\n2\n"
+    require(old == "ok\n10\nCedar|兰花|问题|回答\npending|pending|未确认\n" + suffix, "Backup data mismatch")
+    require(live == "ok\n11\nCedar|兰花|问题|回答\npending|unknown|未确认\n" + suffix, "Migrated data mismatch")
+    if pass == 2 {
+        _ = try sql(database, """
+            PRAGMA foreign_keys=ON;
+            BEGIN EXCLUSIVE;
+            INSERT INTO project_context_revisions VALUES
+              (1,'11111111111111111111111111111111',1,'decision','保留','{"kind":"manual"}',10,0),
+              (1,'11111111111111111111111111111111',2,'decision','接续','{"kind":"edited"}',11,0);
+            INSERT INTO google_desktop_client VALUES(1,'12345-synthetic.apps.googleusercontent.com');
+            COMMIT;
+            """, writable: true)
+    }
+    let extra = try sql(database, """
+        SELECT version,body FROM project_context_revisions WHERE project_id=1 ORDER BY version;
+        SELECT count(*) FROM google_desktop_client WHERE public_id='12345-synthetic.apps.googleusercontent.com';
+        SELECT count(*) FROM sqlite_master WHERE name='project_context_approvals';
+        """)
+    require(extra == "1|保留\n2|接续\n1\n0\n", "Project revisions or public client setting mismatch")
+    print("migration=\(pass) v10_backup=intact recovered=unknown turns=2 revisions=2 client_setting=1 approvals=0")
+}
+
 var dbID: UInt64?
 var markerID: UInt64?
-for pass in 1...2 {
+for pass in 1...(migration ? 3 : 2) {
     let config = NSWorkspace.OpenConfiguration()
     config.activates = false
     config.createsNewApplicationInstance = true
     config.addsToRecentItems = false
     config.promptsUserIfNeeded = false
     var env = ["LIBRAVION_GUI_NO_PROVIDER": "1"]
-    if !installed { env["LIBRAVION_DATA_ROOT"] = root.path }
+    if !installed {
+        env["LIBRAVION_DATA_ROOT"] = root.path
+        env["HOME"] = scratch.path
+    }
     config.environment = env
     var launched: NSRunningApplication?
     var returned = false
@@ -97,16 +199,10 @@ for pass in 1...2 {
     require(!fm.fileExists(atPath: root.appendingPathComponent("providers").path),
             "Unexpected provider directory")
     require(instance.terminate() && until(25, { instance.isTerminated }), "Normal termination not confirmed")
-    let check = Process()
-    check.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
-    check.arguments = ["-readonly", database.path, "PRAGMA quick_check; PRAGMA user_version;"]
-    let stdout = Pipe()
-    check.standardOutput = stdout
-    try check.run()
-    check.waitUntilExit()
-    let values = String(decoding: stdout.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-    require(check.terminationStatus == 0 && values == "ok\n10\n", "Unexpected workspace schema or integrity")
-    print("launch=\(pass) mode=\(args[3]) ready=true normal_exit=true stable_database=true schema=10 quick_check=ok provider_directory=absent")
+    let values = try sql(database, "PRAGMA quick_check; PRAGMA user_version;")
+    require(values == "ok\n11\n", "Unexpected workspace schema or integrity")
+    print("launch=\(pass) mode=\(args[3]) ready=true normal_exit=true stable_database=true schema=11 quick_check=ok provider_directory=absent")
+    if migration { try verifyMigration(pass: pass) }
 }
 if !installed {
     try fm.removeItem(at: scratch)

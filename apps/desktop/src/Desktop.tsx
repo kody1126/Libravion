@@ -104,6 +104,8 @@ import {
   buildAgyManifest,
   buildCodexManifest,
   buildCursorManifest,
+  buildGrokManifest,
+  isPreviewHostAgent,
   buildDshManifest,
   buildMinimaxManifest,
   orderedManifests,
@@ -146,7 +148,7 @@ function previewAgentLabel(agent: PreviewAgent): string {
   switch (agent) {
     case 'antigravity': return 'Antigravity'
     case 'minimax-code': return 'MiniMax Code'
-    case 'cursor-agent': return 'Cursor / Grok Build'
+    case 'cursor-agent': return '旧版命令行会话'
     default: return 'DeepSeek Harness'
   }
 }
@@ -162,6 +164,9 @@ function previewAgentId(agent: PreviewAgent): HostAgentId {
 import { copyToClipboard } from './clipboard'
 import { AgentAccountCenter, AgentAccountDiagnostics } from './AgentAccountCenter'
 import { AccountRuntimeContext } from './AgentBottomDock'
+import { QuotaCenter } from './QuotaCenter'
+import { resolveProjectHandoff, type ProjectHandoff } from './projectContextModel'
+import { nativeMac, useAppearance } from './appearance'
 import { reconnectPreviewAccount, type ReconnectResult } from './accountReconnect'
 import { peekAgentAuth, peekCodexSnapshot, subscribeAgentAuth, subscribeCodexSnapshot } from './agentAccountStore'
 import { agentReadiness, type AccountAgentId } from './agentAccountModel'
@@ -174,6 +179,8 @@ import './alpha2.css'
 
 // A fresh object for each edit distinguishes retyped text from the submitted revision.
 type Draft = { text: string; request?: string }
+const handoffStopped = '交接未通过复核，消息未发送。草稿只保留原始问题。如需交接，请回到项目重新选择记录并预览。'
+
 type CodexIssue = { kind: 'send' | 'cancel' | 'preflight'; request: string | null; detail?: string }
 
 // Only an explicit native pre-reservation refusal can prove non-delivery.
@@ -275,11 +282,13 @@ export function Desktop() {
   const [drafts, setDrafts] = useState<Record<number, Draft>>({})
   const [codexIssues, setCodexIssues] = useState<Record<number, CodexIssue | null>>({})
   const [delta, setDelta] = useState('')
-  const [light, setLight] = useState(() => localStorage.getItem('libravion.theme') === 'light')
+  const appearance = useAppearance()
+  const { light } = appearance
   const [activePreview, setActivePreviewState] = useState<{ agent: PreviewAgent; id: string } | null>(null)
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   const [diagnosticCopyState, setDiagnosticCopyState] = useState('')
   const [dshDrafts, setDshDrafts] = useState<Record<string, Draft>>({})
+  const [submittingPreview, setSubmittingPreview] = useState<Draft | null>(null)
   // The last blocked host operation, per agent. The copy shown here is fixed
   // and free of engineering identifiers; the raw host reason stays in the
   // developer diagnostics.
@@ -297,7 +306,7 @@ export function Desktop() {
   const [destination, setDestination] = useState<WorkspaceLocation>()
   // The Codex session whose turn is currently streaming, so a background turn is
   // never rendered inside an unrelated session.
-  const [submittedMessage, setSubmittedMessage] = useState<{ session: number; request: string; prompt: string } | null>(null)
+  const [submittedMessage, setSubmittedMessage] = useState<{ session: number; request: string; prompt: string; revision: Draft | undefined } | null>(null)
   const [streamingSessionId, setStreamingSessionId] = useState<number | null>(null)
   const [codexActivityOrigin, setCodexActivityOrigin] = useState<(Item & { projectId: number | null }) | null>(null)
   // Create, select and lifecycle edits can all write SQLite selection. Reserve
@@ -978,10 +987,6 @@ export function Desktop() {
     })
   }, [activityState, adapter, capabilityState, busy, unresolved, noProviderMode])
 
-  useEffect(() => {
-    document.documentElement.dataset.theme = light ? 'light' : 'dark'
-    localStorage.setItem('libravion.theme', light ? 'light' : 'dark')
-  }, [light])
 
   useEffect(() => {
     if (!isConnectedPhase(activityState.phase) && !busy) return
@@ -1148,8 +1153,11 @@ export function Desktop() {
   }
 
   function disconnect() {
+    autoConnectAttempted.current = true
+    autoReconnectUsed.current = true
     return run('正在断开', async () => {
       await invoke('disconnect', { runtimeId: runtime.current })
+      connectAttempt.current++
       clearConnection()
       setActivityState(prev => markManualDisconnect(prev))
     })
@@ -1310,7 +1318,8 @@ export function Desktop() {
   const activePreviewSession =
     previewSessions.find(item => !item.archived && item.id === activePreview?.id && item.agent === activePreview?.agent &&
       (item.projectId ?? null) === (data?.project ?? null)) ?? null
-  const previewDraft = activePreviewSession ? dshDrafts[previewDraftKey(activePreviewSession)]?.text ?? '' : ''
+  const revision = activePreviewSession ? dshDrafts[previewDraftKey(activePreviewSession)] : undefined
+  const previewDraft = revision === submittingPreview ? '' : revision?.text ?? ''
   const dshCatalog =
     preview.snapshot?.agents?.dsh?.catalog ??
     previewSessions.find(item => item.agent === 'dsh' && item.config)?.config ??
@@ -1327,6 +1336,17 @@ export function Desktop() {
     preview.snapshot?.agents?.['cursor-agent']?.catalog ??
     previewSessions.find(item => item.agent === 'cursor-agent' && item.config)?.config ??
     null
+
+  // Display only current-epoch evidence. Previous logins cannot verify a
+  // new connection, and the main Google identity cannot authorize an Agent.
+  const accountHost = {
+    noProviderMode,
+    codexDiscovered: adapter?.executable ? true : adapter?.blocked === false ? false : undefined,
+    codexRuntime: { connected: isConnectedPhase(activityState.phase), epoch: catalogEpoch,
+      hasModels: models.length > 0, blocked: stopBlocked || !chatAdmitted },
+  }
+  const readiness = agentReadiness('codex', accountHost.codexRuntime, codexAccount, agentAuth, preview.snapshot, nowMs)
+  const needsCodexAccount = adapter?.macHost === true && readiness.chat !== 'preflightPassed'
 
   const codexManifest: AgentCapabilityManifest = buildCodexManifest({
     models,
@@ -1357,12 +1377,12 @@ export function Desktop() {
     catalog: cursorCatalog,
     authStatus: agentAuth?.agents?.['cursor-agent']?.auth.status ?? null,
   })
-  const previews = [dshManifest, agyManifest, minimaxManifest, cursorManifest]
+  const previews = [dshManifest, agyManifest, minimaxManifest, cursorManifest, buildGrokManifest()]
   if (adapter?.macHost) {
     if (adapter.blocked) codexManifest.blockReasonUserCopy = adapter.warning || '请在「Agent 与账户」核对隔离聊天。'
     for (const manifest of previews) {
       manifest.availability = 'blocked_by_gate'
-      manifest.blockReasonUserCopy = '此 Agent 的进程隔离尚未在 macOS 获准。可在「Agent 与账户」查看安装状态。'
+      manifest.blockReasonUserCopy = '此 Agent 在 Mac 上暂不能连接。可在「Agent 与账户」检查安装。'
       manifest.capabilities.plainTextChat = false
     }
   }
@@ -1417,7 +1437,8 @@ export function Desktop() {
   const previewHostHint = modeHint || (!preview.snapshot || preview.snapshot.closed || preview.snapshot.storeError
     ? '暂时无法核对本机会话，请检查连接。' : '')
   function composerBlock(agent: AgentId) {
-    if (agent === 'codex') return modeHint || (busy || stopBlocked || !profileAdmitted ||
+    if (agent === 'grok-build') return 'Grok Build 独立连接暂未开放。'
+    if (agent === 'codex') return modeHint || (needsCodexAccount ? '请先核对 Codex 账号与额度。' : '') || (busy || stopBlocked || !profileAdmitted ||
       activityState.phase === 'process_unknown' ? 'Codex 暂时无法开始新会话。' : '')
     const state = preview.snapshot?.agents[hostAgentOf(agent)]
     if (previewHostHint) return previewHostHint
@@ -1450,6 +1471,7 @@ export function Desktop() {
       return data?.session === Number(item.sourceId) && data.turns.some(turn =>
         turn.requestId === request && turn.state === 'completed')
     }
+    if (!isPreviewHostAgent(item.agentId)) return false
     const host = hostAgentOf(item.agentId)
     const saved = previewSessions.find(row => row.id === item.sourceId && row.agent === host)
     const last = saved?.history.at(-1)
@@ -1514,6 +1536,7 @@ export function Desktop() {
 
   function codexSendHint(): string {
     if (modeHint) return modeHint
+    if (needsCodexAccount && !unresolved && !stopBlocked) return '请在「Agent 与账户」核对 Codex 连接、账号与额度。'
     if (receiptMissing) return '请重新打开这段会话核对记录，确认前无法再次发送。'
     if (!profileAdmitted) return '当前仅准入纯文本对话模式，发送入口保持关闭。'
     if (stopBlocked) return '停止状态尚未确认，禁止发送。'
@@ -1544,7 +1567,7 @@ export function Desktop() {
       ? null
       : {
           title: session.name,
-          draft: inFlight && draft.trim() === inFlight.prompt ? '' : draft,
+          draft: inFlight && drafts[session.id] === inFlight.revision ? '' : draft,
           canCheck: !modeHint && !busy && !!unresolvedTurn?.requestId,
           canReconnect: !modeHint && !busy && !stopBlocked && chatAdmitted && adapter?.blocked === false,
           messages: [...codexTurnsToMessages(
@@ -1561,7 +1584,7 @@ export function Desktop() {
           modelId: model,
           thinking: effort,
           canSend:
-            !modeHint && !receiptMissing && draft.trim().length > 0 &&
+            !modeHint && !needsCodexAccount && !receiptMissing && draft.trim().length > 0 &&
             !busy &&
             catalogEpoch !== null &&
             selection.ok &&
@@ -1654,6 +1677,7 @@ export function Desktop() {
     if (target.agentId === 'codex' && (working.current || stopBlocked || activityState.phase === 'process_unknown')) return false
     const version = projectNavigationVersion.current
     const active = activeSessionKey === target.key
+    if (target.agentId !== 'codex' && !isPreviewHostAgent(target.agentId)) return false
     const host = target.agentId === 'codex' ? null : { agent: hostAgentOf(target.agentId), id: target.sourceId }
     changingSession.current = true
     try {
@@ -1706,7 +1730,8 @@ export function Desktop() {
       return
     }
     if (current.agentId === 'codex') void select(current.projectId, Number(current.sourceId))
-    else void select(current.projectId, null, { agent: hostAgentOf(current.agentId), id: current.sourceId })
+    else if (isPreviewHostAgent(current.agentId)) void select(current.projectId, null, { agent: hostAgentOf(current.agentId), id: current.sourceId })
+    else setNavigationError('这段会话没有可用的本机连接。')
   }
 
   async function sendToCodex(
@@ -1718,7 +1743,7 @@ export function Desktop() {
   ) {
     const validated = validateSelection(models, modelOverride, effortOverride || null)
     const id = target.id
-    if (modeHint || !profileAdmitted || stopBlocked || activityState.phase === 'process_unknown' ||
+    if (modeHint || needsCodexAccount || !profileAdmitted || stopBlocked || activityState.phase === 'process_unknown' ||
         catalogEpoch === null || !validated.ok || working.current) {
       setCodexIssues(prev => ({ ...prev, [id]: { kind: 'preflight', request: null } }))
       return false
@@ -1736,7 +1761,7 @@ export function Desktop() {
       const owner = createCodexRequest(runtime.current, sessionId, requestId)
       codexRequest.current = owner
       setStreamingSessionId(sessionId)
-      setSubmittedMessage({ session: sessionId, request: requestId, prompt })
+      setSubmittedMessage({ session: sessionId, request: requestId, prompt, revision: submitted })
       try {
         await invoke('send_text', {
           session: sessionId,
@@ -1858,6 +1883,7 @@ export function Desktop() {
     effortOverride: string,
     projectId: number | null,
     onCreated: () => void,
+    handoff?: ProjectHandoff,
   ): Promise<boolean | 'unknown'> {
     const prompt = text.trim()
     if (!prompt || !validComposerProject(projectId) || composerBlock('codex')) return false
@@ -1884,7 +1910,14 @@ export function Desktop() {
         onCreated()
       }
       setChoices(prev => ({ ...prev, [fresh.id]: { model: modelOverride, effort: effortOverride } }))
-      return await sendToCodex({ ...fresh, projectId }, prompt, modelOverride, effortOverride, submitted)
+      const message = handoff ? await resolveProjectHandoff(handoff, {
+        projectId, agentId: 'codex', modelId: modelOverride, text: prompt, sessionId: String(fresh.id),
+      }).catch(() => null) : prompt
+      if (!message || projectNavigationVersion.current !== navigation || (handoff && latestComposerStart.current !== start)) {
+        if (handoff) setCodexIssues(prev => ({ ...prev, [fresh.id]: { kind: 'preflight', request: null, detail: handoffStopped } }))
+        return false
+      }
+      return await sendToCodex({ ...fresh, projectId }, message, modelOverride, effortOverride, submitted)
     } catch (e) {
       setError(String(e))
       return false
@@ -1898,6 +1931,7 @@ export function Desktop() {
     agent: PreviewAgent,
     projectId: number | null,
     onCreated: () => void,
+    handoff?: ProjectHandoff,
   ): Promise<boolean | 'unknown'> {
     const prompt = text.trim()
     if (!prompt || !validComposerProject(projectId) || composerBlock(previewAgentId(agent))) return false
@@ -1979,7 +2013,14 @@ export function Desktop() {
       // The policy only allows the turn when a request identity exists.
       if (request === null) return false
       setPreviewNotice(null)
-      const sent = await sendPreviewTurn(prompt, agent, fresh, request, prepared.selection, submitted)
+      const message = handoff ? await resolveProjectHandoff(handoff, {
+        projectId, agentId: previewAgentId(agent), modelId: modelOverride, text: prompt, sessionId: fresh.id,
+      }).catch(() => null) : prompt
+      if (!message || projectNavigationVersion.current !== navigation || (handoff && latestComposerStart.current !== start)) {
+        if (handoff && latestComposerStart.current === start) notePreviewFailure(agent, handoffStopped, fresh.id)
+        return false
+      }
+      const sent = await sendPreviewTurn(message, agent, fresh, request, prepared.selection, submitted)
       return preview.pendingRequest(fresh.id) === request ? 'unknown' : sent
     } catch (e) {
       notePreviewFailure(agent, agentName + ' 未能开始这次对话，已停止发送。')
@@ -2046,6 +2087,7 @@ export function Desktop() {
     selection: PreviewExpectedSelection,
     submitted = dshDrafts[previewDraftKey(target)],
   ): Promise<boolean> {
+    if (submitted) setSubmittingPreview(submitted)
     try {
       const sent = await preview.run({
         op: 'send',
@@ -2067,6 +2109,8 @@ export function Desktop() {
     } catch (e) {
       notePreviewFailure(agent, '未收到完成确认，输入已保留。', target.id)
       return false
+    } finally {
+      if (submitted) setSubmittingPreview(current => current === submitted ? null : current)
     }
   }
 
@@ -2094,8 +2138,9 @@ export function Desktop() {
     if (modeHint || signal.aborted) return 'disconnectUnknown'
     accountReconnectInFlight.current = true
     try {
+      if (agent === 'grok-build' || agent === 'cursor') return 'connectUnknown'
       if (agent === 'codex') return await reconnectCodex() ? 'connected' : 'connectUnknown'
-      const host: PreviewAgent = agent === 'cursor' ? 'cursor-agent' : agent === 'deepseek-harness' ? 'dsh' : agent
+      const host: PreviewAgent = agent === 'deepseek-harness' ? 'dsh' : agent
       const result = await reconnectPreviewAccount(host, preview.snapshot, preview.run, signal)
       if (result === 'connected') setPreviewNotice(null)
       return result
@@ -2227,15 +2272,6 @@ export function Desktop() {
         }, declarationPlatform)
       : null
 
-  // Display only current-epoch evidence. Previous logins cannot verify a
-  // new connection, and the main Google identity cannot authorize an Agent.
-  const accountHost = {
-    noProviderMode,
-    codexDiscovered: adapter?.executable ? true : adapter?.blocked === false ? false : undefined,
-    codexRuntime: { connected: isConnectedPhase(activityState.phase), epoch: catalogEpoch,
-      hasModels: models.length > 0, blocked: stopBlocked || !chatAdmitted },
-  }
-  const readiness = agentReadiness('codex', accountHost.codexRuntime, codexAccount, agentAuth, preview.snapshot, nowMs)
   const macReason = readiness.chat === 'preflightPassed' ? null
     : stopBlocked || activityState.phase === 'process_unknown' ? '尚未确认旧进程已退出，暂时不能重连。'
     : readiness.loginFlow === 'waiting' || readiness.loginFlow === 'cancelling' ? '请在账户设置中核对登录进度。'
@@ -2256,12 +2292,27 @@ export function Desktop() {
       previewBusy={Boolean(preview.busy || preview.stream)}
       previewSnapshot={preview.snapshot}
       onReconnectAgent={reconnectAccountAgent}
+      onDisconnectAgent={async (agent, signal) => {
+        if (agent !== 'codex' || signal.aborted || !runtime.current || modeHint || busy ||
+            working.current || accountReconnectInFlight.current || unresolved || stopBlocked ||
+            !isConnectedPhase(activityState.phase) || !!cancelBindingRef.current)
+          return false
+        accountReconnectInFlight.current = true
+        try { return await disconnect() } finally { accountReconnectInFlight.current = false }
+      }}
       onAfterAuthProbe={async () => { await preview.run({ op: 'status' }) }}
     />
   )
 
+  const projectDiagnostics = project && <>
+    <Tier1aHostSurface projectId={project.id} />
+    <ProjectWorkspaceContextCard projectId={project.id} previewSessions={previewSessions}
+      codexSessionCount={data.sessions.length} />
+  </>
+  const macWorkspace = macHost || nativeMac()
   const diagnosticsPanel = (
     <div className="alpha2-diagnostics">
+      {macWorkspace && projectDiagnostics}
       {project && (
         <WorkspaceIdentityCard
           platform={declarationPlatform}
@@ -2445,7 +2496,7 @@ export function Desktop() {
             <span>{preview.snapshot?.agents?.['minimax-code']?.lastError ?? '无'}</span>
           </div>
           <div className="alpha2-diag-box">
-            <small>Cursor / Grok Build 宿主最近一次错误</small>
+            <small>旧版命令行宿主最近一次错误</small>
             <span>{preview.snapshot?.agents?.['cursor-agent']?.lastError ?? '无'}</span>
           </div>
           <div className="alpha2-diag-box">
@@ -2502,10 +2553,14 @@ export function Desktop() {
 
   const projectPanel = project ? (
     <div className="alpha2-project-panel">
-      <div className="alpha2-card">
+      <div className="alpha2-card project-overview">
         <div className="alpha2-card-row">
           <div>
             <strong>{project.name}</strong>
+            {macWorkspace && <small>
+              {unifiedSessions.filter(item => item.projectId === project.id).length} 条可见会话
+              {' · '}{archivedSessions.filter(item => item.projectId === project.id).length} 条已归档
+            </small>}
           </div>
           <button
             aria-label="重命名项目"
@@ -2519,13 +2574,8 @@ export function Desktop() {
       </div>
 
       <ProjectFolderCard projectId={project.id} />
-      <Tier1aHostSurface projectId={project.id} />
-      <ProjectWorkspaceContextCard
-        projectId={project.id}
-        previewSessions={previewSessions}
-        codexSessionCount={data.sessions.length}
-      />
-      <ProjectGithubMcpCard projectId={project.id} />
+      {!macWorkspace && projectDiagnostics}
+      {!macWorkspace && <ProjectGithubMcpCard projectId={project.id} />}
 
       <div className="alpha2-card">
         <div className="alpha2-card-row">
@@ -2561,8 +2611,13 @@ export function Desktop() {
         ))}
       </div>
 
+      {macWorkspace && <details key={project.id} className="alpha2-card project-repository">
+        <summary>GitHub 仓库与只读工具</summary>
+        <ProjectGithubMcpCard projectId={project.id} />
+      </details>}
+
       <details className="alpha2-card">
-        <summary>高级：项目规划与工程状态</summary>
+        <summary>项目规划与工程状态</summary>
         <p>
           {activeGoal ? '当前 Goal #' + activeGoal.id + ' · rev ' + activeGoal.revision : '当前项目尚无 Goal'}
           {activeTaskSummary ? ' · Task #' + activeTaskSummary.id + ' (' + activeTaskSummary.logical + ')' : ''}
@@ -2679,11 +2734,21 @@ export function Desktop() {
     <p className="alpha2-side-empty">请选择一个项目，或从左侧新建一个通用项目。</p>
   )
   return (
-    <AccountRuntimeContext.Provider value={accountHost}>
+    <AccountRuntimeContext.Provider value={{ ...accountHost,
+      macConnection: !macHost ? undefined : macActivation.pending ? 'connecting'
+        : adapter?.macB1Chat ? 'enabled'
+        : macActivation.available && !macActivation.disabled ? 'available'
+        : macLocal.report?.package === 'missing' || macLocal.report?.package === 'rejected' ? macLocal.report.package : 'restricted',
+    }}>
+      <QuotaCenter {...accountHost} codexBusy={Boolean(busy || unresolved || activityState.phase === 'process_unknown')}
+        previewSnapshot={preview.snapshot} manifests={manifests} light={light}>
       <Alpha2App
         googleIdentity={googleIdentity}
         light={light}
-        onToggleTheme={() => setLight(value => !value)}
+        appearance={appearance.mode}
+        onAppearance={appearance.select}
+        noProviderMode={noProviderMode}
+        onToggleTheme={() => appearance.select(light ? 'dark' : 'light')}
         manifests={manifests}
         composerBlock={composerBlock}
         sessions={unifiedSessions}
@@ -2710,8 +2775,8 @@ export function Desktop() {
         onSendCodex={sendCodexMessage}
         onSendPreview={sendPreviewMessage}
         onStartCodexSession={startCodexSession}
-        onStartPreviewSession={(text, model, effort, agent, projectId, onCreated) =>
-          startPreviewSession(text, model, effort, hostAgentOf(agent), projectId, onCreated)
+        onStartPreviewSession={(text, model, effort, agent, projectId, onCreated, handoff) =>
+          startPreviewSession(text, model, effort, hostAgentOf(agent), projectId, onCreated, handoff)
         }
         onStopCodex={cancelActiveTurn}
         onStopPreview={stopPreviewTurn}
@@ -2771,6 +2836,7 @@ export function Desktop() {
         pendingDecisions={pendingDecisions}
         onCopyDiagnosticBundle={() => void copyDiagnosticBundle()}
         diagnosticCopyState={diagnosticCopyState}
+        codexAccountRequired={needsCodexAccount}
         macConnectionPrompt={macHost && !modeHint
           ? <MacConnectionPrompt local={macLocal} activation={macActivation} reason={macReason} /> : null}
         agentAccountPanel={agentAccountPanel}
@@ -2782,6 +2848,7 @@ export function Desktop() {
         projectName={project?.name ?? null}
       />
 
+      </QuotaCenter>
       <UpdateAvailabilityConnected />
 
       {modal && (

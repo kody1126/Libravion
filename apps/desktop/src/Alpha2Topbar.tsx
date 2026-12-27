@@ -7,12 +7,16 @@
 // connect/disconnect button are gone.
 
 import { useEffect, useRef, type ReactNode } from 'react'
-import { Moon, PanelLeftOpen, Sun } from 'lucide-react'
+import { invoke } from '@tauri-apps/api/core'
+import { appearanceOptions, isAppearance, nativeMac, type Appearance } from './appearance'
+import { Activity, Moon, Monitor, PanelLeftOpen, Sun } from 'lucide-react'
 
 export type Alpha2TopbarProps = {
   collapsed: boolean
   onToggleCollapsed: () => void
   light: boolean
+  appearance?: Appearance | undefined
+  onAppearance?: ((value: Appearance) => void) | undefined
   onToggleTheme: () => void
   title: string
   chips?: ReactNode
@@ -28,6 +32,8 @@ export function Alpha2Topbar({
   onToggleCollapsed,
   light,
   onToggleTheme,
+  appearance,
+  onAppearance,
   title,
   chips,
   trailing,
@@ -62,7 +68,12 @@ export function Alpha2Topbar({
   }, [activityOpen])
 
   return (
-    <header className="alpha2-topbar">
+    <header className="alpha2-topbar" onMouseDown={event => {
+      if (nativeMac() && event.button === 0 && event.target instanceof Element &&
+          !event.target.closest('button,input,a,select,label,[role="button"]')) {
+        void invoke('drag_workbench').catch(() => {})
+      }
+    }}>
       <div className="alpha2-topbar-left">
         {collapsed && (
           <button
@@ -87,13 +98,21 @@ export function Alpha2Topbar({
           aria-label={`全局 Agent 活动 · ${pillLabel}`}
           onClick={onToggleActivity}
         >
-          <span
-            className={`status-dot ${runningCount > 0 ? 'is-running' : pendingCount > 0 ? 'is-warning' : 'is-idle'}`}
+          {runningCount || pendingCount ? <span
+            className={`status-dot ${runningCount > 0 ? 'is-running' : 'is-warning'}`}
             aria-hidden="true"
-          />
+          /> : <Activity size={14} aria-hidden="true" />}
           <span>{pillLabel}</span>
         </button>
-        <button
+        {appearance && onAppearance ? <label className="appearance-quick" title={'外观 · ' + appearanceOptions.find(item => item.id === appearance)?.label}>
+          {appearance === 'system' ? <Monitor size={16} /> : light ? <Sun size={16} /> : <Moon size={16} />}
+          <select aria-label="外观主题" value={appearance} onChange={event => {
+            const value = event.currentTarget.value
+            if (isAppearance(value)) onAppearance(value)
+          }}>
+            {appearanceOptions.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </select>
+        </label> : <button
           type="button"
           className="icon"
           aria-label={light ? '切换至深色主题' : '切换至浅色主题'}
@@ -101,7 +120,7 @@ export function Alpha2Topbar({
           onClick={onToggleTheme}
         >
           {light ? <Moon /> : <Sun />}
-        </button>
+        </button>}
       </div>
     </header>
   )

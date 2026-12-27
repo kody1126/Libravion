@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   buildCursorManifest,
+  buildGrokManifest,
   buildMinimaxManifest,
   buildPendingAcpManifests,
   findComposerManifest,
@@ -12,7 +13,7 @@ import {
 import { VENDOR_ACP_CANDIDATES } from '../src/vendorAcpCandidate.ts'
 import { previewNotSentUserCopy } from '../src/nativePreviewModel.ts'
 
-test('MiniMax and unified Cursor / Grok Build map to distinct preview host keys and keep pending fallback fail-closed', () => {
+test('MiniMax and Cursor map to distinct preview host keys and keep pending fallback fail-closed', () => {
   const manifests = buildPendingAcpManifests()
   assert.deepEqual(manifests.map(m => m.agentId), ['minimax-code', 'cursor-agent'])
   for (const m of manifests) {
@@ -32,7 +33,7 @@ test('MiniMax and unified Cursor / Grok Build map to distinct preview host keys 
   assert.equal(previewHostFor('codex'), null)
 })
 
-test('MiniMax and Cursor / Grok Build manifests reflect install, auth and connection state honestly', () => {
+test('MiniMax and Cursor manifests reflect install, auth and connection state honestly', () => {
   const mmBlocked = buildMinimaxManifest({ state: undefined, catalog: null })
   assert.equal(mmBlocked.availability, 'blocked_by_gate')
   const mmSignedOut = buildMinimaxManifest({
@@ -48,9 +49,16 @@ test('MiniMax and Cursor / Grok Build manifests reflect install, auth and connec
     catalog: null,
   })
   assert.equal(cursorIdeOnly.availability, 'blocked_by_gate')
-  assert.equal(cursorIdeOnly.displayName, 'Cursor / Grok Build')
-  assert.match(cursorIdeOnly.blockReasonUserCopy, /桌面编辑器/)
-  assert.match(cursorIdeOnly.blockReasonUserCopy, /刷新状态/)
+  assert.equal(cursorIdeOnly.displayName, 'Cursor')
+  assert.match(cursorIdeOnly.blockReasonUserCopy, /Cursor 编辑器/)
+  assert.match(cursorIdeOnly.blockReasonUserCopy, /Agent 与账户/)
+  const grok = buildGrokManifest()
+  assert.equal(grok.displayName, 'Grok Build')
+  assert.equal(grok.availability, 'blocked_by_gate')
+  assert.equal(grok.capabilities.plainTextChat, false)
+  assert.deepEqual(grok.models, [])
+  assert.equal(isPreviewHostAgent(grok.agentId), false)
+  assert.equal(previewHostFor(grok.agentId), null)
 })
 
 test('thinking level normalization separates xhigh, none and default without colliding with high', () => {
@@ -65,7 +73,7 @@ test('thinking level normalization separates xhigh, none and default without col
   assert.equal(normalizeThinkingLevel('default'), null)
 })
 
-test('pinned launch descriptors keep unified cursor-agent entry with no shell fallback', () => {
+test('pinned launch descriptors keep the legacy cursor-agent entry with no shell fallback', () => {
   assert.equal(VENDOR_ACP_CANDIDATES['minimax-code'].launcher, 'mcode')
   assert.deepEqual(VENDOR_ACP_CANDIDATES['minimax-code'].args, ['acp'])
   assert.equal(VENDOR_ACP_CANDIDATES['cursor-agent'].launcher, 'dist-package/cursor-agent.cmd')
@@ -83,7 +91,7 @@ test('safeToStart=false keeps MiniMax and Cursor live gates closed and user copy
   assert.equal(mmGated.availability, 'blocked_by_gate')
   assert.equal(mmGated.capabilities.plainTextChat, false)
   assert.deepEqual(mmGated.models, [])
-  assert.match(mmGated.blockReasonUserCopy, /门禁/)
+  assert.match(mmGated.blockReasonUserCopy, /暂未开放/)
 
   const cursorGated = buildCursorManifest({
     state: { connected: false, blocked: false, connecting: false, safeToStart: false, install: { available: true } },
@@ -91,7 +99,7 @@ test('safeToStart=false keeps MiniMax and Cursor live gates closed and user copy
   })
   assert.equal(cursorGated.availability, 'blocked_by_gate')
   assert.equal(cursorGated.capabilities.plainTextChat, false)
-  assert.match(cursorGated.blockReasonUserCopy, /门禁/)
+  assert.match(cursorGated.blockReasonUserCopy, /暂未开放/)
 
   const reasons = [
     previewNotSentUserCopy('MiniMax Code 缺少 permissionMode 原生证据，已阻断会话'),

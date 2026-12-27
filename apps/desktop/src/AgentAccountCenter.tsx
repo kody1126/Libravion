@@ -3,7 +3,7 @@
 // starts a login flow. Every read, auth probe, official browser sign-in,
 // cancel and reconnect happens only on an explicit user click.
 
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { copyToClipboard } from './clipboard'
 import {
@@ -19,6 +19,8 @@ import {
   authAgentKeyFor,
   buildAccountRows,
   codexFailureDetail,
+  codexLoginFailure,
+  codexOrdinaryQuota,
   mergeCodexSnapshot,
   parseAgentAuthSnapshot,
   parseCodexSnapshot,
@@ -32,7 +34,7 @@ import { describeConnection, hostUnavailable, type AccountHost } from './account
 import type { ReconnectResult } from './accountReconnect'
 import { GoogleAccount, unsupportedNativeHost } from './GoogleAccount'
 import type { GoogleIdentityControls } from './googleIdentity'
-import { MacEnvironment, installationLabel, useMacEnvironment, type MacInspection } from './MacEnvironment'
+import { MacEnvironment, chooseMacCli, installationLabel, revealCodexInstaller, useMacEnvironment, type MacInspection } from './MacEnvironment'
 import type { MacActivation } from './MacConnection'
 import './agentAccount.css'
 
@@ -64,6 +66,7 @@ export type AgentAccountCenterProps = AccountHost & {
   googleIdentity?: GoogleIdentityControls
   /** Host callback invoked only when the user elects to reconnect. */
   onReconnectAgent?: (agent: AccountAgentId, signal: AbortSignal) => Promise<ReconnectResult>
+  onDisconnectAgent?: (agent: AccountAgentId, signal: AbortSignal) => Promise<boolean>
   /** Optional preview snapshot refresh invoked after an explicit auth probe. */
   onAfterAuthProbe?: () => Promise<void>
 }
@@ -103,6 +106,185 @@ export function accountSummaryDetail(row: AccountRow): string {
   }
 }
 
+type MacOperation = 'activate' | 'read' | 'login' | 'cancel' | 'reconnect' | 'disconnect' | 'select' | 'installer'
+type MacTask = { agent: AccountAgentId; operation: MacOperation }
+
+function MacAgentCard({ row, status, host, local, admitted, offline, task, waiting, account, notice, onOperation }: {
+  row: AccountRow
+  status: ReturnType<typeof describeConnection>
+  host: AgentAccountCenterProps
+  local: MacInspection
+  admitted: boolean
+  offline: boolean
+  task: MacTask | null
+  waiting: boolean
+  account: ReturnType<typeof peekCodexSnapshot>
+  notice: string
+  onOperation: (operation: MacOperation, agent: AccountAgentId) => void
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const [confirmEpoch, setConfirmEpoch] = useState<number | null>(null)
+  const latest = useRef<symbol | null>(null)
+  const token = Symbol()
+  useLayoutEffect(() => {
+    latest.current = token
+    return () => { latest.current = null }
+  })
+  const codex = row.id === 'codex'
+  const runtime = host.codexRuntime
+  const activation = host.macActivation
+  const report = local.report
+  const connected = codex && admitted && runtime?.connected === true
+  const current = connected && account?.catalogEpoch != null && account.catalogEpoch === runtime?.epoch &&
+    account.connection === 'connected'
+  const verified = current && status.authorization === '已授权' && account.account.type === 'chatgpt'
+  const needsLogin = current && status.authorization === '未授权'
+  const wrongType = current && account.account.type === 'apiKey'
+  const exhausted = verified && codexOrdinaryQuota(account, Date.now()) === false
+  const userBusy = Boolean(host.codexBusy || host.previewBusy)
+  const locked = Boolean(offline || task || activation?.pending || report?.offline)
+  const canUse = codex && admitted && report?.package === 'verified' && report.permitted === true &&
+    report.enabled === true
+  const canSwitch = connected && canUse && !status.lockAuth && !waiting && !locked &&
+    !!runtime?.epoch && (verified || wrongType)
+  const confirming = canSwitch && confirmEpoch !== null && confirmEpoch === runtime?.epoch
+  useLayoutEffect(() => {
+    if (!canSwitch || runtime?.epoch !== confirmEpoch) setConfirmEpoch(null)
+  }, [canSwitch, confirmEpoch, runtime?.epoch])
+
+  const localStatus = installationLabel(report, row.id)
+  const checking = report === undefined && !offline
+  const needsInstall = codex && !connected && (report?.package === 'missing' || report?.package === 'rejected')
+  const canReveal = needsInstall && report.personal && report.installerBound === true
+  const active = task?.agent === row.id ? task.operation : null
+  const state = offline || report?.offline ? '已暂停'
+    : active === 'select' ? '选择文件中'
+    : active === 'installer' ? '校验安装包中'
+    : !codex ? checking ? '检查中' : localStatus
+    : row.loginWaiting ? '等待登录'
+    : active === 'disconnect' ? '正在断开'
+    : active === 'read' ? '正在读取'
+    : active === 'reconnect' || activation?.pending ? '正在连接'
+    : checking ? '检查中'
+    : report === null ? '检查失败'
+    : !report?.permitted ? '连接受限'
+    : report.package === 'missing' ? '需要安装'
+    : report.package === 'rejected' ? '需要修复'
+    : !admitted ? activation?.available && !activation.disabled ? '可连接' : '未连接'
+    : !connected ? '已断开'
+    : userBusy ? '使用中'
+    : exhausted ? '额度受限'
+    : verified && status.run === '可运行' ? '可对话'
+    : wrongType ? '需要 ChatGPT 账号'
+    : needsLogin ? '尚未登录'
+    : verified ? '已授权'
+    : '已连接 · 待核对'
+  const message = offline || report?.offline || checking ? ''
+    : !codex ? '此版本仅支持检查安装。'
+    : row.loginWaiting ? '请在系统浏览器完成授权，也可以取消登录。'
+    : report === null ? '检查失败后仍可手动选择本机命令行工具。'
+    : !report?.permitted ? '本次运行不允许连接。'
+    : report.package === 'rejected' ? '独立包校验失败，已阻止新的连接。'
+    : report.package === 'missing' ? '连接需要经核验的 Codex 0.179.0 独立包。'
+    : !admitted ? activation?.blocker || (activation?.available
+      ? '已核验独立版 0.179.0。连接后可使用官方账号登录。'
+      : '请重新检查安装和当前连接权限。')
+    : !connected ? status.lockConnection ? status.reason || '请先核对当前任务状态。'
+      : '重新连接后将核对账号和额度，不会自动发送消息。'
+    : userBusy ? '当前操作结束后可管理连接。'
+    : status.lockRead ? '请先核对活动中的任务和连接状态。'
+    : needsLogin ? '请使用 ChatGPT 账号完成官方登录。'
+    : wrongType ? '此连接仅使用 ChatGPT 订阅，请切换账号。'
+    : verified ? [account.account.emailMasked, account.account.planType, exhausted ? '请查看额度详情' :
+        status.run === '可运行' ? '已授权' : '请核对模型与额度'].filter(Boolean).join(' · ')
+    : current && account.account.failure ? codexFailureDetail(account.account.failure)
+    : '读取当前连接的账号与额度，确认是否可用。'
+
+  const action = (operation: MacOperation, label: string, blocked = false, main = false) => {
+    const disabled = locked || blocked || (waiting && operation !== 'cancel')
+    return (
+      <button type="button" id={`agent-account-${operation}-${row.id}`}
+        className={main ? codex ? 'primary' : 'control-chip' : 'control-link'}
+        aria-label={`${label}（${row.displayName}）`} disabled={disabled}
+        title={disabled ? message || '请等待当前操作结束。' : undefined}
+        onClick={() => { if (!disabled && latest.current === token) onOperation(operation, row.id) }}>
+        {label}
+      </button>
+    )
+  }
+  const select = (main = false) => action('select', '选择本机 CLI…', userBusy || checking, main)
+  const change = (main = false) => <button type="button"
+    className={main ? 'primary' : 'control-link'} disabled={!canSwitch}
+    onClick={() => { if (canSwitch && latest.current === token) setConfirmEpoch(runtime?.epoch ?? null) }}>切换账号</button>
+  const primary = offline || report?.offline ? null
+    : !codex ? select(true)
+    : row.loginWaiting ? action('cancel', CANCEL_LOGIN_LABEL, false, true)
+    : canReveal ? action('installer', '在 Finder 中显示安装包', userBusy, true)
+    : needsInstall || report === null ? select(true)
+    : activation?.available ? action('activate', activation.pending ? '正在确认连接…' : '连接 Codex', activation.disabled, true)
+    : !admitted ? null
+    : !connected ? host.onReconnectAgent && action('reconnect', '重新连接并核对账号与额度', !canUse || status.lockConnection, true)
+    : needsLogin ? action('login', START_LOGIN_LABEL, !canUse || status.lockAuth, true)
+    : wrongType ? change(true)
+    : exhausted || (verified && status.run === '可运行') ? (
+      <button type="button" className="primary"
+        onClick={() => window.dispatchEvent(new Event('libravion:open-quota'))}>查看额度</button>
+    ) : action('read', active === 'read' ? '正在读取…' : READ_CODEX_LABEL, !canUse || status.lockRead, true)
+
+  return (
+    <article className="alpha2-card agent-account-card mac-agent-card" aria-label={`${row.displayName} 连接管理`}>
+      <div className="agent-account-head">
+        <div className="alpha2-agent-card-head">
+          <span className="agent-badge agent-badge-sm agent-account-badge" aria-hidden="true">{row.badge}</span>
+          <strong>{row.displayName}</strong>
+        </div>
+        <span className={'agent-account-state' + (state === '可对话' || state === '可连接' ? ' ready' : '')}>{state}</span>
+      </div>
+      {message && <p className="agent-account-meta">{message}</p>}
+      {notice && <p role="status" className="agent-account-notice">{notice}</p>}
+      {codex && activation?.notice && !offline && <p role="status" className="agent-account-notice">{activation.notice}</p>}
+      {needsInstall && <details className="mac-package-guide">
+        <summary>{report?.package === 'rejected' ? '修复安装' : '安装指引'}</summary>
+        <p>在 Libravion 安装映像的 Codex 文件夹中打开 Libravion-Codex-0.179.0-arm64.pkg。
+          仅在确认来源后通过系统安装器安装。若系统拦截，请停止安装。完成后点「重新检查」。</p>
+        <p>此独立包用于核对版本、签名和安装位置。不会导入其他客户端的凭据。</p>
+      </details>}
+      {(primary || (codex && !offline)) && <div className="agent-account-actions">
+        {primary}
+        {codex && !offline && <button type="button" className="control-link"
+          aria-label={`${expanded ? '收起操作' : '更多操作'}（${row.displayName}）`} aria-expanded={expanded}
+          onClick={() => { setExpanded(!expanded); setConfirmEpoch(null) }}>{expanded ? '收起操作' : '更多操作'}</button>}
+      </div>}
+      {expanded && codex && !offline && <div className="agent-account-summary">
+        <div className="agent-account-more">
+          {connected && !row.loginWaiting && <>
+            {verified && !wrongType && change()}
+            {!needsLogin && !verified && !wrongType && action('login', START_LOGIN_LABEL, !canUse || status.lockAuth)}
+            {(needsLogin || wrongType || exhausted || (verified && status.run === '可运行')) &&
+              action('read', '重新读取账号与额度', !canUse || status.lockRead)}
+            {host.onDisconnectAgent && action('disconnect', '断开连接', userBusy || runtime?.blocked !== false)}
+          </>}
+          {(!needsInstall || canReveal) && report !== null && select()}
+        </div>
+        <dl className="agent-connection-facts">
+          <div><dt>安装</dt><dd>{localStatus}</dd></div>
+          <div><dt>连接</dt><dd>{admitted ? status.connection : '未启用'}</dd></div>
+          <div><dt>授权</dt><dd>{admitted ? status.authorization : '未核对'}</dd></div>
+        </dl>
+        {status.models.length > 0 && verified &&
+          <p className="agent-account-meta">可选模型 · {status.models.join(' / ')}</p>}
+        <p className="agent-account-meta">独立连接只复用此前在 Libravion 内完成的官方授权。
+          断开会保留本地记录与登录，不会退出官方账号。</p>
+      </div>}
+      {confirming && <div className="agent-account-more" role="group" aria-label="确认切换 Codex 账号">
+        <p className="agent-account-meta">将在系统浏览器重新登录。授权成功后，需重新连接并核对新账号与额度。</p>
+        <button type="button" className="control-link" onClick={() => setConfirmEpoch(null)}>取消</button>
+        {action('login', '继续官方登录', !canSwitch, true)}
+      </div>}
+    </article>
+  )
+}
+
 export function AgentAccountCenter(props: AgentAccountCenterProps) {
   const { previewSnapshot, googleIdentity, onReconnectAgent, onAfterAuthProbe } = props
   const snapshot = useSyncExternalStore(subscribeCodexSnapshot, peekCodexSnapshot)
@@ -112,9 +294,11 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
   const reconnect = useRef<AbortController | null>(null)
   const [busyAuth, setBusyAuth] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
+  const [macTask, setMacTask] = useState<MacTask | null>(null)
+  const [noticeAgent, setNoticeAgent] = useState<AccountAgentId>('codex')
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
 
-  const offline = hostUnavailable(props, authSnapshot)
+  const offline = hostUnavailable(props, authSnapshot) || props.macEnvironment?.report?.offline === true
   const mac = props.macHost === true
   const fallback = useMacEnvironment(mac && !props.macEnvironment, offline)
   const local = props.macEnvironment ?? fallback
@@ -123,6 +307,11 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
   const unsupported = unsupportedHost && !b1
   useLayoutEffect(() => () => { reconnect.current?.abort() }, [offline, unsupported, mac, b1])
   const [nowMs, setNowMs] = useState(Date.now)
+  const permissionGeneration = useRef(0)
+  useLayoutEffect(() => {
+    permissionGeneration.current++
+    return () => { permissionGeneration.current++ }
+  }, [mac, offline, b1])
   useEffect(() => {
     if (!snapshot && !authSnapshot) return
     setNowMs(Date.now())
@@ -146,12 +335,9 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
   })
 
   // Poll auth status ONLY while a user-initiated official login flow is waiting or confirming exit.
-  const anyWaiting = Boolean(
-    authSnapshot &&
-      Object.values(authSnapshot.agents).some(
-        entry => entry.flow.state === 'waiting' || entry.flow.state === 'cancelling',
-      ),
-  )
+  const anyWaiting = Object.entries(authSnapshot?.agents ?? {}).some(([key, entry]) =>
+    key !== 'cursor-agent' && key !== 'grok-build' && (!mac || key === 'codex') &&
+      (entry.flow.state === 'waiting' || entry.flow.state === 'cancelling'))
   useEffect(() => {
     if (!anyWaiting || offline || unsupported) return
     let stopped = false
@@ -163,8 +349,9 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
         const parsed = parseAgentAuthSnapshot(answer)
         if (parsed) {
           const previous = peekAgentAuth()?.agents
-          const pending = Object.entries(previous ?? {}).filter(([, entry]) =>
-            entry.flow.state === 'waiting' || entry.flow.state === 'cancelling')
+          const pending = Object.entries(previous ?? {}).filter(([key, entry]) =>
+            key !== 'cursor-agent' && key !== 'grok-build' && (!mac || key === 'codex') &&
+            (entry.flow.state === 'waiting' || entry.flow.state === 'cancelling'))
           if (pending.some(([id]) => !parsed.agents[id])) {
             setNotice('未能核对正在登录的账号，请稍后再试。')
             return
@@ -174,8 +361,8 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
           for (const [id] of pending) {
             const state = parsed.agents[id]?.flow.state
             if (state === 'waiting' || state === 'cancelling') continue
-            setNotice(state !== 'succeeded' ? '' : id === 'codex' ? codexLoginResult(parsed)
-              : '登录流程已结束，请核对授权状态后再连接。')
+            if (id === 'codex') setNotice(state === 'succeeded' ? codexLoginResult(parsed) : codexLoginFailure(parsed))
+            else setNotice(state === 'succeeded' ? '登录流程已结束，请核对授权状态后再连接。' : '')
           }
         }
       } catch {
@@ -189,23 +376,39 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
       stopped = true
       clearTimeout(timer)
     }
-  }, [anyWaiting, offline, unsupported])
+  }, [anyWaiting, offline, unsupported, mac])
 
-  async function readCodex() {
+  const connection = useRef(props.codexRuntime)
+  useLayoutEffect(() => { connection.current = props.codexRuntime }, [props.codexRuntime])
+  async function readCodex(afterReconnect = false) {
     if (reading || offline) return
     setReading(true)
+    const generation = permissionGeneration.current
+    const epoch = connection.current?.epoch
+    const before = peekCodexSnapshot()
+    const started = Math.floor(Date.now() / 1000)
     setNotice('')
     try {
       const answer: unknown = await invoke('agent_account_request', { request: { op: 'read' } })
+      if (generation !== permissionGeneration.current) return
       const next = parseCodexSnapshot(answer)
       if (!next) {
         setNotice(UNREADABLE_ANSWER)
         return
       }
+      if (mac && next.connection === 'connected' &&
+          (!next.catalogEpoch || !next.readAt || next.readAt < started || next.readAt * 1000 > Date.now() ||
+            peekCodexSnapshot() !== before ||
+            (!afterReconnect && (connection.current?.epoch !== epoch || epoch !== next.catalogEpoch ||
+              !connection.current?.connected)))) {
+        setNotice('账号或连接已变化，请重新读取。')
+        return
+      }
       const kept = mergeCodexSnapshot(peekCodexSnapshot(), next)
       commitCodexSnapshot(kept)
       // An idle answer explains itself; the previous read stays on screen.
-      setNotice(kept === next ? '' : `${codexFailureDetail(next.account.failure)}；下方保留的是上次读取的结果。`)
+      setNotice(kept === next ? '' : mac ? `${codexFailureDetail(next.account.failure)}。请重新读取。`
+        : `${codexFailureDetail(next.account.failure)}；下方保留的是上次读取的结果。`)
     } catch {
       setNotice(INTERRUPTED_READ)
     } finally {
@@ -219,11 +422,14 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
     displayName: string,
   ) {
     if (busyAuth || offline) return
+    if (agentId === 'grok-build' || (mac && (!b1 || agentId !== 'codex'))) return
     const key = authAgentKeyFor(agentId)
+    const generation = permissionGeneration.current
     setBusyAuth(`${op}:${key}`)
     setNotice('')
     try {
       const answer: unknown = await invoke('agent_auth_request', { request: { op, agent: key } })
+      if (generation !== permissionGeneration.current && mac) return
       const parsed = parseAgentAuthSnapshot(answer)
       if (!parsed || !parsed.agents[key]) {
         setNotice('未能核对该 Agent 的授权状态。')
@@ -236,7 +442,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
       } else if (op === 'startLogin' && agentId === 'codex') {
         const state = parsed.agents.codex?.flow.state
         setNotice(state === 'waiting' ? '正在请求 Codex 官方浏览器登录。'
-          : state === 'succeeded' ? codexLoginResult(parsed) : '')
+          : state === 'succeeded' ? codexLoginResult(parsed) : codexLoginFailure(parsed))
       } else if (op === 'startLogin') {
         const state = parsed.agents[key]?.flow.state
         setNotice(state === 'waiting' ? `请在系统浏览器中完成 ${displayName} 授权。`
@@ -259,7 +465,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
   }
 
   async function reconnectAgent(agent: AccountAgentId) {
-    if (!onReconnectAgent || reconnect.current) return
+    if (!onReconnectAgent || reconnect.current || agent === 'grok-build' || agent === 'cursor') return
     const attempt = new AbortController()
     reconnect.current = attempt
     setReconnecting(agent)
@@ -281,12 +487,70 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
         // Only this expressly labelled user action includes an account read.
         // Login closes the previous catalog; never reuse its receipt.
         clearTimeout(timer)
-        await readCodex()
+        await readCodex(true)
       }
     } finally {
       clearTimeout(timer)
       reconnect.current = null
       setReconnecting(null)
+    }
+  }
+
+  async function performMacOperation(operation: MacOperation, agent: AccountAgentId) {
+    if (!mac || offline || inFlight.current || activeRender.current !== render ||
+      (agent !== 'codex' && operation !== 'select') ||
+      (!b1 && operation !== 'activate' && operation !== 'select' && operation !== 'installer')) return
+    inFlight.current = true
+    setNotice('')
+    setNoticeAgent(agent)
+    setMacTask({ operation, agent })
+    const generation = permissionGeneration.current
+    try {
+      switch (operation) {
+        case 'installer': {
+          const result = await revealCodexInstaller()
+          if (generation === permissionGeneration.current) setNotice(result)
+          break
+        }
+        case 'select': {
+          const result = await chooseMacCli(agent)
+          if (generation !== permissionGeneration.current) return
+          setNotice(result.message)
+          if (result.checked) local.refresh()
+          break
+        }
+        case 'activate': await props.macActivation?.enable(); break
+        case 'read': await readCodex(); break
+        case 'login':
+          // A replacement login invalidates the old account projection. Only
+          // the official callback and a fresh connection can restore it.
+          commitCodexSnapshot(null)
+          await callAuth('startLogin', 'codex', 'Codex')
+          break
+        case 'cancel': await callAuth('cancelLogin', 'codex', 'Codex'); break
+        case 'reconnect': await reconnectAgent('codex'); break
+        case 'disconnect': {
+          if (reconnect.current || !props.onDisconnectAgent) return
+          const attempt = new AbortController()
+          reconnect.current = attempt
+          try {
+            const stopped = await props.onDisconnectAgent('codex', attempt.signal)
+            if (attempt.signal.aborted) return
+            if (stopped === true) {
+              commitCodexSnapshot(null)
+              setNotice('已断开连接。下次可重新连接并核对账号。')
+            } else setNotice('断开结果未确认，请先核对活动状态。')
+          } finally {
+            reconnect.current = null
+          }
+          break
+        }
+      }
+    } catch {
+      setNotice('操作未完成，请核对当前连接。')
+    } finally {
+      inFlight.current = false
+      setMacTask(null)
     }
   }
 
@@ -317,6 +581,24 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
     nowMs,
   })
 
+  if (mac) {
+    return (
+      <section className="alpha2-settings-section agent-account mac-agent-account" aria-label="Agent 连接管理">
+        {!offline && <MacEnvironment {...local} activation={props.macActivation} busy={!!macTask} />}
+        {offline && <p className="alpha2-settings-note" role="status">
+          {props.noProviderMode === null ? '正在确认本机权限，连接与登录暂不可用。' : NO_PROVIDER_REASON}
+        </p>}
+        <div className="agent-account-list">
+          {rows.map(row => <MacAgentCard key={row.id} row={row} host={props} local={local} admitted={b1}
+            offline={offline} task={macTask} waiting={anyWaiting} account={snapshot}
+            notice={!offline && row.id === noticeAgent ? notice : ''}
+            status={describeConnection(row, props, authSnapshot, snapshot, nowMs)}
+            onOperation={(operation, agent) => { void performMacOperation(operation, agent) }} />)}
+        </div>
+      </section>
+    )
+  }
+
   const mainAccount = (
     <div className="alpha2-card agent-main-account">
       <GoogleAccount controls={googleIdentity} disabled={offline} />
@@ -324,8 +606,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
   )
   return (
     <section className="alpha2-settings-section agent-account" aria-label="账号、计费来源与额度">
-      {mac && !offline && <MacEnvironment {...local} activation={props.macActivation} />}
-      {(!mac || !b1) && mainAccount}
+      {googleIdentity?.view?.status !== 'not_configured' && mainAccount}
       <div>
         <h3>Agent 连接与资源</h3>
         <p className="alpha2-settings-note">{ACCOUNT_CENTER_NOTICE}</p>
@@ -346,7 +627,6 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
           const status = describeConnection(row, props, authSnapshot, snapshot, nowMs)
           const busy = busyAuth !== null || reading || reconnecting !== null || offline || unsupported
           const disabledReason = offline ? NO_PROVIDER_REASON
-            : mac && unsupported ? row.id === 'codex' ? '请先在「这台 Mac」核对隔离聊天设置。' : '当前系统尚未开放此 Agent 的原生连接。'
             : unsupported ? '此版本在当前系统上不支持原生连接。' : status.reason ?? undefined
           const actions: {
             key: string
@@ -407,7 +687,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
             })
           }
           if (row.canReconnect && onReconnectAgent) {
-            const reconnectLabel = mac && isolatedCodex ? '重新连接并核对账号与额度' : RECONNECT_LABEL
+            const reconnectLabel = RECONNECT_LABEL
             actions.push({
               key: 'reconnect',
               id: `agent-account-reconnect-${authKey}`,
@@ -419,7 +699,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
               onClick: () => reconnectAgent(row.id),
             })
           }
-          if (row.installCommand && !mac) {
+          if (row.installCommand) {
             const windows = /^Win/.test(globalThis.navigator?.platform ?? '')
             actions.push({
               key: 'install',
@@ -432,7 +712,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
               onClick: () => copyInstallCommand(row),
             })
           }
-          if (row.loginCommand && !isolatedCodex && !mac) {
+          if (row.loginCommand && !isolatedCodex) {
             actions.push({
               key: 'copy',
               label: COPY_COMMAND_LABEL,
@@ -466,20 +746,13 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
                     ? 'reconnect'
                     : actions[0]?.key
           const primary = actions.find(action => action.key === primaryKey)
-          const visible = [primary, ...(mac && isolatedCodex && primaryKey === 'read' &&
-            status.authorization !== '已授权' ? [actions.find(a => a.key === 'login')] : [])]
+          const visible = [primary]
             .filter((a): a is typeof actions[number] => !!a)
           const secondary = actions.filter(action => !visible.includes(action))
           const isExpanded = expanded[row.id] === true
-          const runLabel = !unsupported ? (status.run === '未知' ? '能否运行未知' : status.run)
-            : !mac ? '当前系统不支持'
-            : offline ? '离线' : row.id !== 'codex' ? '尚未准入'
-            : local.report?.package === 'missing' ? '缺少独立包'
-            : local.report?.package === 'rejected' ? '校验未通过'
-            : local.report?.enabled ? '当前不可连接' : '隔离聊天未启用'
+          const runLabel = unsupported ? '当前系统不支持' : status.run === '未知' ? '能否运行未知' : status.run
           return (
-            <Fragment key={row.id}>
-            <article
+            <article key={row.id}
               className="alpha2-card agent-account-card"
               aria-label={`${row.displayName} 账号、计费来源与额度`}
             >
@@ -495,12 +768,10 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
                 </span>
               </div>
               <div className="agent-account-summary">
-                {mac && unsupported && row.id !== 'codex' &&
-                  <p className="agent-account-meta">当前 macOS 宿主尚未获准启动此 Agent，安装检测不代表已连接。</p>}
-                {!mac && status.cursor && <p className="agent-account-meta">{status.cursor}</p>}
+                {status.cursor && <p className="agent-account-meta">{status.cursor}</p>}
                 <dl className="agent-connection-facts">
-                  <div><dt>安装</dt><dd>{mac ? installationLabel(local.report, row.id) : status.installation}</dd></div>
-                  <div><dt>入口</dt><dd>{mac && unsupported ? '未开放' : status.discovered}</dd></div>
+                  <div><dt>安装</dt><dd>{status.installation}</dd></div>
+                  <div><dt>入口</dt><dd>{status.discovered}</dd></div>
                   <div><dt>连接</dt><dd>{status.connection}</dd></div>
                   <div><dt>授权</dt><dd>{status.authorization}</dd></div>
                 </dl>
@@ -516,8 +787,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
                     {status.historical && '上次记录 · '}{row.login.label}
                   </span>
                   <span className="agent-account-detail">
-                    {mac && unsupported ? disabledReason
-                      : status.historical && row.id === 'cursor' ? '请刷新当前命令行工具的授权状态。' : accountSummaryDetail(row)}
+                    {status.historical && row.id === 'cursor' ? '请刷新当前命令行工具的授权状态。' : accountSummaryDetail(row)}
                   </span>
                 </div>
                 <p className="agent-account-meta">
@@ -541,7 +811,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
                     key={action.key}
                     type="button"
                     id={action.id}
-                    className={mac && isolatedCodex && action === primary ? 'primary' : action.className}
+                    className={action.className}
                     aria-label={action.ariaLabel}
                     disabled={action.disabled}
                     title={action.title}
@@ -584,8 +854,6 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
                 <p className="agent-account-meta">连接报告的模型 · {status.models.join(' / ')}</p>
               )}
             </article>
-            {mac && isolatedCodex && mainAccount}
-            </Fragment>
           )
         })}
       </div>

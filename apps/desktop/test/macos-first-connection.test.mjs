@@ -70,7 +70,7 @@ function setup({ confirm = () => true, offline = false, action, adapter, report 
       case 'desktop_environment': return {
         personal: true, permitted: true, offline, package: 'verified', enabled, approved: enabled,
         tools: {
-          agents: ['codex', 'deepseek-harness', 'antigravity', 'minimax-code', 'cursor']
+          agents: ['codex', 'deepseek-harness', 'antigravity', 'minimax-code', 'cursor', 'grok-build']
             .map(id => ({ id, app: false, version: null, cli: false, embedded: false })),
           git: true, gh: false, node: false, nvmVersion: null, npm: false, python: false, rust: false,
           localSkills: null, sharedSkills: null, mcpConfig: false, systemProxy: null,
@@ -134,8 +134,9 @@ test('fresh Finder entry shares one inspection and only connects after the nativ
   assert.equal(count('desktop_environment'), 1)
   assert.equal(count('connect'), 0)
   assert.equal(count('agent_account_request'), 0)
-  assert.equal(root().findByType(HomeComposer).props.agentId, 'codex')
-  await act(async () => root().findByType(HomeComposer).props.onTextChange('unsent', 'codex'))
+  assert.equal(root().findAllByType(HomeComposer).length, 0)
+  assert.equal(root().findAllByType('textarea').length, 0)
+  assert.match(textOf(root()), /暂时跳过/)
   const start = buttonByText(root(), '连接 Codex')
   await act(async () => { start.props.onClick(); start.props.onClick() })
   assert.equal(count('request_mac_chat'), 1)
@@ -159,6 +160,9 @@ test('fresh Finder entry shares one inspection and only connects after the nativ
   assert.equal(peekCodexSnapshot().catalogEpoch, 2)
   assert.match(textOf(root()), /已授权/)
   await act(async () => events.dispatchEvent(Object.assign(new Event('keydown'), { key: 'n', metaKey: true })))
+  assert.equal(root().findByType(HomeComposer).props.agentId, 'codex')
+  assert.equal(root().findByType(HomeComposer).props.text, '')
+  await act(async () => root().findByType(HomeComposer).props.onTextChange('unsent', 'codex'))
   assert.equal(root().findByType(HomeComposer).props.text, 'unsent')
 })
 
@@ -201,14 +205,14 @@ test('a reply delivered after a preference change is stale even when reinspectio
 test('a disabled chat profile explains why authorization is unavailable', async () => {
   await mount({ admitted: false })
   assert.match(textOf(root()), /未能确认文本对话权限/)
-  await click(buttonByText(root(), 'Agent 与账户'))
+  await click(buttonByText(root(), '查看连接选项'))
   assert.equal(buttonByText(root(), '连接 Codex').props.disabled, true)
   assert.equal(count('request_mac_chat'), 0)
 })
 
 test('missing package gives installer instructions, only reinspection is available', async () => {
   await mount({ report: { package: 'missing' } })
-  await click(buttonByText(root(), 'Agent 与账户'))
+  await click(buttonByText(root(), '查看连接选项'))
   assert.match(textOf(root()), /Libravion-Codex-0\.179\.0-arm64\.pkg/)
   await click(buttonByText(root(), '重新检查'))
   assert.equal(count('desktop_environment'), 2)

@@ -2,9 +2,9 @@
 //! Center (LIBRAVION Track A · accounts and usage).
 //!
 //! The only live source is the Codex app-server connection the workbench
-//! already owns. Three documented reads are issued in order and each one is
-//! optional: `account/read` (refreshToken false), `account/rateLimits/read`
-//! and `account/usage/read`. Nothing here starts a process, signs in or out,
+//! already owns. `account/read` (refreshToken false) brackets the quota and
+//! optional usage reads. A change of identity invalidates the entire read.
+//! Nothing here starts a process, signs in or out,
 //! switches a credential, redeems a reset credit, buys anything or falls back
 //! to another billing source. The WebView receives the projection built in
 //! this module, never the raw payload: tokens, opaque account ids and
@@ -71,7 +71,9 @@ pub fn classify(message: &str) -> (&'static str, Option<i64>) {
         });
         return ("rpc", code);
     }
-    if message.contains("超时") {
+    if message == "聊天 RPC 未授权" {
+        ("readRestricted", None)
+    } else if message.contains("超时") {
         ("timeout", None)
     } else {
         ("transport", None)
@@ -123,20 +125,20 @@ fn label(value: &Value, max: usize) -> Option<String> {
 fn amount(value: &Value) -> Option<String> {
     let text = value.as_str()?;
     ((1..=32).contains(&text.len())
-        && text.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E')))
+        && text.parse::<f64>().is_ok_and(f64::is_finite))
     .then(|| text.to_owned())
 }
 
 type Read = Result<Value, ReadError>;
 
 fn project_window(window: &Value) -> Value {
-    let used = finite(&window["usedPercent"]);
+    let used = finite(&window["usedPercent"]).filter(|n| *n >= 0.0);
     let Some(used) = used else { return Value::Null };
     json!({
         "usedPercent": used,
         "remainingPercent": (100.0 - used).clamp(0.0, 100.0),
-        "windowMinutes": unsigned(&window["windowDurationMins"]),
-        "resetsAt": window["resetsAt"].as_i64(),
+        "windowMinutes": unsigned(&window["windowDurationMins"]).filter(|n| *n > 0),
+        "resetsAt": unsigned(&window["resetsAt"]).filter(|n| (1..=8_640_000_000_000).contains(n)),
     })
 }
 
@@ -145,6 +147,7 @@ fn project_bucket(snapshot: &Value) -> Value {
     json!({
         "limitId": identifier(&snapshot["limitId"]),
         "limitName": label(&snapshot["limitName"], 64),
+        "normalModelSlug": identifier(&snapshot["normalModelSlug"]),
         "planType": identifier(&snapshot["planType"]),
         "primary": project_window(&snapshot["primary"]),
         "secondary": project_window(&snapshot["secondary"]),
@@ -194,10 +197,15 @@ fn project_quota(read: &Value) -> Value {
     buckets.sort_by(|a, b| a["limitId"].as_str().cmp(&b["limitId"].as_str()));
     let ordinary = read["ordinaryUsageAllowed"].as_bool();
     let reset_credits = unsigned(&read["rateLimitResetCredits"]["availableCount"]);
-    let available = !buckets.is_empty() || ordinary.is_some() || reset_credits.is_some();
+    // A metered map can omit the default bucket. Its explicit spending cap
+    // must still override any positive ordinary-usage signal on the screen.
+    let capped = read["rateLimits"]["spendControlReached"] == true
+        || buckets.iter().any(|bucket| bucket["spendControlReached"] == true);
+    let available = !buckets.is_empty() || ordinary.is_some() || reset_credits.is_some() || capped;
     json!({
         "status": if available { "ok" } else { "notRead" },
         "ordinaryUsageAllowed": ordinary,
+        "spendControlReached": capped.then_some(true),
         "resetCreditsAvailable": reset_credits,
         "buckets": buckets,
         "failure": if available { Value::Null } else { failure("quotaNotReturned", None) },
@@ -205,102 +213,174 @@ fn project_quota(read: &Value) -> Value {
 }
 
 fn project_usage(summary: &Value) -> Value {
+    let available = [
+        "lifetimeTokens", "peakDailyTokens", "longestRunningTurnSec",
+        "currentStreakDays", "longestStreakDays",
+    ].iter().any(|key| unsigned(&summary[*key]).is_some());
     json!({
-        "status": "ok",
+        "status": if available { "ok" } else { "notRead" },
         "lifetimeTokens": unsigned(&summary["lifetimeTokens"]),
         "peakDailyTokens": unsigned(&summary["peakDailyTokens"]),
         "longestRunningTurnSec": unsigned(&summary["longestRunningTurnSec"]),
         "currentStreakDays": unsigned(&summary["currentStreakDays"]),
         "longestStreakDays": unsigned(&summary["longestStreakDays"]),
-        "failure": Value::Null,
+        "failure": if available { Value::Null } else { failure("usageNotReturned", None) },
     })
 }
 
-/// Builds the Codex view from three reads. `pending` means the connection has
-/// an unresolved turn or stop, in which case nothing is sent at all. Quota
-/// and usage are only asked for once the runtime has reported an account.
+// Keep identity material in the host. The WebView receives only an in-memory
+// revision for segregating cached readings, never a user id, hash or credential.
+// A revision is not a login assertion and cannot authorize a model request.
+fn account_revision(account: &Value) -> Option<u64> {
+    use std::hash::{BuildHasher, RandomState};
+    use std::sync::{Mutex, OnceLock};
+
+    static KEY: OnceLock<RandomState> = OnceLock::new();
+    static LAST: Mutex<(u64, u64)> = Mutex::new((0, 0));
+    let workspace = account["workspaceRouting"]["chatgptAccountId"].as_str()?;
+    let user = account["userId"].as_str()?;
+    if workspace.trim().is_empty() || user.trim().is_empty() {
+        return None;
+    }
+    let digest = KEY.get_or_init(RandomState::new).hash_one((workspace, user));
+    let mut last = LAST.lock().ok()?;
+    if last.0 != digest || last.1 == 0 {
+        *last = (digest, last.1.checked_add(1)?);
+    }
+    Some(last.1)
+}
+
+fn valid_subscription(read: &Value) -> bool {
+    if read["account"]["type"] != "chatgpt"
+        || read.get("requiresOpenaiAuth").is_some_and(|v| v != true)
+    {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    if crate::native::chat::policy::validate_account_response(read, 0).is_err() {
+        return false;
+    }
+    let routing = &read["workspaceRouting"];
+    let workspace = &routing["chatgptAccountId"];
+    let user = &read["userId"];
+    let valid_id = |id: &Value| id.as_str().is_some_and(|s| !s.trim().is_empty());
+    (routing.is_null() || routing.is_object())
+        && (workspace.is_null() || valid_id(workspace))
+        && (user.is_null() || valid_id(user))
+        && (valid_id(workspace) || valid_id(user))
+}
+
+fn same_identity(before: &Value, after: &Value) -> bool {
+    valid_subscription(after)
+        && before["account"] == after["account"]
+        && before["userId"] == after["userId"]
+        && before["workspaceRouting"]["chatgptAccountId"] == after["workspaceRouting"]["chatgptAccountId"]
+        && before["workspaceRouting"]["backendOrigin"] == after["workspaceRouting"]["backendOrigin"]
+}
+
+fn matches_workspace(response: &Value, account: &Value) -> bool {
+    // userId and chatgptAccountId are distinct namespaces. Never compare one
+    // to the other or accept a foreign account's amounts as cached data.
+    let id = &response["accountId"];
+    id.is_null() || (id.is_string() && id == &account["workspaceRouting"]["chatgptAccountId"])
+}
+
+pub(crate) fn identity_failure(read_at: u64, kind: &str) -> Value {
+    let mut view = idle_view(kind, read_at);
+    view["connection"] = json!("connected");
+    view["quota"]["status"] = json!("error");
+    view
+}
+
+/// Read-only snapshot on the already owned connection. A pending turn or stop
+/// sends nothing. API, cloud and unconfirmed credentials stop after identity.
 pub fn codex_snapshot(pending: bool, read_at: u64, mut call: impl FnMut(&str, Value) -> Read) -> Value {
-    let account_read: Result<Value, (&'static str, Option<i64>)> = if pending {
-        Err(("pendingTurn", None))
-    } else {
-        call("account/read", json!({"refreshToken": false}))
-            .map_err(|e| classify(&e.to_string()))
+    if pending {
+        return idle_view("pendingTurn", read_at);
+    }
+    let read = match call("account/read", json!({"refreshToken": false})) {
+        Ok(read) => read,
+        Err(e) => {
+            let (kind, code) = classify(&e.to_string());
+            let mut view = idle_view("accountUnconfirmed", read_at);
+            view["connection"] = json!("connected");
+            view["account"]["failure"] = failure(kind, code);
+            return view;
+        }
     };
-    let unconfirmed = |kind: &str, code: Option<i64>| json!({
-        "status": "unconfirmed", "type": Value::Null, "planType": Value::Null,
-        "emailMasked": Value::Null, "workspaceName": Value::Null, "failure": failure(kind, code),
+    let info = &read["account"];
+    let signed_out = read.get("account").is_some_and(Value::is_null);
+    let mut view = idle_view(if signed_out { "signedOut" } else { "accountUnconfirmed" }, read_at);
+    view["connection"] = json!("connected");
+    if signed_out {
+        view["account"]["status"] = json!("signedOut");
+        view["account"]["failure"] = Value::Null;
+        return view;
+    }
+    let Some(kind) = info["type"].as_str().filter(|t| ACCOUNT_TYPES.contains(t)) else {
+        view["account"]["failure"] = failure("unknownAccountType", None);
+        return view;
+    };
+    view["account"] = json!({
+        "status": "signedIn", "type": kind, "planType": identifier(&info["planType"]),
+        "emailMasked": info["email"].as_str().and_then(mask_email),
+        "workspaceName": label(&info["workspaceName"], 80),
+        "failure": Value::Null,
     });
-    let account = match &account_read {
-        // `account: null` is the vendor's own "signed out" answer.
-        Ok(read) if read.get("account").is_some_and(Value::is_null) => json!({
-            "status": "signedOut", "type": Value::Null, "planType": Value::Null,
-            "emailMasked": Value::Null, "workspaceName": Value::Null, "failure": Value::Null,
-        }),
-        // A response that is not the documented object proves nothing.
-        Ok(read) if !read.is_object() => unconfirmed("unknownAccountType", None),
-        Ok(read) => {
-            let info = &read["account"];
-            let kind = info["type"].as_str().filter(|t| ACCOUNT_TYPES.contains(t));
-            match kind {
-                None => unconfirmed("unknownAccountType", None),
-                Some(kind) => json!({
-                    "status": "signedIn", "type": kind, "planType": identifier(&info["planType"]),
-                    "emailMasked": info["email"].as_str().and_then(mask_email),
-                    "workspaceName": label(&info["workspaceName"], 80),
-                    "failure": Value::Null,
-                }),
+    if kind != "chatgpt" {
+        view["quota"]["failure"] = failure("subscriptionOnly", None);
+        view["usage"]["failure"] = failure("subscriptionOnly", None);
+        return view;
+    }
+    if !valid_subscription(&read) {
+        return identity_failure(read_at, "accountUnconfirmed");
+    }
+
+    let limits = call("account/rateLimits/read", json!({
+        "supportsLunaReserve": false, "excludeResetCreditDetails": true,
+    }));
+    match limits {
+        Ok(limits) => {
+            if !matches_workspace(&limits, &read) {
+                return identity_failure(read_at, "accountMismatch");
+            }
+            view["quota"] = project_quota(&limits);
+            view["quota"]["accountMatched"] = json!(limits["accountId"].is_string());
+        }
+        Err(e) => {
+            let (kind, code) = classify(&e.to_string());
+            view["quota"]["status"] = json!("error");
+            view["quota"]["failure"] = failure(kind, code);
+            // Do not issue more calls on an out-of-sync transport.
+            if kind != "rpc" {
+                view["usage"]["failure"] = failure(kind, code);
+                return view;
             }
         }
-        Err((kind, code)) => unconfirmed(kind, *code),
-    };
-    let signed_in = account["status"] == "signedIn";
-    let skip = |kind: &str| json!({
-        "status": "notRead", "ordinaryUsageAllowed": Value::Null,
-        "resetCreditsAvailable": Value::Null, "buckets": [], "failure": failure(kind, None),
-    });
-    let quota = if pending {
-        skip("pendingTurn")
-    } else if !signed_in {
-        skip(if account["status"] == "signedOut" { "signedOut" } else { "accountUnconfirmed" })
-    } else {
-        match call("account/rateLimits/read", json!({})) {
-            Ok(read) => project_quota(&read),
-            Err(e) => {
-                let (kind, code) = classify(&e.to_string());
-                json!({
-                    "status": "error", "ordinaryUsageAllowed": Value::Null,
-                    "resetCreditsAvailable": Value::Null, "buckets": [], "failure": failure(kind, code),
-                })
+    }
+    // On Mac the chat-only RPC policy still denies this optional method
+    // before any bytes are written. Do not change that allowlist.
+    match call("account/usage/read", json!({})) {
+        Ok(usage) => {
+            if !matches_workspace(&usage, &read) {
+                return identity_failure(read_at, "accountMismatch");
             }
+            view["usage"] = project_usage(&usage["summary"]);
         }
-    };
-    let usage = if pending {
-        json!({"status": "notRead", "lifetimeTokens": Value::Null, "peakDailyTokens": Value::Null,
-            "longestRunningTurnSec": Value::Null, "currentStreakDays": Value::Null,
-            "longestStreakDays": Value::Null, "failure": failure("pendingTurn", None)})
-    } else if !signed_in {
-        json!({"status": "notRead", "lifetimeTokens": Value::Null, "peakDailyTokens": Value::Null,
-            "longestRunningTurnSec": Value::Null, "currentStreakDays": Value::Null,
-            "longestStreakDays": Value::Null, "failure": failure(if account["status"] == "signedOut" { "signedOut" } else { "accountUnconfirmed" }, None)})
-    } else {
-        match call("account/usage/read", json!({})) {
-            Ok(read) => project_usage(&read["summary"]),
-            Err(e) => {
-                let (kind, code) = classify(&e.to_string());
-                json!({"status": "error", "lifetimeTokens": Value::Null, "peakDailyTokens": Value::Null,
-                    "longestRunningTurnSec": Value::Null, "currentStreakDays": Value::Null,
-                    "longestStreakDays": Value::Null, "failure": failure(kind, code)})
-            }
+        Err(e) => {
+            let (kind, code) = classify(&e.to_string());
+            view["usage"]["status"] = json!("error");
+            view["usage"]["failure"] = failure(kind, code);
         }
-    };
-    json!({
-        "schema": SCHEMA,
-        "readAt": read_at,
-        "connection": if pending { "pendingTurn" } else { "connected" },
-        "account": account,
-        "quota": quota,
-        "usage": usage,
-    })
+    }
+    match call("account/read", json!({"refreshToken": false})) {
+        Ok(after) if same_identity(&read, &after) => {
+            view["accountRevision"] = json!(account_revision(&read));
+            view
+        }
+        Ok(_) => identity_failure(read_at, "accountMismatch"),
+        Err(_) => identity_failure(read_at, "accountUnconfirmed"),
+    }
 }
 
 pub fn now_secs() -> u64 {
@@ -319,7 +399,13 @@ pub fn read(core: &crate::Core) -> Value {
         return idle_view("noProvider", read_at);
     }
     match core.registry.try_lock() {
-        Ok(mut registry) => registry.read_account_at(read_at),
+        Ok(mut registry) => {
+            let mut view = registry.read_account_at(read_at);
+            if view["connection"] == "connected" {
+                view["readAt"] = json!(now_secs());
+            }
+            view
+        },
         Err(_) => idle_view("busy", read_at),
     }
 }
@@ -391,6 +477,8 @@ mod tests {
         assert_eq!(v["account"]["workspaceName"], "Acme");
         let quota = &v["quota"];
         assert_eq!(quota["status"], "ok");
+        assert_eq!(quota["accountMatched"], true);
+        assert!(v["accountRevision"].as_u64().is_some_and(|n| n > 0));
         assert_eq!(quota["ordinaryUsageAllowed"], true);
         assert_eq!(quota["resetCreditsAvailable"], 2);
         let buckets = quota["buckets"].as_array().unwrap();
@@ -406,29 +494,131 @@ mod tests {
         assert_eq!(codex["credits"]["unlimited"], false);
         assert_eq!(codex["credits"]["balance"], "12.5");
         assert_eq!(by_id("codex_other")["primary"]["windowMinutes"], 60);
+        assert_eq!(by_id("codex_other")["normalModelSlug"], "fixture-model");
         assert_eq!(v["usage"]["status"], "ok");
         assert_eq!(v["usage"]["lifetimeTokens"], 1234567);
         assert_eq!(v["usage"]["currentStreakDays"], 8);
         // Raw identity, opaque ids and backend-authored text never leave the host.
         let all = text(&v);
-        for secret in ["user@example.com", "acct_123", "BUY MORE", "RateLimitResetCredit_1", "PRIVATE"] {
+        for secret in ["user@example.com", "acct_123", "user_123", "BUY MORE", "RateLimitResetCredit_1", "PRIVATE"] {
             assert!(!all.contains(secret), "{secret} leaked: {all}");
         }
         assert!(!all.contains("dailyUsageBuckets"));
     }
 
     #[test]
-    fn api_key_login_reports_no_plan_and_read_limits() {
+    fn api_key_login_never_requests_quota_or_usage() {
         let v = read("apiKey");
         assert_eq!(v["account"]["status"], "signedIn");
         assert_eq!(v["account"]["type"], "apiKey");
         assert!(v["account"]["planType"].is_null() && v["account"]["emailMasked"].is_null());
         assert_eq!(v["quota"]["status"], "notRead");
-        assert_eq!(v["quota"]["failure"]["kind"], "quotaNotReturned");
+        assert_eq!(v["quota"]["failure"]["kind"], "subscriptionOnly");
         assert!(v["quota"]["ordinaryUsageAllowed"].is_null());
         assert_eq!(v["quota"]["buckets"].as_array().unwrap().len(), 0);
-        assert_eq!(v["usage"]["status"], "error");
-        assert_eq!(v["usage"]["failure"]["kind"], "rpc");
+        assert_eq!(v["usage"]["status"], "notRead");
+        assert_eq!(v["usage"]["failure"]["kind"], "subscriptionOnly");
+    }
+
+    #[test]
+    fn mismatched_or_swapped_accounts_never_publish_amounts() {
+        for mode in ["wrongWorkspace", "userAsAccount", "missingBinding", "wrongUsage",
+                     "swapUser", "swapAccount", "logout", "lastReadFailed"] {
+            let mut calls = vec![];
+            let snapshot = codex_snapshot(false, 99, |method, params| {
+                calls.push(method.to_owned());
+                let mut account = json!({
+                    "account":{"type":"chatgpt","email":"hidden@example.org"},
+                    "userId":"private-user",
+                    "workspaceRouting":{"chatgptAccountId":"private-account","backendOrigin":"https://chatgpt.com"}
+                });
+                if mode == "missingBinding" {
+                    account["workspaceRouting"] = Value::Null;
+                }
+                match method {
+                    "account/read" => {
+                        assert_eq!(params, json!({"refreshToken":false}));
+                        if calls.len() > 1 {
+                            match mode {
+                                "swapUser" => account["userId"] = json!("foreign-user"),
+                                "swapAccount" => account["workspaceRouting"]["chatgptAccountId"] = json!("foreign"),
+                                "logout" => account["account"] = Value::Null,
+                                "lastReadFailed" => return Err("PRIVATE".into()),
+                                _ => {}
+                            }
+                        }
+                        Ok(account)
+                    }
+                    "account/rateLimits/read" => {
+                        assert_eq!(params, json!({"supportsLunaReserve":false, "excludeResetCreditDetails":true}));
+                        let id = match mode {
+                            "wrongWorkspace" => "foreign",
+                            "userAsAccount" => "private-user",
+                            _ => "private-account",
+                        };
+                        Ok(json!({"accountId":id, "ordinaryUsageAllowed":true,
+                            "rateLimits":{"primary":{"usedPercent":45}}}))
+                    }
+                    "account/usage/read" => {
+                        assert!(!matches!(mode, "wrongWorkspace" | "userAsAccount" | "missingBinding"));
+                        Ok(json!({
+                            "accountId": if mode == "wrongUsage" { "foreign" } else { "private-account" },
+                            "summary":{"lifetimeTokens":337}
+                        }))
+                    }
+                    _ => panic!("unexpected method {method}"),
+                }
+            });
+            assert_eq!(snapshot["account"]["status"], "unconfirmed", "{mode}");
+            assert!(snapshot["accountRevision"].is_null());
+            assert!(snapshot["quota"]["ordinaryUsageAllowed"].is_null());
+            assert_eq!(snapshot["quota"]["buckets"], json!([]));
+            assert!(snapshot["usage"]["lifetimeTokens"].is_null());
+            assert_eq!(snapshot["quota"]["status"], "error");
+            assert!(!snapshot.to_string().contains("private"));
+        }
+    }
+
+    #[test]
+    fn untrusted_or_unbound_accounts_stop_before_metadata_requests() {
+        for response in [
+            json!({"account":{"type":"amazonBedrock"}}),
+            json!({"account":{"type":"gcp"}}),
+            json!({"account":{"type":"chatgpt"}}),
+            json!({"account":{"type":"chatgpt"},"userId":"abc","requiresOpenaiAuth":false}),
+            json!({"account":{"type":"chatgpt"},"userId":"abc","workspaceRouting":{"chatgptAccountId":0}}),
+            #[cfg(target_os = "macos")]
+            json!({"account":{"type":"chatgpt"},"userId":"abc","workspaceRouting":{
+                "chatgptAccountId":"abc","backendOrigin":"https://untrusted.example.org"
+            }}),
+        ] {
+            let view = codex_snapshot(false, 77, |method, _| {
+                assert_eq!(method, "account/read");
+                Ok(response.clone())
+            });
+            assert_ne!(view["quota"]["status"], "ok");
+            assert!(view["quota"]["ordinaryUsageAllowed"].is_null());
+        }
+    }
+
+    #[test]
+    fn malformed_metrics_and_caps_are_not_silent_successes() {
+        assert_eq!(project_usage(&json!({"lifetimeTokens":-1}))["status"], "notRead");
+        assert_eq!(project_usage(&json!({"lifetimeTokens":0}))["lifetimeTokens"], 0);
+        assert!(project_window(&json!({"usedPercent":-2})).is_null());
+        let window = project_window(&json!({"usedPercent":0, "windowDurationMins":0, "resetsAt":-1}));
+        assert_eq!(window["remainingPercent"], 100.0);
+        assert!(window["windowMinutes"].is_null() && window["resetsAt"].is_null());
+        for value in ["-", "e", "1.2.3", "1e9999", "NaN", "Infinity"] {
+            assert!(amount(&json!(value)).is_none());
+        }
+        let projected = project_quota(&json!({
+            "ordinaryUsageAllowed":true, "rateLimits":{"spendControlReached":true},
+            "rateLimitsByLimitId":{"special":{"primary":{"usedPercent":0}, "normalModelSlug":"unsafe string"}}
+        }));
+        assert_eq!(projected["spendControlReached"], true);
+        assert!(projected["buckets"][0]["normalModelSlug"].is_null());
+        assert_eq!(classify("聊天 RPC 未授权"), ("readRestricted", None));
     }
 
     #[test]

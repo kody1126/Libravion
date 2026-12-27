@@ -227,6 +227,10 @@ pub(crate) fn root() -> Option<&'static Path> {
     SESSION.get().map(|profile| profile.root.as_path())
 }
 
+pub(crate) fn temporary_webview() -> bool {
+    provider_stats::no_provider_mode() || env::var_os("LIBRAVION_DATA_ROOT").is_some_and(|v| !v.is_empty())
+}
+
 pub(crate) fn next_launch() -> bool {
     SESSION.get().is_some_and(Profile::approved)
 }
@@ -285,7 +289,7 @@ pub(crate) fn prepare() -> Result<()> {
     Ok(())
 }
 
-fn dialog(title: &str, detail: &str, action: Option<&str>) -> bool {
+pub(crate) fn dialog(title: &str, detail: &str, action: Option<&str>) -> bool {
     let Some(mtm) = MainThreadMarker::new() else {
         return false;
     };
@@ -313,7 +317,7 @@ pub(crate) fn request_chat(
         if window.run_on_main_thread(move || {
             let approved = dialog(
                 "在这台 Mac 上连接 Codex？",
-                "Libravion 将启动已核验的 Codex 0.179.0，使用独立登录，并在下次打开时尝试恢复连接。不会读取其他客户端的凭据或自动发送消息。发送前仍需核对账号和额度。可在菜单栏的「Codex 隔离聊天偏好」中关闭下次连接。",
+                "Libravion 将启动已核验的 Codex 0.179.0，使用独立登录，并在下次打开时尝试恢复连接。不会读取其他客户端的凭据或自动发送消息。发送前仍需核对账号和额度。可在菜单栏的「Codex 连接偏好」中关闭下次连接。",
                 Some("启用并连接"),
             );
             let _ = reply.send(approved);
@@ -359,7 +363,11 @@ fn preference() -> Result<()> {
         profile.save(!enabled)?;
         dialog(
             "偏好已保存",
-            "请先结束当前任务，然后退出并重新打开 Libravion。",
+            if enabled {
+                "下次打开时不自动连接，当前连接不受影响。"
+            } else {
+                "下次打开时将尝试连接。若现在使用，请在「Agent 与账户」选择连接。"
+            },
             None,
         );
     }
@@ -367,55 +375,85 @@ fn preference() -> Result<()> {
 }
 
 pub(crate) fn install_menu(app: &tauri::App) -> tauri::Result<()> {
-    let menu = Menu::default(app.handle())?;
-    if let Some(first) = menu.items()?.first().and_then(|i| i.as_submenu()) {
-        // Tauri's default macOS menu ends with NSApp.terminate:, bypassing
-        // CloseRequested. Route Cmd-Q through the same host interlocks as Cmd-W.
-        if let Some(last) = first.items()?.len().checked_sub(1) {
-            first.remove_at(last)?;
-            first.append(&MenuItem::with_id(
-                app,
-                "libra.quit",
-                "退出 Libravion",
-                true,
-                Some("CmdOrCtrl+Q"),
-            )?)?;
-        }
-        first.insert(
-            &MenuItem::with_id(
-                app,
-                "libra.settings",
-                "设置…",
-                true,
-                Some("CmdOrCtrl+,"),
-            )?,
-            1,
-        )?;
-        first.insert(
-            &MenuItem::with_id(app, "libra.agents", "Agent 与账户…", true, None::<&str>)?,
-            2,
-        )?;
-        if root().is_some() {
-            first.insert(
-                &MenuItem::with_id(app, "libra.b1", "Codex 隔离聊天偏好…", true, None::<&str>)?,
-                3,
-            )?;
-        }
+    use tauri::menu::{PredefinedMenuItem as System, Submenu};
+    use crate::mac_settings::{self, Destination};
+    let item = |id: &str, text: &str, key: Option<&str>| MenuItem::with_id(app, id, text, true, key);
+    let root_menu = Submenu::with_items(app, "Libravion", true, &[
+        &System::about(app, Some("关于 Libravion"), Some(tauri::menu::AboutMetadata {
+            name: Some("Libravion".into()),
+            version: Some(app.package_info().version.to_string()),
+            ..Default::default()
+        }))?,
+        &System::separator(app)?,
+        &item("libra.settings", "设置…", Some("CmdOrCtrl+,"))?,
+        &item("libra.agents", "Agent 与账户", None)?,
+        &item("libra.quota", "额度中心", None)?,
+    ])?;
+    if root().is_some() {
+        root_menu.append(&item("libra.b1", "Codex 连接偏好…", None)?)?;
     }
-    app.set_menu(menu)?;
+    // Cmd-Q follows the same host interlocks as a main-window close request.
+    root_menu.append_items(&[
+        &System::separator(app)?,
+        &System::services(app, Some("服务"))?,
+        &System::separator(app)?,
+        &System::hide(app, Some("隐藏 Libravion"))?,
+        &System::hide_others(app, Some("隐藏其他"))?,
+        &System::show_all(app, Some("全部显示"))?,
+        &System::separator(app)?,
+        &item("libra.quit", "退出 Libravion", Some("CmdOrCtrl+Q"))?,
+    ])?;
+    let file = Submenu::with_items(app, "文件", true, &[
+        &item("libra.new", "新建会话", Some("CmdOrCtrl+N"))?,
+        &item("libra.search", "搜索会话…", Some("CmdOrCtrl+K"))?,
+        &System::separator(app)?,
+        &System::close_window(app, Some("关闭窗口"))?,
+    ])?;
+    let edit = Submenu::with_items(app, "编辑", true, &[
+        &System::undo(app, Some("撤销"))?,
+        &System::redo(app, Some("重做"))?,
+        &System::separator(app)?,
+        &System::cut(app, Some("剪切"))?,
+        &System::copy(app, Some("拷贝"))?,
+        &System::paste(app, Some("粘贴"))?,
+        &System::select_all(app, Some("全选"))?,
+    ])?;
+    let view = Submenu::with_items(app, "显示", true, &[
+        &item("libra.resources", "本机资源", None)?,
+        &item("libra.diagnostics", "开发者诊断", None)?,
+        &System::separator(app)?,
+        &System::fullscreen(app, Some("切换全屏幕"))?,
+    ])?;
+    let window_menu = Submenu::with_items(app, "窗口", true, &[
+        &System::minimize(app, Some("最小化"))?,
+        &System::maximize(app, Some("缩放"))?,
+    ])?;
+    app.set_menu(Menu::with_items(app, &[&root_menu, &file, &edit, &view, &window_menu])?)?;
     app.on_menu_event(|app, event| match event.id().as_ref() {
         "libra.quit" => {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.close();
-            }
+            if let Some(w) = app.get_webview_window("main") { let _ = w.close(); }
         }
-        "libra.settings" | "libra.agents" => {
+        "libra.settings" => {
+            let app = app.clone();
+            let ui = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if mac_settings::open(&ui).is_err() {
+                    dialog("设置暂不可用", "请关闭其他设置窗口后重试。", None);
+                }
+            });
+        }
+        "libra.agents" => { let _ = mac_settings::navigate(app, Destination::Agents); }
+        "libra.quota" => { let _ = mac_settings::navigate(app, Destination::Quota); }
+        "libra.resources" => { let _ = mac_settings::navigate(app, Destination::Resources); }
+        "libra.diagnostics" => { let _ = mac_settings::navigate(app, Destination::Diagnostics); }
+        "libra.search" | "libra.new" => {
             if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
                 let _ = w.set_focus();
-                let _ = w.eval(if event.id().as_ref() == "libra.settings" {
-                    "window.dispatchEvent(new Event('libravion:open-settings'))"
+                let _ = w.eval(if event.id().as_ref() == "libra.search" {
+                    "window.dispatchEvent(new Event('libravion:open-search'))"
                 } else {
-                    "window.dispatchEvent(new Event('libravion:open-agent-settings'))"
+                    "window.dispatchEvent(new Event('libravion:new-session'))"
                 });
             }
         }

@@ -51,7 +51,7 @@ def verify_dependency(package, expected, scratch):
     dependency["verify_tree"](expanded / "Payload")
 
 
-def build_binary(commit):
+def build_binary(commit, package_digest):
     # Exclude runtime credentials, app overrides, probe flags and developer paths.
     env = {k: os.environ[k] for k in (
         "HOME", "PATH", "TMPDIR", "LANG", "CARGO_HOME", "RUSTUP_HOME", "CARGO_TARGET_DIR",
@@ -59,7 +59,7 @@ def build_binary(commit):
     ) if k in os.environ}
     target = Path(env.get("CARGO_TARGET_DIR", HOST / "target"))
     require(target.is_absolute(), "Use an absolute Cargo target directory")
-    env.update(LIBRAVION_BUILD_SHA=commit, CARGO_NET_OFFLINE="true")
+    env.update(LIBRAVION_BUILD_SHA=commit, LIBRAVION_CODEX_PKG_SHA256=package_digest, CARGO_NET_OFFLINE="true")
     for args in (["npm", "ci", "--offline", "--ignore-scripts", "--no-audit", "--no-fund"],
                  ["npm", "run", "typecheck"], ["npm", "run", "build"]):
         subprocess.run(args, check=True, cwd=REPO, env=env)
@@ -137,7 +137,7 @@ def build(destination, package, expected):
     with tempfile.TemporaryDirectory(prefix="libravion-build-") as temp:
         scratch = Path(temp)
         verify_dependency(package, expected, scratch)
-        exe = build_binary(commit)
+        exe = build_binary(commit, expected)
         bundle(volume, scratch, exe, commit)
     (volume / "Applications").symlink_to("/Applications", target_is_directory=True)
     optional = volume / "Codex"

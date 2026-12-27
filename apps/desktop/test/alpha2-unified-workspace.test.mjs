@@ -271,11 +271,12 @@ test('Agent picker, sidebar and settings report the same honest connection state
   const choice = buttons().find(n => n.props.role === 'option' && textOf(n).includes('Antigravity'))
   assert.ok(choice)
   assert.match(textOf(choice), /未连接/)
+  assert.equal(choice.props.disabled, true)
   assert.equal(choice.findAll(n => n.type === 'span' && n.props.className === 'status-dot is-ready').length, 0)
   const badge = buttons().find(n => n.props.id === 'agent-dock-antigravity')
   assert.match(badge.props.title, /未连接/)
   await act(async () => buttons().find(n => n.props.id === 'agent-dock-profile').props.onClick())
-  await act(async () => r.root.findByProps({ id: 'agent-dock-profile-panel' }).findByType('button').props.onClick())
+  await act(async () => r.root.findByProps({ id: 'agent-dock-profile-panel' }).findByProps({ 'aria-label': '设置' }).props.onClick())
   await act(async () => buttons().find(n => textOf(n) === 'Agent 与账户').props.onClick())
   const card = r.root.findAllByType('article').find(n => textOf(n).includes('Antigravity'))
   assert.match(textOf(card), /未连接/)
@@ -473,6 +474,44 @@ test('new chat defaults to an available Agent when the preferred local Agent is 
   assert.deepEqual(destinations, ['codex'])
   await act(async () => { r.unmount() })
 })
+test('an unverified account cannot own a quick start, menu selection or standalone draft', async () => {
+  const props = baseProps({ codexAccountRequired: true })
+  const r = await mount(props)
+  const buttons = () => r.root.findAllByType('button')
+  assert.equal(buttons().some(n => textOf(n).includes('审阅技术方案与契约')), false)
+  await act(async () => buttons().find(n => n.props.id === 'home-agent').props.onClick())
+  const codex = buttons().find(n => n.props.role === 'option' && textOf(n).includes('Codex'))
+  assert.equal(codex.props.disabled, true)
+  assert.match(textOf(codex), /核对 Codex 账号/)
+  const { HomeComposer } = await loadDesktopModule('/src/HomeComposer.tsx')
+  const active = r.root.findByType(HomeComposer).props
+  let sent = 0
+  const stale = { ...active, agentId: 'codex', text: '保留原文', onSubmit: () => { sent++ }, canSubmit: true }
+  await act(async () => r.update(React.createElement(HomeComposer, stale)))
+  const field = r.root.findByType('textarea')
+  assert.equal(field.props.disabled, true)
+  assert.ok(buttons().find(n => n.props.className === 'primary alpha2-send').props.disabled)
+  await act(async () => field.props.onKeyDown(enterEvent()))
+  assert.equal(sent, 0)
+  await act(async () => r.unmount())
+})
+
+test('a temporary block prefers another ready host but never redirects a draft in progress', async () => {
+  const props = baseProps({ composerBlock: agent => agent === 'deepseek-harness' ? '使用中' : '' })
+  const r = await mount(props)
+  const active = () => r.root.findByProps({ id: 'home-agent' }).props['aria-label']
+  assert.match(active(), /Codex/)
+  await act(async () => r.root.findByType('textarea').props.onChange({target:{value:'只给 Codex'}}))
+  await act(async () => r.update(React.createElement(Alpha2App, { ...props, composerBlock: () => '' })))
+  assert.match(active(), /Codex/)
+  await act(async () => r.update(React.createElement(Alpha2App, { ...props, codexAccountRequired: true })))
+  assert.equal(r.root.findAllByType('textarea').length, 0)
+  assert.match(textOf(r.root), /草稿已保留/)
+  await act(async () => r.update(React.createElement(Alpha2App, props)))
+  assert.equal(r.root.findByType('textarea').props.value, '只给 Codex')
+  await act(async () => r.unmount())
+})
+
 test('the send entry stays closed while the Agent is not connected', async () => {
   let sent = 0
   const props = baseProps({ onStartPreviewSession: async () => { sent += 1; return true } })
@@ -485,14 +524,13 @@ test('the send entry stays closed while the Agent is not connected', async () =>
     manifest.agentId === 'deepseek-harness' ? disconnected : { ...manifest, availability: 'disconnected' },
   )
   const r = await mount(props)
-  const textarea = r.root.findAllByType('textarea')[0]
-  await act(async () => { textarea.props.onChange({ target: { value: 'x' } }) })
-  const button = r.root.findAll(node => node.type === 'button' && textOf(node).includes('发送'))[0]
-  assert.equal(button.props.disabled, true)
-  await act(async () => { textarea.props.onKeyDown(enterEvent()) })
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)) })
+  assert.equal(r.root.findAllByType('textarea').length, 0)
+  assert.equal(r.root.findAllByType('button').some(b => textOf(b).includes('发送')), false)
+  const entry = r.root.findByProps({ 'aria-label': '开始工作' })
+  assert.match(textOf(entry), /连接 Agent/)
+  await act(async () => entry.findAllByType('button').find(b => textOf(b).includes('暂时跳过')).props.onClick())
+  assert.match(textOf(entry), /本地工作台/)
   assert.equal(sent, 0)
-  assert.match(textOf(r.root), /未连接/)
   await act(async () => { r.unmount() })
 })
 
@@ -1054,7 +1092,9 @@ test('the window bottom dock has a left profile entry and graphic shortcuts for 
   }
   for (const button of dock.findAllByType('button').slice(1, 5)) {
     assert.equal(button.findAllByType('svg').length, 1)
-    assert.equal(button.findAll(node => node.type === 'span' && typeof node.props.children === 'string').length, 0)
+    const label = button.findByProps({ className: 'dock-agent-label' })
+    assert.ok(button.props['aria-label'].startsWith(textOf(label)))
+    assert.equal(button.findAll(node => String(node.props.className).startsWith('status-dot') && node.props.className !== 'status-dot is-ready').length, 0)
   }
   const agy = dock.findAllByType('button')[3]
   await act(async () => agy.props.onClick())
@@ -1083,7 +1123,8 @@ test('the profile disclosure reports local mode, closes on Escape, and opens exi
     await act(async () => trigger().props.onClick())
     assert.equal(trigger().props['aria-expanded'], true)
     assert.match(textOf(menu()), /本地模式/)
-    assert.match(textOf(menu()), /Google 登录尚未配置/)
+    assert.doesNotMatch(textOf(menu()), /Google/)
+    assert.match(textOf(menu()), /Libravion 主账户/)
     const group = () => dock().findByProps({ className: 'alpha2-dock-profile' })
     const surface = { contains: () => false }
     await act(async () => group().props.onBlur({ currentTarget: surface, relatedTarget: null }))
@@ -1091,16 +1132,16 @@ test('the profile disclosure reports local mode, closes on Escape, and opens exi
     await act(async () => group().props.onBlur({ currentTarget: surface, relatedTarget: {} }))
     assert.equal(trigger().props['aria-expanded'], false, 'a known outside focus dismisses the disclosure')
     await act(async () => trigger().props.onClick())
-    assert.equal(menu().findAllByType('button').length, 1, 'Google status is not a fake login action')
+    assert.equal(menu().findAllByType('button').length, 3, 'only settings, the identity page and Agent management')
     await act(async () => dock().props.onKeyDown({ key: 'Escape', stopPropagation() {} }))
     assert.equal(trigger().props['aria-expanded'], false)
     assert.equal(restoredFocus, 1)
     await act(async () => trigger().props.onClick())
-    assert.equal(menu().findByType('button').props['aria-label'], '设置')
+    assert.equal(menu().findByProps({ 'aria-label': '设置' }).props['aria-label'], '设置')
     const mac = /^Mac/i.test(globalThis.navigator?.platform ?? '')
-    assert.equal(menu().findByType('button').props['aria-keyshortcuts'], mac ? 'Meta+,' : 'Control+,')
+    assert.equal(menu().findByProps({ 'aria-label': '设置' }).props['aria-keyshortcuts'], mac ? 'Meta+,' : 'Control+,')
     assert.equal(textOf(menu().findByType('kbd')), mac ? '⌘,' : 'Ctrl+,')
-    await act(async () => menu().findByType('button').props.onClick())
+    await act(async () => menu().findByProps({ 'aria-label': '设置' }).props.onClick())
     assert.equal(trigger().props['aria-expanded'], false)
     assert.ok(r.root.findAllByType('h2').some(h => textOf(h) === '通用设置'))
     await act(async () => r.unmount())

@@ -45,7 +45,7 @@
   const checkWidth = () => document.documentElement.scrollWidth <= innerWidth + 1 && all('.alpha2-controlbar')
     .every(el => el.scrollWidth <= el.clientWidth + 1)
   const showRail = async () => {
-    if (one('.alpha2.is-collapsed')) await click('rail', () => label('展开侧栏'))
+    if (one('.alpha2.is-collapsed')) await click('rail', () => one('.alpha2-topbar-left button[aria-label="展开侧栏"]'))
   }
 
   async function run() {
@@ -108,7 +108,16 @@
       expect('imeTitle', !!dialog() && answer())
       field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
       await until('renamed', () => !dialog() && answer() && one('.alpha2-session[aria-label="兰花手记"]'))
-      expect('dark', document.documentElement.dataset.theme === 'dark' && checkWidth())
+      const theme = await until('themeChoice', () => one('.appearance-quick select'))
+      edit(theme, 'dark')
+      await until('dark', () => document.documentElement.dataset.theme === 'dark' && checkWidth())
+      expect('textarea', getComputedStyle(composer()).resize === 'none')
+      const initial = composer().clientHeight
+      edit(composer(), '分行输入\n'.repeat(5))
+      await pause(100)
+      expect('expand', composer().clientHeight > initial)
+      edit(composer(), '')
+      await until('shrink', () => composer().clientHeight === initial)
       await click('narrowActivity', () => one('button.alpha2-activity-pill'))
       const drawer = await until('pane', () => one('.alpha2-drawer'))
       expect('threePanes', checkWidth() && composer().getBoundingClientRect().right <=
@@ -117,23 +126,74 @@
       close.focus()
       close.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       await until('escape', () => !one('.alpha2-drawer') && document.activeElement === one('button.alpha2-activity-pill'))
-      await click('theme', () => label('切换至浅色主题'))
-      expect('light', document.documentElement.dataset.theme === 'light' && checkWidth())
-      await click('dock', () => label('账户与设置'))
-      await click('settings', () => label('设置'))
-      await click('accounts', () => button('Agent 与账户'))
+      edit(theme, 'light')
+      await until('light', () => document.documentElement.dataset.theme === 'light' && checkWidth())
+      edit(theme, 'system')
+      await until('follow', () => document.documentElement.dataset.appearance === 'system')
+      await click('accounts', () => label('Agent 与账户'))
       const panel = await until('cards', () => one('.agent-account'))
-      expect('separate', panel.textContent.includes('主账户（Google）') &&
-        panel.textContent.includes('授权相互独立') && panel.querySelectorAll('article').length === 5)
+      expect('separate', !panel.textContent.includes('主账户（Google）') &&
+        panel.querySelectorAll('article').length === 6 &&
+        panel.textContent.includes('Cursor') && panel.textContent.includes('Grok Build') &&
+        !panel.textContent.includes('Cursor / Grok Build'))
       expect('noRun', ![...panel.querySelectorAll('button')].some(b =>
         !b.disabled && /^(连接|重新连接|登录|使用 Google 登录)/.test(b.textContent.trim())))
       expect('fit', checkWidth() && [...panel.querySelectorAll('article')].every(card =>
         card.scrollWidth <= card.clientWidth + 1))
+      await click('dock', () => label('账户与设置'))
+      await click('identity', () => button('Libravion 主账户', one('#agent-dock-profile-panel')))
+      await until('isolatedLogin', () => one('.identity-page')?.textContent.includes('离线验收模式已禁用登录') &&
+        !one('.identity-page input') && !button('使用 Google 登录'))
+      await click('project', () => one('.alpha2-project-row[title=Cedar]'))
+      await click('context', () => one('.pc-open'))
+      const pc = () => one('.pc-dialog[open]')
+      await click('add', () => button('添加记录', pc()))
+      const text = () => one('.pc-field textarea[aria-label="记录内容"]')
+      edit(text(), '记录迁移目标')
+      await click('save', () => button('保存记录', pc()))
+      await click('revise', () => button('编辑', pc()))
+      edit(text(), '记录迁移进度')
+      await click('save2', () => button('保存修改', pc()))
+      await click('excerpt', () => button('从会话摘录', pc()))
+      const source = await until('source', () => one('.pc-dialog select[aria-label="来源消息"]'))
+      edit(source, '0')
+      edit(one('.pc-dialog select[aria-label="摘录角色"]'), 'human')
+      await click('read', () => button('查看原文', pc()))
+      const raw = await until('original', () => one('.pc-dialog textarea[aria-label="消息原文"]'))
+      expect('safe', raw.value === 'local question' && !pc().textContent.includes('private marker'))
+      edit(one('.pc-dialog textarea[aria-label="摘录内容"]'), 'local question')
+      await click('confirmExcerpt', () => button('确认摘录', pc()))
+      await until('pair', () => all('.pc-row input').length === 2)
+      expect('optIn', !one('.pc-row input:checked') && button('预览交接', pc()).disabled)
+      for (const checkbox of all('.pc-row input')) checkbox.click()
+      await click('summary', () => button('生成交接摘要', pc()))
+      await until('preview', () => one('.pc-preview')?.textContent.includes('记录迁移进度') &&
+        one('.pc-preview').textContent.includes('local question'))
+      await click('accept', () => button('确认保存摘要', pc()))
+      await until('saved', () => all('.pc-row').length === 3 && pc().scrollWidth <= pc().clientWidth + 1)
+      await click('finish', () => label('关闭项目上下文'))
+      await click('resume', () => one('.alpha2-session-row[title="兰花手记"]'))
+      await until('session', answer)
     } else {
       await until('reopened', () => answer() && composer() && one('.alpha2-session[aria-label="兰花手记"]'))
       expect('selected', !!one('.session-branch[aria-label=Cedar] .alpha2-session-row.is-active'))
       expect('clean', !document.body.textContent.includes('private marker') && composer().value === '')
       expect('wide', innerWidth >= 1200 && checkWidth())
+      await click('sessionContext', () => one('.alpha2-session .pc-open'))
+      await until('persisted', () => all('.pc-row').length === 3 && !one('.pc-row input:checked'))
+      const row = all('.pc-row').find(node => one('.pc-dialog') && node.querySelector('.pc-body')?.textContent === '记录迁移进度')
+      await click('history', () => button('历史', row))
+      await until('versions', () => all('.pc-body').length === 2 && one('.pc-dialog').textContent.includes('记录迁移目标'))
+      await click('back', () => label('返回项目记录'))
+      await click('selectOne', () => one('.pc-row input'))
+      await click('newInProject', () => button('在项目中继续', one('.pc-dialog')))
+      await click('reopenContext', () => !one('.alpha2-session') && one('.pc-open'))
+      await until('freshChoice', () => all('.pc-row').length === 3 && !one('.pc-row input:checked') &&
+        button('预览交接', one('.pc-dialog'))?.disabled)
+      expect('noTransfer', !one('.pc-detach'))
+      await click('finish', () => label('关闭项目上下文'))
+      await click('resume', () => one('.alpha2-session-row[title="兰花手记"]'))
+      await until('session', answer)
     }
     return 'OK-' + results.join(',')
   }

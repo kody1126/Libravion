@@ -7,7 +7,7 @@ use std::path::Path;
 /// Highest `PRAGMA user_version` this build can open. The updater manifest
 /// records the same number; rollback is allowed only when the target release
 /// declares it can open the database that is currently on disk.
-pub const WORKSPACE_SCHEMA_VERSION: u32 = 10;
+pub const WORKSPACE_SCHEMA_VERSION: u32 = 11;
 const WORKSPACE_SCHEMA_VERSION_I64: i64 = WORKSPACE_SCHEMA_VERSION as i64;
 
 pub struct Store(pub(crate) Connection);
@@ -111,7 +111,7 @@ impl Store {
             "PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE;",
         )?;
         let version = db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
-        if (1..10).contains(&version) && path != Path::new(":memory:") {
+        if (1..WORKSPACE_SCHEMA_VERSION_I64).contains(&version) && path != Path::new(":memory:") {
             // Backup cannot read from a write transaction. EXCLUSIVE locking
             // mode retains the writer lock while making the verified copy.
             db.execute_batch("COMMIT;")?;
@@ -174,6 +174,11 @@ impl Store {
         if version < 10 {
             db.execute_batch(include_str!("session_lifecycle_v10.sql"))?;
         }
+        if version < 11 {
+            db.execute_batch(include_str!("desktop_client_v11.sql"))?;
+            db.execute_batch(include_str!("project_context_v11.sql"))?;
+        }
+        crate::project_context::initialize(&db)?;
         crate::continuity::startup(&db)?;
         let integrity: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
         let violations: i64 =
@@ -460,6 +465,7 @@ impl Store {
         runtime: Option<&str>,
         request: Option<&str>,
     ) -> Result<i64> {
+        crate::project_context::check_codex_dispatch(&self.0, session, model, text)?;
         let req_effort = valid_effort(requested_effort)?;
         let eff_effort = valid_effort(effective_effort)?;
         self.thread(session)?;

@@ -71,3 +71,43 @@ test('invalid project never calls IPC and old A picker cannot pollute B or a lat
     delete globalThis.__TAURI_INTERNALS__
   }
 })
+
+test('refresh reads registration metadata only, and stale or untrusted details fail closed', async () => {
+  const calls = []
+  const local = { markers: ['merge', 'indexLock'], linked: [
+    { branch: 'feature/docs', detached: null }, { branch: null, detached: 'b'.repeat(40) },
+  ], partial: true }
+  let source = local
+  globalThis.__TAURI_INTERNALS__ = { async invoke(cmd, args) {
+    calls.push([cmd, args])
+    if (!source) throw Error('private marker')
+    return {projectId: 7, canonicalPath: '/example/folder', boundAtMs: 11,
+      git: { state: 'branch', branch: 'main', head:'a'.repeat(40), remote:null, local:source }}
+  } }
+  let r
+  await act(async () => { r = TestRenderer.create(React.createElement(ProjectFolderCard, { projectId: 7 })) })
+  const readAgain = () => act(async () => { buttonByText(r.root, '刷新目录信息').props.onClick() })
+  try {
+    assert.match(textOf(r.root), /合并、索引锁/)
+    assert.match(textOf(r.root), /feature\/docs/)
+    assert.match(textOf(r.root), /未在分支上 · b{12}/)
+    assert.match(textOf(r.root), /列表可能不完整/)
+    for (const invalid of [{...local,markers:['__proto__']},
+      {...local,linked:[{branch:'../../outside',detached:null}]},
+      {...local,linked:Array(33).fill(local.linked[0])}]) {
+      source = invalid
+      await readAgain()
+      assert.doesNotMatch(textOf(r.root), /proto|outside|合并|关联工作树登记|feature\/docs/)
+    }
+    source = null
+    await readAgain()
+    assert.match(textOf(r.root), /未能读取本地文件夹绑定/)
+    assert.doesNotMatch(textOf(r.root), /private marker|main|folder/)
+    source = {...local,markers:[],linked:[],partial:false}
+    await readAgain()
+    assert.match(textOf(r.root), /未发现其他工作树登记/)
+    assert.doesNotMatch(textOf(r.root), /干净|无改动|未修改/)
+    assert.equal(calls.length, 6)
+    for (const call of calls) assert.deepEqual(call,['read_project_folder',{projectId:7}])
+  } finally { await act(async () => r.unmount()) }
+})

@@ -6,6 +6,7 @@
 
 import type { ReactNode } from 'react'
 import { Copy, Cpu, Lock, ShieldCheck, Sliders, Terminal } from 'lucide-react'
+import { AppearanceControl, type Appearance } from './appearance'
 import { AgentBadge } from './AgentPicker'
 import { isAgentSelectable, presentAgentStatus, type AgentCapabilityManifest } from './agentCapability'
 import { isLiveChatAdmitted, type HarnessCapabilityState } from './harness'
@@ -25,6 +26,8 @@ export type SettingsViewProps = {
   macHost?: boolean
   onTabChange: (tab: SettingsTab) => void
   light: boolean
+  appearance?: Appearance | undefined
+  onAppearance?: ((next: Appearance) => void) | undefined
   onToggleTheme: () => void
   manifests: readonly AgentCapabilityManifest[]
   capabilityState: HarnessCapabilityState
@@ -42,6 +45,8 @@ export function SettingsView({
   onTabChange,
   light,
   onToggleTheme,
+  appearance,
+  onAppearance,
   manifests,
   capabilityState,
   previewSnapshot,
@@ -86,11 +91,12 @@ export function SettingsView({
               <div className="alpha2-card-row">
                 <div>
                   <strong>外观主题</strong>
-                  <small>切换 Deep Space Flight Deck 主题的浅色与深色外观。</small>
+                  <small>选择 Deep Space Flight Deck 的显示方式。</small>
                 </div>
+                {appearance && onAppearance ? <AppearanceControl mode={appearance} onChange={onAppearance} /> :
                 <button type="button" className="control-chip" onClick={onToggleTheme}>
                   当前：{light ? '浅色' : '深色'}（点击切换）
-                </button>
+                </button>}
               </div>
               <div className="alpha2-card-row">
                 <div>

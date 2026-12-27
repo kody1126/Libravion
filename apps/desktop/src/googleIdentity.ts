@@ -7,6 +7,9 @@ export type GoogleIdentityView =
   | { status: 'signed_in'; email: string; name?: string | null }
   | { status: 'failed'; reason: Failure }
 
+type ClientChange = { op: 'set'; clientId: string } | { op: 'remove' }
+type ClientReceipt = { editable: boolean; changed: boolean; view: GoogleIdentityView }
+
 export type GoogleIdentityControls = {
   macHost?: boolean
   view: GoogleIdentityView | null
@@ -14,6 +17,7 @@ export type GoogleIdentityControls = {
   note: string
   start: () => void
   clear: () => void
+  configure?: (request: ClientChange) => Promise<boolean>
 }
 
 export const GOOGLE_IDENTITY_FAILURE_COPY: Record<Failure, string> = {
@@ -73,6 +77,34 @@ export function useGoogleIdentity(): GoogleIdentityControls {
       if (seq === generation.current) { working.current = false; setBusy(false) }
     }
   }
-  return { view, busy, note, start: () => { void change('google_identity_start') },
+  // Sharing this lock with sign-in also rejects an old asynchronous status
+  // response that arrives after the user changed the desktop client.
+  const configure = async (request: ClientChange) => {
+    if (working.current || !view ||
+        (request.op === 'set' ? view.status !== 'not_configured' : !['ready', 'failed'].includes(view.status))) return false
+    working.current = true
+    const seq = ++generation.current
+    setBusy(true)
+    setNote('')
+    try {
+      const reply = await invoke<ClientReceipt>('google_client_preferences', { request })
+      if (seq !== generation.current) return false
+      if (!reply || typeof reply.changed !== 'boolean' || !reply.view) throw Error()
+      setView(reply.view)
+      if (!reply.changed) {
+        setNote('已取消，本机配置未更改。')
+        return false
+      }
+      if (reply.view.status !== (request.op === 'set' ? 'ready' : 'not_configured')) throw Error()
+      setNote(request.op === 'set' ? '已保存。需要登录时，请选择「使用 Google 登录」。' : '已移除本机客户端配置。')
+      return true
+    } catch {
+      if (seq === generation.current) setNote('未能确认客户端配置，请核对账户状态后重试。')
+      return false
+    } finally {
+      if (seq === generation.current) { working.current = false; setBusy(false) }
+    }
+  }
+  return { view, busy, note, configure, start: () => { void change('google_identity_start') },
     clear: () => { void change('google_identity_clear') } }
 }

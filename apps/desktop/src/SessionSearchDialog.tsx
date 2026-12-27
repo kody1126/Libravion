@@ -157,7 +157,7 @@ export function SessionSearchDialog({ sessions, projects, onSelectSession, onClo
       </div>
       {hits.length === 0 && (
         <p className="session-search-empty">
-          {sessions.length ? '没有匹配的会话。试试更短的关键词。' : '没有已加载的会话。'}
+          {sessions.length ? '没有匹配的会话。试试更短的关键词。' : '没有已加载的会话。新建会话后，可按标题、项目或 Agent 查找。'}
         </p>
       )}
       <div className="session-search-keys">

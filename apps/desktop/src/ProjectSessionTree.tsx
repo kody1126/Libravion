@@ -11,6 +11,7 @@ type Props = {
   sessions: readonly UnifiedSession[]
   activeKey: string | null
   activeProjectId: number | null
+  highlightProject?: boolean
   onSelectProject: (id: number | null) => void
   onSelectSession: (session: UnifiedSession) => void
   onManage: (session: UnifiedSession) => void
@@ -18,7 +19,7 @@ type Props = {
 
 const dot = { running: 'is-running', needs_human: 'is-warning', idle: 'is-idle', error: 'is-danger' }
 
-export function ProjectSessionTree({ projects, sessions, activeKey, activeProjectId, onSelectProject, onSelectSession, onManage }: Props) {
+export function ProjectSessionTree({ projects, sessions, activeKey, activeProjectId, highlightProject = true, onSelectProject, onSelectSession, onManage }: Props) {
   const id = useId()
   const branches = useMemo(() => sessionBranches(projects, sessions), [projects, sessions])
   const active = sessions.find(item => item.key === activeKey)
@@ -35,7 +36,7 @@ export function ProjectSessionTree({ projects, sessions, activeKey, activeProjec
 
   return branches.map(({ id: projectId, name, rows, available }) => {
     const open = expanded.has(projectId)
-    const current = activeProjectId === projectId
+    const current = highlightProject && activeProjectId === projectId
     const region = id + '-' + String(projectId)
     function choose() {
       setExpanded(prev => new Set(prev).add(projectId))

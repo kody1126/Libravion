@@ -20,6 +20,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod project_context_access;
 mod session_lifecycle;
 use session_lifecycle::Lifecycle;
 
@@ -1212,6 +1213,7 @@ pub struct Host {
     book_path: PathBuf,
     inner: Mutex<Inner>,
     active: Mutex<Option<Active>>,
+    context_grant: Mutex<Option<project_context_access::Grant>>,
     auth_host: Option<crate::agent_auth::Host>,
     no_provider: bool,
     #[cfg(test)]
@@ -1318,6 +1320,7 @@ impl Host {
                 start_attempts: BTreeMap::new(),
             }),
             active: Mutex::new(None),
+            context_grant: Mutex::new(None),
             auth_host: None,
             no_provider: crate::provider_stats::no_provider_mode(),
             #[cfg(test)]
@@ -2850,6 +2853,7 @@ impl Host {
         selection: &ExpectedSelection,
         emit: &mut dyn FnMut(Value),
     ) -> Result<(), String> {
+        self.check_context_dispatch(inner, agent, id, &selection.model, text)?;
         let key = agent.key().to_string();
         if let Some(error) = &inner.store_error {
             return Err(format!("本地 Preview 记录不可用，已保留原文件：{error}"));

@@ -9,6 +9,7 @@ from pathlib import Path
 import platform
 import runpy
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 
@@ -16,15 +17,46 @@ smoke = runpy.run_path(str(Path(__file__).with_name("stage02-macos-smoke.py")))
 replace = smoke["replace_once"]
 run_js = Path(__file__).with_name("macos-settings-ui.js").read_text()
 
+def hide_preferences(crate):
+    # Keep the real settings webview, its origin, IPC policy and callbacks.
+    # Suppress focus/show operations only in this disposable test build.
+    (crate / "src/macos-preferences-ui.js").write_text(
+        Path(__file__).with_name("macos-preferences-ui.js").read_text())
+    prefs = crate / "src/mac_settings.rs"
+    source = prefs.read_text()
+    begin = source.index("        w.unminimize()?")
+    end = source.index("\n    }", begin)
+    source = source[:begin] + '        return w.eval("window.__verifyReuse()");' + source[end:]
+    source = replace(source, ".center()", r'''.center()
+        .visible(false)
+        .focused(false)
+        .incognito(true)
+        .initialization_script(include_str!("macos-preferences-ui.js"))
+        .on_document_title_changed(|window, title| {
+            if let Some(result) = title.strip_prefix("S02PREF-") {
+                if result.len() <= 40 && result.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                    println!("S02_STEP=prefs{result}");
+                    window.app_handle().get_webview_window("main").unwrap()
+                        .eval(format!("window.__prefCheck='{result}'")).unwrap();
+                }
+            }
+        })''')
+    source = replace(source, ".inner_size(704., 536.)",
+                     '''.inner_size(if std::env::var("LAYOUT_WIDTH").as_deref() == Ok("800") {516.} else {704.},
+                                 if std::env::var("LAYOUT_WIDTH").as_deref() == Ok("800") {438.} else {536.})''')
+    start = source.index("        main.unminimize()")
+    end = source.index("\n    }", start)
+    prefs.write_text(source[:start] + '        assert!(!main.is_visible().unwrap());' + source[end:])
+
+
 if __name__ == "__main__":
     if not __debug__ or (platform.system(), platform.machine()) != ("Darwin", "arm64"):
         raise RuntimeError("Use Python with assertions on macOS arm64")
     with tempfile.TemporaryDirectory(prefix="mac-initial-", dir="/private/tmp") as temp:
         root = Path(temp).resolve()
-        home = root / "home"
-        for folder in (home, home / "Library", home / "Library/Application Support", root / "tmp"):
-            folder.mkdir(mode=0o700)
+        (root / "tmp").mkdir(mode=0o700)
         crate = smoke["prepare"](root)
+        hide_preferences(crate)
         entry = crate / "src/main.rs"
         source = entry.read_text()
         begin = source.index("    assert!(provider_stats::no_provider_mode());")
@@ -32,7 +64,7 @@ if __name__ == "__main__":
         preflight = r'''    let round = 2u32;
     let width: u32 = std::env::var("LAYOUT_WIDTH").unwrap().parse().unwrap();
     assert!(matches!(width, 800 | 1024 | 1280));
-    let home = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("home");
+    let home = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join(format!("home-{width}"));
     assert_eq!(std::env::home_dir().unwrap(), home);
     assert!(std::env::var_os("LIBRAVION_DATA_ROOT").is_none());
     assert!(!native::personal_mac_b1_chat_enabled());
@@ -65,6 +97,15 @@ if __name__ == "__main__":
             header = "pub fn " + name + " {"
             source = replace(source, header, header + "\n    std::process::abort();")
         stats.write_text(source)
+        # Even an accidental future test click cannot start a browser or an
+        # interactive platform dialog.
+        for module, name in (("local_resources", "pub(crate) async fn reveal_local_resource("),
+                             ("google_identity", "pub fn google_identity_start("),
+                             ("mac_desktop", "pub(crate) fn request_chat(")):
+            path = crate / f"src/{module}.rs"
+            code = path.read_text()
+            start = code.index("{", code.index(name)) + 1
+            path.write_text(code[:start] + "\n    std::process::abort();" + code[start:])
         driver = crate / "src/stage02-macos-ui.js"
         js = driver.read_text()
         helpers = js[:js.index("  async function run() {")]
@@ -82,23 +123,43 @@ if __name__ == "__main__":
         shutil.copyfile(build / "debug/Stage02OfflineSmoke", binary)
         binary.chmod(0o700)
         for width in (800, 1024, 1280):
+            # Each width must start empty. Chat restoration has its own
+            # three-launch test in stage02-macos-smoke.py.
+            home = root / f"home-{width}"
+            for folder in (home, home / "Library", home / "Library/Application Support"):
+                folder.mkdir(mode=0o700)
+            skill = home / ".agents/skills/libravion-fixture"
+            skill.mkdir(parents=True, mode=0o700)
+            (skill / "SKILL.md").write_text("private marker")
+            mcp = home / ".cursor"
+            mcp.mkdir(mode=0o700)
+            (mcp / "mcp.json").write_text('{"fixture":"private marker"}')
             run_env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "TMPDIR": str(root / "tmp"),
                        "LANG": "en_US.UTF-8", "LAYOUT_WIDTH": str(width),
                        "LIBRAVION_NATIVE_PREVIEW_AUTOSTART": "0"}
             if width == 1024:
                 run_env["LIBRAVION_PERSONAL_MVP_MAC_CHAT_B1"] = "0"
             try:
-                result = subprocess.run([binary], cwd=root, env=run_env, timeout=120, text=True, capture_output=True)
+                result = subprocess.run([binary], cwd=root, env=run_env, timeout=170, text=True, capture_output=True)
             except subprocess.TimeoutExpired as error:
                 steps = [line for line in (error.stdout or b"").splitlines() if line.startswith(b"S02_STEP=")]
                 raise RuntimeError(f"Window {width} timed out at {steps[-1:]}") from None
             reports = [line for line in result.stdout.splitlines() if line.startswith("S02_RESULT=")]
             starts = [json.loads(line.split("=", 1)[1]) for line in result.stdout.splitlines()
                       if line.startswith("S02_STARTS=")]
+            if result.returncode:
+                print([line for line in result.stdout.splitlines() if line.startswith("S02_STEP=")][-8:])
             print("width", width, "exit", result.returncode, *reports, "providerStarts", starts, flush=True)
             assert result.returncode == 0 and len(reports) == 1 and reports[0].startswith(f"S02_RESULT=OK-{width}-")
             assert len(starts) == 1 and len(starts[0]) == 7 and not any(starts[0].values())
             profile = home / "Library/Application Support/com.libravion.desktop.personal"
             assert (profile / ".libravion-personal").is_file() and not (profile / ".codex-b1-opt-in").exists()
             assert not (profile / "providers").exists()
-            print("isolated profile, no consent and no provider directory confirmed")
+            db = profile / "workspace-v1/workspace.sqlite3"
+            with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as conn:
+                assert conn.execute("PRAGMA quick_check").fetchall() == [("ok",)]
+                assert conn.execute("SELECT name FROM projects").fetchall() == [(f"中文工作台 {width}",)]
+                assert conn.execute("SELECT count(*) FROM turns").fetchone() == (0,)
+                assert conn.execute("SELECT count(*) FROM google_desktop_client").fetchone() == (0,)
+            conn.close()
+            print("isolated profile, one local project, zero messages, no consent or provider directory")

@@ -242,3 +242,75 @@
   margin-top: 6px;
   font-size: 12px;
 }
+
+.mac-agent-account .agent-account-toolbar,
+.mac-agent-account .agent-account-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 8px 16px;
+}
+
+.mac-agent-account .agent-account-head {
+  justify-content: space-between;
+}
+
+.mac-agent-account .agent-account-state {
+  color: var(--sub);
+  font-weight: 500;
+  font-size: 12px;
+}
+
+.mac-agent-account .agent-account-state.ready {
+  color: var(--ready);
+}
+
+.mac-agent-account .agent-account-list {
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 274px), 1fr));
+}
+
+.mac-agent-account .mac-agent-card {
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.mac-agent-account .mac-agent-card:first-child {
+  grid-column: 1 / -1;
+}
+
+.mac-agent-account .agent-account-actions button,
+.mac-agent-account .agent-account-more button {
+  min-height: 30px;
+  max-width: 100%;
+  height: auto;
+  line-height: 1.45;
+  white-space: normal;
+}
+
+.mac-agent-account .agent-account-more:empty {
+  display: none;
+}
+
+.mac-package-guide summary {
+  cursor: pointer;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.mac-package-guide p,
+.mac-agent-account .agent-account-notice {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink);
+}
+
+.mac-package-guide p {
+  margin-top: 6px;
+  color: var(--sub);
+}

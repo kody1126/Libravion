@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import darkMark from '../../../docs/assets/brand/libravion-mark-dark.svg'
 import lightMark from '../../../docs/assets/brand/libravion-mark-light.svg'
+import { WorkspaceNavigation } from './WorkbenchEntry'
 import type { UnifiedSession, UnifiedSessionGroup } from './unifiedSession'
 
 export type Alpha2SidebarProps = {
@@ -35,6 +36,8 @@ export type Alpha2SidebarProps = {
   onCreateProject: () => void
   onManage: (session: UnifiedSession) => void
   onArchiveList: () => void
+  activeView?: string | undefined
+  onWorkbench?: (view: 'agents' | 'resources' | 'quota') => void
 }
 
 export function Alpha2Sidebar({
@@ -54,6 +57,8 @@ export function Alpha2Sidebar({
   onCreateProject,
   onManage,
   onArchiveList,
+  activeView,
+  onWorkbench,
 }: Alpha2SidebarProps) {
   return (
     <aside
@@ -97,11 +102,12 @@ export function Alpha2Sidebar({
           >
             <Inbox />
           </button>
+          {onWorkbench && <WorkspaceNavigation active={activeView ?? ''} onOpen={onWorkbench} compact />}
         </div>
       ) : (
         <>
           <div className="alpha2-side-actions">
-            <button type="button" className="primary alpha2-new-session" onClick={onNewSession}>
+            <button type="button" className="primary alpha2-new-session" aria-current={activeView === 'home' ? 'page' : undefined} onClick={onNewSession}>
               <Plus />
               <span>新建会话</span>
               <kbd>{typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) ? '⌘N' : 'Ctrl N'}</kbd>
@@ -119,6 +125,7 @@ export function Alpha2Sidebar({
             </div>
           </div>
 
+          {onWorkbench && <WorkspaceNavigation active={activeView ?? ''} onOpen={onWorkbench} compact={false} />}
           <div className="alpha2-side-scroll">
             <section className="alpha2-side-section">
               <h2 className="alpha2-side-label">
@@ -128,9 +135,9 @@ export function Alpha2Sidebar({
                 </button>
               </h2>
               <ProjectSessionTree projects={projects} sessions={groups.flatMap(group => group.items)}
-                activeKey={activeKey} activeProjectId={activeProjectId}
+                activeKey={activeKey} activeProjectId={activeProjectId} highlightProject={activeView === undefined || activeView === 'project'}
                 onSelectProject={onSelectProject} onSelectSession={onSelectSession} onManage={onManage} />
-              <button type="button" className="control-chip" onClick={onArchiveList}>
+              <button type="button" className="control-chip archive-entry" onClick={onArchiveList}>
                 <Archive size={14} /> 已归档
               </button>
             </section>

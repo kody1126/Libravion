@@ -3,8 +3,9 @@ import { invoke } from '@tauri-apps/api/core'
 import type { MacInspection } from './MacEnvironment'
 
 export function canRequestChat(report: MacInspection['report'], installedAdapter: boolean) {
-  return !!report && !report.offline && report.personal && report.permitted === true &&
-    report.package === 'verified' && !installedAdapter && !(report.enabled && !report.approved)
+  return !!report && report.offline === false && report.personal === true && report.permitted === true &&
+    typeof report.enabled === 'boolean' && typeof report.approved === 'boolean' &&
+    report.package === 'verified' && installedAdapter === false && !(report.enabled && !report.approved)
 }
 
 // AppKit owns the cancel-first dialog. Only the current host may consume a
@@ -49,7 +50,7 @@ export function useMacActivation(
         setNotice('尚未确认当前连接条件。请重新检查。')
         return
       }
-      if (!await current.current()) setNotice('尚未确认连接，请在下方核对 Codex 状态。')
+      if (!await current.current()) setNotice('尚未确认连接，请核对 Codex 状态。')
     } catch (error) {
       setUnconfirmed(!['busy', 'package', 'restricted', 'profile'].includes(String(error)))
       setNotice(error === 'busy' ? '仍有任务或连接正在处理，请稍后再试。'
@@ -78,10 +79,10 @@ export function MacConnectionPrompt({ local, activation, reason }: {
   const message = activation.pending ? '请在系统对话框中确认。确认后会尝试连接 Codex。'
     : report === undefined ? '正在检查这台 Mac 上的 Codex…'
     : report === null ? '未能核对本机环境，请在设置中重新检查。'
-    : !report.permitted ? '本次启动已限制 Codex 连接，仍可编辑草稿。'
+    : !report.permitted ? '本次运行限制了 Codex 连接，仍可浏览本地项目与历史。'
     : report.package === 'missing' ? '需要安装随附的 Codex 0.179.0 独立包。'
     : report.package === 'rejected' ? 'Codex 独立包校验失败，已阻止连接。'
-    : activation.available ? activation.blocker || '已核验 Codex 0.179.0。使用独立登录，不会自动发送消息。'
+    : activation.available ? activation.blocker || '已核验 Codex 0.179.0。连接后可单独登录。'
     : reason
   if (!message) return null
   return (
@@ -93,7 +94,7 @@ export function MacConnectionPrompt({ local, activation, reason }: {
           window.dispatchEvent(new Event('libravion:open-agent-settings'))
           if (activation.available && !activation.disabled) void activation.enable()
         }}>
-        {activation.available && !activation.disabled ? '连接 Codex' : 'Agent 与账户'}
+        {activation.available && !activation.disabled ? '连接 Codex' : '查看连接选项'}
       </button>
     </div>
   )
