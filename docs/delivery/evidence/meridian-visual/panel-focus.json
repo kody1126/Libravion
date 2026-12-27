@@ -170,5 +170,27 @@
   "The picker was measured on a dev-only page that mounts the real component on the offline fixture manifests, not inside the whole shell: the session view locks the agent and the home view of the harness has no connected agent. The component contract is measured; the whole-shell variant is still to be pressed by a person.",
   "面板打开时会出现焦点环：视觉矩阵里没有「面板打开」这个状态，所以像素没动；真实应用里打开面板会看到焦点环（这是想要的）。"
  ],
- "measurementOrder": "open -> one Tab -> one ArrowDown -> Escape -> the walk that counts the presses it takes to reach the panel"
+ "measurementOrder": "open -> one Tab -> one ArrowDown -> Escape -> the walk that counts the presses it takes to reach the panel",
+ "closeEvents": {
+  "purpose": "The agent dock closes its panel on window events (open-search, open-quota, new-session). With the focus inside the panel, the close must not take the focus away from the surface that just opened.",
+  "engine": "Chromium headless (the session page, the real shell)",
+  "measured": [
+   {
+    "event": "libravion:open-search",
+    "panelClosed": true,
+    "focusAfter": "the search input (搜索会话)"
+   },
+   {
+    "event": "libravion:open-quota",
+    "panelClosed": true,
+    "focusAfter": "the quota dialog button (Codex)"
+   },
+   {
+    "event": "libravion:new-session",
+    "panelClosed": true,
+    "focusAfter": "the body (the new session view takes no focus)"
+   }
+  ],
+  "rule": "The focus goes back to the opener only when it was still inside the panel. When the panel is unmounted the browser drops the focus to the body, so the rule finds nothing to hand back and the surface that just opened keeps the focus."
+ }
 }

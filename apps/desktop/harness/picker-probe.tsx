@@ -59,6 +59,15 @@ function Probe() {
   )
 }
 
+// A page that fails while it renders has to say so, or a probe waits for
+// a page that never mounts.
+window.addEventListener('error', event => {
+  document.documentElement.dataset.harnessError = String(event.message || event.error || 'error')
+})
+window.addEventListener('unhandledrejection', event => {
+  document.documentElement.dataset.harnessError = String(event.reason || 'rejection')
+})
+
 try {
   createRoot(document.getElementById('root')!).render(<Probe />)
 } catch (error) {
