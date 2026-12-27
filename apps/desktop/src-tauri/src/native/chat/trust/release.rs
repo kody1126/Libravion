@@ -33,7 +33,7 @@ fn standalone(home: &Path, version: &str) -> PathBuf {
         .join(format!("{version}-aarch64-apple-darwin"))
 }
 
-fn home() -> Option<&'static Path> {
+pub(super) fn home() -> Option<&'static Path> {
     let parent = crate::mac_desktop::root()?.parent()?;
     if !parent.ends_with("Library/Application Support") {
         return None;
@@ -236,8 +236,19 @@ mod tests {
     #[test]
     #[ignore = "explicit offline inspection of the public system dependency only"]
     fn installed_public_package_and_helpers_pass_without_launch() -> Result<()> {
-        let (exe, _, _) = inspect(Path::new(INSTALL))?;
-        assert_eq!(exe, Path::new(INSTALL).join(EXPECTED_MAIN_REL_PATH));
+        use crate::store::Store;
+        let program = Path::new(INSTALL).join(EXPECTED_MAIN_REL_PATH);
+        let choice = binding::Selection::select(&program)?;
+        let scratch = tempfile::tempdir()?;
+        let path = scratch.path().join("workspace.sqlite3");
+        {
+            let store = Store::open(&path)?;
+            choice.save(&store.0)?;
+        }
+        let reopened = Store::open(&path)?;
+        let restored = binding::Selection::restore(&reopened.0);
+        assert_eq!(choice, restored);
+        assert_eq!(restored.inspect()?.0, program);
         Ok(())
     }
 }

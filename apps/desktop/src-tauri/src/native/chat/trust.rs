@@ -1,5 +1,6 @@
 pub(crate) mod release;
 pub(crate) mod binding;
+mod home_acl;
 use crate::Result;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -155,6 +156,14 @@ fn checked(path: &Path) -> Result<File> {
 // snapshot and the open. It is empty in production; a test uses it to drive
 // the timing decision deterministically instead of by a race.
 fn checked_with<F: FnMut() + ?Sized>(path: &Path, between: &mut F) -> Result<File> {
+    checked_entry(path, None, between)
+}
+
+fn checked_entry<F: FnMut() + ?Sized>(
+    path: &Path,
+    standalone_home: Option<&Path>,
+    between: &mut F,
+) -> Result<File> {
     let before = path.symlink_metadata()?;
     between();
     if !(before.is_dir() || before.is_file()) {
@@ -165,8 +174,8 @@ fn checked_with<F: FnMut() + ?Sized>(path: &Path, between: &mut F) -> Result<Fil
         .custom_flags(0x20000000 | 4)
         .open(path)?; // O_NOFOLLOW_ANY | O_NONBLOCK
     let m = f.metadata()?;
-    // SAFETY: borrowed descriptor is live. Reject all extended ACLs, even
-    // restrictive ones. ENOENT is Darwin's absent ACL on an open file.
+    // SAFETY: borrowed descriptor is live. ENOENT means no ACL on Darwin.
+    // Package files, private data and system installations require absent ACLs.
     unsafe {
         let uid = getuid();
         if uid == 0
@@ -180,10 +189,14 @@ fn checked_with<F: FnMut() + ?Sized>(path: &Path, between: &mut F) -> Result<Fil
         }
         let acl = acl_get_fd_np(f.as_raw_fd(), 0x100);
         if !acl.is_null() {
+            let protected_home = home_acl::home_delete_protection(
+                acl, path, standalone_home, m.is_dir() && m.uid() == uid,
+            );
             acl_free(acl);
-            return Err("存在未批准的 ACL".into());
-        }
-        if io::Error::last_os_error().raw_os_error() != Some(2) {
+            if !protected_home {
+                return Err("存在未批准的 ACL".into());
+            }
+        } else if io::Error::last_os_error().raw_os_error() != Some(2) {
             return Err("ACL 未确认".into());
         }
         let mut volume: Volume = std::mem::zeroed();
@@ -435,10 +448,12 @@ fn verify_codesign(exe: &Path) -> (bool, bool) {
 // Only reviewed release roots can be inspected for production. No PATH
 // search, project discovery, shell shim or desktop-embedded binary.
 pub fn inspect(root: &Path) -> Result<(PathBuf, String, DeviceAudit)> {
-    let policy = release::policy(root).map(|(profile, _)| profile);
-    if policy.is_some() {
+    let source = release::policy(root);
+    let policy = source.map(|(profile, _)| profile);
+    if let Some((_, standalone)) = source {
+        let home = if standalone { release::home() } else { None };
         for dir in root.ancestors().skip(1) {
-            checked(dir)?;
+            checked_entry(dir, home, &mut || {})?;
         }
     } else if !cfg!(any(test, b1_ui_fixture)) || !root.starts_with("/private/tmp") {
         return Err("不支持此来源".into());
