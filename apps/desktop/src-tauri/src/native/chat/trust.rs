@@ -3,8 +3,9 @@ pub(crate) mod binding;
 use crate::Result;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
+use std::collections::BTreeSet;
 use std::{
-    collections::BTreeSet,
     ffi::{c_ulong, c_void},
     fs::{self, File, Metadata, OpenOptions},
     io::{self, Read},
@@ -409,6 +410,7 @@ fn canonical_package_digest(root: &Path, files: &[Value]) -> Result<String> {
     Ok(hex(&Sha256::digest(hashes.as_bytes())))
 }
 
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 fn verify_codesign(exe: &Path) -> (bool, bool) {
     let requirement = format!(
         "anchor apple generic and identifier \"codex\" and certificate leaf[subject.OU] = \"{EXPECTED_TEAM_ID}\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
@@ -493,6 +495,7 @@ pub fn hex(bytes: &[u8]) -> String {
 // Discovery is deliberately separate from eligibility. No code in a
 // discovered installation is run. Only the standalone official candidate root
 // is inspected; Desktop-embedded ChatGPT.app CLIs are never auto-admitted.
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 pub(super) fn installations() -> Vec<Value> {
     let root = PathBuf::from(INSTALL);
     let exe = root.join(EXPECTED_MAIN_REL_PATH);
@@ -555,6 +558,7 @@ pub(super) fn installations() -> Vec<Value> {
 // The recorded identity of an admitted runtime. A policy-3 pin carries the
 // persistent volume anchor in identity slot 0, so the same runtime keeps the
 // same pin across a reboot.
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum PinMatch {
     Identical,
@@ -566,6 +570,7 @@ pub(super) enum PinMatch {
 
 // The frozen key set of a decision pin. The audit data of the device is not
 // part of it, so the serialized pin never changes with the device number.
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 const PIN_KEYS: [&str; 9] = [
     "archiveSha256",
     "arch",
@@ -578,6 +583,7 @@ const PIN_KEYS: [&str; 9] = [
     "version",
 ];
 
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 fn pin_object(pin: &str) -> Result<serde_json::Map<String, Value>> {
     let mut deserializer = serde_json::Deserializer::from_str(pin);
     let parsed: StrictObject = serde::Deserialize::deserialize(&mut deserializer)
@@ -611,6 +617,7 @@ fn pin_object(pin: &str) -> Result<serde_json::Map<String, Value>> {
 // The shape of a decision pin. A stored policy-2 pin and a current policy-3
 // pin share the same nine keys, the same row shape and the same identity
 // layout; only the value of identity slot 0 differs between them.
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 fn validate_pin_shape(object: &serde_json::Map<String, Value>) -> Result<()> {
     for key in [
         "provider",
@@ -667,12 +674,14 @@ fn validate_pin_shape(object: &serde_json::Map<String, Value>) -> Result<()> {
 // collapse a repeated key before the key set could be checked, so the reader
 // remembers every decoded key it has seen. Keys that decode to the same
 // string are the same key, including the escaped spellings of a key.
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 struct StrictObject {
     object: serde_json::Map<String, Value>,
     repeated_key: bool,
     nested_object: bool,
 }
 
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 impl<'de> serde::Deserialize<'de> for StrictObject {
     fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
     where
@@ -718,11 +727,13 @@ impl<'de> serde::Deserialize<'de> for StrictObject {
 // A pin value is a string, a number, a boolean, null or an array of those.
 // A nested object is read but refused afterwards, so the document stays
 // complete while the pin itself never carries an object of its own.
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 struct StrictValue {
     value: Value,
     nested_object: bool,
 }
 
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 impl<'de> serde::Deserialize<'de> for StrictValue {
     fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
     where
@@ -858,6 +869,7 @@ impl<'de> serde::Deserialize<'de> for StrictValue {
 // Compares a stored pin with the freshly verified one. Only two relations
 // are acceptable: an identical policy-3 pin, or a policy-2 pin that differs
 // from the current policy-3 pin in identity slot 0 alone.
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 pub(super) fn compare_pins(stored: &str, current: &str) -> Result<PinMatch> {
     let s = pin_object(stored)?;
     let c = pin_object(current)?;
@@ -883,6 +895,7 @@ pub(super) fn compare_pins(stored: &str, current: &str) -> Result<PinMatch> {
 // A stored policy-2 pin carries the device number of its own boot in
 // identity slot 0. Every other field has to be bit-identical before the
 // historical pin is accepted for a recovery.
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 fn compare_legacy_pins(
     stored: &serde_json::Map<String, Value>,
     current: &serde_json::Map<String, Value>,

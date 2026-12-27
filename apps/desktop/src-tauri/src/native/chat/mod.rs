@@ -1,6 +1,8 @@
 //! A chat-only lease. No tree-exit token is produced or consumed here.
 use super::*;
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 use ledger::Ledger;
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 use rusqlite::params;
 use std::{ffi::c_void, os::unix::process::CommandExt, sync::atomic::Ordering};
 #[cfg(all(b1_ui_fixture, not(debug_assertions)))]
@@ -28,10 +30,13 @@ pub(crate) mod tier1a_codex;
 pub(crate) mod b4_probe;
 #[cfg(test)]
 mod b4_probe_matrix_tests;
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 mod decision;
 mod home;
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 mod ledger;
 pub(crate) mod policy;
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 pub(crate) mod product;
 #[cfg(test)] mod lifecycle;
 #[cfg(test)] mod containment;
@@ -319,7 +324,9 @@ impl Server {
     }
 }
 
-pub(super) use trust::{EXPECTED_MAIN_REL_PATH, INSTALL};
+#[cfg(test)]
+pub(super) use trust::EXPECTED_MAIN_REL_PATH;
+pub(super) use trust::INSTALL;
 
 pub(super) fn inspect_official_b1() -> Result<(PathBuf, String)> {
     crate::mac_desktop::selection().inspect()
@@ -345,7 +352,7 @@ pub(super) fn launch_official_b1(
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir))
     {
-        return Err("B1 专属运行目录必须为无 .. 的绝对路径".into());
+        return Err("Codex 工作目录无效，请核对本机数据目录。".into());
     }
     use std::os::unix::fs::DirBuilderExt;
     match std::fs::DirBuilder::new().mode(0o700).create(base) {
@@ -381,7 +388,7 @@ pub(super) fn launch_official_b1(
 impl Registry {
     pub(crate) fn check_b1_cwd(&self) -> Result<()> {
         let chat = self.connection.as_ref().and_then(|s| s.chat.as_ref())
-            .ok_or("未连接隔离聊天运行时")?;
+            .ok_or("尚未连接 Codex，请先在「Agent 与账户」中连接。")?;
         let cwd = chat.cwd.as_deref().ok_or("缺少受控工作目录")?;
         let base = chat.codex_home.as_deref().and_then(Path::parent).ok_or("缺少专属目录")?;
         let runtime = base.join(format!("runtime-{}", chat.generation));
@@ -426,8 +433,9 @@ impl Server {
     }
 }
 
-// Production cannot construct a reviewed launch until the publisher, package,
-// effective no-tools policy and exclusive provider home have all been proven.
+// The historical lease owner and diagnostic UI have no production entry.
+// The real desktop owns one registry and one workspace ledger.
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 enum Profile {
     Official,
     #[cfg(any(test, b1_ui_fixture))]
@@ -437,6 +445,7 @@ enum Profile {
         mode: &'static str,
     },
 }
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 impl Profile {
     // Explicit positive review of the fixed peer's no-helper branches.
     // Unknown or independent helpers need separate exit evidence. Empty
@@ -538,6 +547,7 @@ impl Profile {
     }
 }
 
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 struct Owner {
     ledger: Ledger,
     profile: Profile,
@@ -552,6 +562,7 @@ struct Owner {
     session: Option<i64>,
 }
 
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 impl Owner {
     fn open(base: &Path, profile: Profile) -> Result<Self> {
         let ledger = Ledger::open(base)?;
@@ -770,6 +781,7 @@ impl Owner {
         Err("聊天运行资源未确认退出".into())
     }
 }
+#[cfg(any(test, b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe))]
 impl Drop for Owner {
     fn drop(&mut self) {
         let _ = self.close();

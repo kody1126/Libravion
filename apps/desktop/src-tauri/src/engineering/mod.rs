@@ -297,13 +297,13 @@ impl Workbench {
                     let db = core.db()?;
                     // Pin before reserving. A path rejected by the OS never
                     // creates an unresolvable, unsent ledger entry.
-                    let folder = db
+                    let _folder = db
                         .project_folder(project)?
                         .filter(|f| f.bound_at_ms == bound)
                         .ok_or("项目目录绑定已改变")?;
                     #[cfg(windows)]
                     let pins = crate::harness::policy::workspace_guard::pin_root(Path::new(
-                        &folder.canonical_path,
+                        &_folder.canonical_path,
                     ))?;
                     #[cfg(not(windows))]
                     let pins = ();

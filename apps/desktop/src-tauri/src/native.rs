@@ -1,7 +1,7 @@
 use crate::{events::Events, Result};
 #[cfg(target_os = "macos")]
 pub(crate) mod chat;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", any(test, b4_tier1a_probe)))]
 pub(crate) mod darwin_session;
 #[cfg(all(target_os = "macos", any(test, b4_tier1a_probe)))]
 pub(crate) mod tier1a_runtime;
@@ -176,11 +176,11 @@ impl Registry {
         {
             if !personal_mac_b1_chat_enabled() {
                 events.emit("connection.failed");
-                return Err("macOS B1 聊天未显式启用".into());
+                return Err("请先在「Agent 与账户」中确认连接 Codex。".into());
             }
             if self.codex.is_none() || self.mac_pin.is_none() {
                 events.emit("connection.failed");
-                return Err("未通过官方固定包签名与哈希核验，禁止连接".into());
+                return Err("Codex 的安装位置、签名或文件校验未通过。请重新选择受支持的官方版本。".into());
             }
             let expected_pin = self.mac_pin.clone().unwrap();
             let b1_base = if dir.file_name().is_some_and(|n| n == "runtime")
@@ -709,7 +709,7 @@ pub fn access_status() -> AccessStatus {
             warning: Some(if crate::provider_stats::no_provider_mode() {
                 "离线模式已禁用连接。"
             } else {
-                "隔离聊天未启用，请从「Agent 与账户」检查这台 Mac 的连接设置。"
+                "请前往「Agent 与账户」，检查这台 Mac 的 Codex 连接。"
             }.into()),
             blocked: true,
         };
