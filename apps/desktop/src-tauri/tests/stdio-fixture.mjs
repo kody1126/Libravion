@@ -204,6 +204,10 @@ for await (const line of createInterface({ input: process.stdin })) {
           : { data: modelsPage1, nextCursor: 'page2' },
       )
       break
+    case 'fixture/billingCounts':
+      assert.ok(mode.startsWith('billing-'))
+      respond({ accounts, resources, created, turnsSent })
+      break
     case 'account/read':
       accounts++
       if (mode === 'b1-signed-out') {
@@ -227,11 +231,39 @@ for await (const line of createInterface({ input: process.stdin })) {
           },
         })
       } else {
-        respond({ account: { type: mode==='logout' && accounts>1 ? 'apiKey' : 'chatgpt' } })
+        respond({
+          account: { type: mode==='logout' && accounts>1 ? 'apiKey' : 'chatgpt' },
+          requiresOpenaiAuth: true,
+          userId: mode === 'billing-unbound' ? null : 'member-fixture',
+          workspaceRouting: ['billing-no-workspace', 'billing-unbound'].includes(mode) ? null :
+            { chatgptAccountId: 'workspace-fixture', backendOrigin: 'https://chatgpt.com' },
+        })
       }
       break
     case 'account/rateLimits/read':
       resources++
+      if (mode.startsWith('billing-')) {
+        assert.deepEqual(params, { supportsLunaReserve: false, excludeResetCreditDetails: true })
+        const overrides = {
+          'billing-top': { spendControlReached: true },
+          'billing-main': { rateLimits: { spendControlReached: true } },
+          'billing-hidden': { rateLimitsByLimitId: { a: {}, other: { spendControlReached: true } } },
+          'billing-bad-cap': { rateLimitsByLimitId: { other: { spendControlReached: 'false' } } },
+          'billing-bad-bucket': { rateLimitsByLimitId: { other: null } },
+          'billing-bad-map': { rateLimitsByLimitId: [] },
+          'billing-foreign': { accountId: 'member-fixture' },
+          'billing-bad-id': { accountId: 7 },
+          'billing-not-true': { ordinaryUsageAllowed: 'true' },
+          'billing-updated': {},
+          'billing-no-workspace': {},
+          'billing-allow': { rateLimitsByLimitId: { a: { spendControlReached: false } } },
+        }
+        assert.ok(Object.hasOwn(overrides, mode))
+        if (mode === 'billing-updated') emit({ method: 'account/updated', params: {} })
+        respond({ ordinaryUsageAllowed: true, accountId: 'workspace-fixture',
+          rateLimits: { spendControlReached: false }, ...overrides[mode] })
+        break
+      }
       if (macChat) {
         assert.equal(params.supportsLunaReserve, false)
         assert.equal(params.excludeResetCreditDetails, true)

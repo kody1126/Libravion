@@ -1286,12 +1286,28 @@ impl Server {
         }
         Err("模型分页超限".into())
     }
-    fn check_account(&mut self) -> Result<()> {
+    fn check_account(&mut self) -> Result<Value> {
         let account = self.call("account/read", json!({"refreshToken":false}))?;
         if account["account"]["type"] != "chatgpt" {
             return Err("仅允许使用现有 ChatGPT 登录".into());
         }
         self.events.emit("account.checked");
+        Ok(account)
+    }
+    fn verify_subscription(&mut self) -> Result<()> {
+        self.require_current_account()?;
+        let account = self.check_account()?;
+        self.require_current_account()?;
+        if !crate::agent_account::valid_subscription(&account) {
+            return Err("无法核验当前订阅账户，未发送".into());
+        }
+        let limits = self.call("account/rateLimits/read", json!({
+            "supportsLunaReserve": false, "excludeResetCreditDetails": true,
+        }))?;
+        self.require_current_account()?;
+        crate::agent_account::require_subscription_quota(
+            &limits, account["workspaceRouting"]["chatgptAccountId"].as_str(),
+        )?;
         Ok(())
     }
     /// Account, billing source and quota for the Agent & Account Center. Only
@@ -1356,20 +1372,9 @@ impl Server {
             let loaded_tid = previous.filter(|tid| self.loaded.contains_key(*tid));
             self.verify_chat_account_and_billing(loaded_tid)?;
             self.events.emit("account.checked");
-        } else {
-            self.check_account()?;
-            let limits = self.call("account/rateLimits/read", json!({}))?;
-            if limits["ordinaryUsageAllowed"] != true {
-                return Err("未确认可用订阅额度，未发送".into());
-            }
         }
-        #[cfg(not(target_os = "macos"))]
-        {
-            self.check_account()?;
-            let limits = self.call("account/rateLimits/read", json!({}))?;
-            if limits["ordinaryUsageAllowed"] != true {
-                return Err("未确认可用订阅额度，未发送".into());
-            }
+        if !is_mac_chat {
+            self.verify_subscription()?;
         }
         self.require_current_account()?;
         self.events.emit("resource.checked");
@@ -2438,6 +2443,35 @@ mod tests {
         assert!(err.to_string().contains("模型目录已更新"));
         assert!(reg.connection.is_some());
         assert!(reg.connection(2).is_ok());
+        Ok(())
+    }
+
+    // This is the App Server path used on Windows. Exercise it on macOS
+    // too, without using the separately gated macOS chat runtime.
+    #[test]
+    fn subscription_gate_refuses_conflicting_receipts_before_a_turn() -> Result<()> {
+        for mode in [
+            "billing-top", "billing-main", "billing-hidden", "billing-bad-cap",
+            "billing-bad-bucket", "billing-bad-map", "billing-foreign", "billing-bad-id",
+            "billing-no-workspace", "billing-unbound", "billing-not-true", "billing-updated",
+            "billing-allow",
+        ] {
+            let mut server = fixture(mode)?;
+            let result = server.prepare(None, "a", Some("low")).and_then(|p| {
+                server.submit(&p.thread_id, "a", Some("low"), "fixture", "hi", |_| Ok(()))
+            });
+            let counts = server.call("fixture/billingCounts", json!({}))?;
+            let allowed = mode == "billing-allow";
+            assert_eq!(counts, json!({
+                "accounts": 1, "resources": u8::from(mode != "billing-unbound"),
+                "created": u8::from(allowed), "turnsSent": u8::from(allowed),
+            }), "{mode}");
+            if allowed {
+                assert_eq!(result?.1, "hello");
+            } else {
+                assert!(result.is_err(), "{mode}");
+            }
+        }
         Ok(())
     }
 
