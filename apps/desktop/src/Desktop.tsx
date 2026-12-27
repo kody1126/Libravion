@@ -2309,6 +2309,17 @@ export function Desktop() {
   const agentAccountPanel = (
     <AgentAccountCenter
       {...(macHost ? { loginRefresh } : {})}
+      onCliBound={() => {
+        // Binding can retire saved consent. A renderer must not initiate
+        // a connection or keep offering the former adapter in the meantime.
+        autoConnectAttempted.current = true
+        autoReconnectUsed.current = true
+        invalidateCodexAccount()
+        setAdapter({ macHost: true, macB1Chat: false, blocked: true, executable: null, warning: null })
+        void invoke<Adapter>('adapter').then(next => {
+          if (next.macHost === true) setAdapter(next)
+        }).catch(() => setError('请重新检查连接设置。'))
+      }}
       macEnvironment={macLocal}
       macActivation={macActivation}
       macHost={macHost}

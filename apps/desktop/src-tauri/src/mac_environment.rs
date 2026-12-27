@@ -379,8 +379,8 @@ fn system_proxy() -> Option<bool> {
     Some(false)
 }
 
-/// The path stays on the native side and is never saved as a launch override.
-/// Even a matching result only makes the existing consent flow available.
+/// A reviewed path stays native. Binding it never grants permission to
+/// launch. Other agents get only a local file compatibility check.
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum CliCheck {
@@ -389,6 +389,7 @@ pub(crate) enum CliCheck {
     Unsafe,
     Unverified,
     Rejected,
+    Arm64,
     Verified,
 }
 
@@ -418,7 +419,15 @@ fn inspect_choice(
     if !agent.commands().contains(&name) {
         return CliCheck::WrongName;
     }
-    if agent != LocalAgent::Codex || path != package.join("bin/codex") {
+    if agent != LocalAgent::Codex {
+        let mut header = [0;16];
+        return if open_regular(path, 512 * 1024 * 1024)
+            .is_some_and(|mut f| f.read_exact(&mut header).is_ok()) &&
+                header[..8] == [0xcf, 0xfa, 0xed, 0xfe, 12, 0, 0, 1] && header[12..] == [2,0,0,0] {
+            CliCheck::Arm64
+        } else { CliCheck::Unverified };
+    }
+    if path.as_os_str() != package.join("bin/codex").as_os_str() {
         return CliCheck::Unverified;
     }
     if inspect().as_deref() != Some(path) {
@@ -439,11 +448,15 @@ fn choose_file(agent: LocalAgent) -> crate::Ipc<Option<PathBuf>> {
     panel.setResolvesAliases(false);
     panel.setCanDownloadUbiquitousContents(false);
     panel.setMessage(Some(&NSString::from_str(&format!(
-        "选择本机的 {} 可执行文件。仅检查来源，不会运行所选文件。",
-        agent.commands().join(" 或 ")
+        "选择本机的 {} 可执行文件。{}不会运行所选文件。",
+        agent.commands().join(" 或 "),
+        if agent == LocalAgent::Codex {
+            "核验通过后保存此选择。更改选择将关闭原有自动连接。"
+        } else { "仅检查文件类型，无法启用连接。" }
     ))));
     if agent == LocalAgent::Codex {
-        let root = Path::new(crate::native::mac_package_root()).join("bin");
+        let root = crate::native::chat::standalone_bin()
+            .unwrap_or_else(|| Path::new(crate::native::mac_package_root()).join("bin"));
         if root.is_dir() {
             let url = NSURL::fileURLWithPath(&NSString::from_str(&root.to_string_lossy()));
             panel.setDirectoryURL(Some(&url));
@@ -490,16 +503,18 @@ pub(crate) async fn choose_local_cli(
             return Ok(CliCheck::Cancelled);
         };
         allowed()?;
-        Ok(inspect_choice(
-            agent,
-            &path,
-            Path::new(crate::native::mac_package_root()),
-            || {
-                crate::native::inspect_mac_package()
-                    .ok()
-                    .map(|(verified, _)| verified)
-            },
-        ))
+        let root = crate::native::chat::approved_root(&path);
+        let mut selected = None;
+        let check = inspect_choice(agent, &path, root.unwrap_or(Path::new("")), || {
+            let choice = crate::native::chat::Selection::select(&path).ok()?;
+            selected = Some(choice);
+            Some(path.clone())
+        });
+        if check == CliCheck::Verified {
+            allowed()?;
+            crate::mac_desktop::bind_choice(&core, selected.ok_or("package")?)?;
+        }
+        Ok(check)
     })
     .await
     .map_err(|_| "picker")?
@@ -511,7 +526,8 @@ pub(crate) fn snapshot() -> Value {
     if blocked {
         return json!({"offline":true,"personal":personal});
     }
-    let package = if !Path::new(crate::native::mac_package_root()).exists() {
+    let selected = !crate::mac_desktop::selection().is_default();
+    let package = if !selected && !Path::new(crate::native::mac_package_root()).exists() {
         "missing"
     } else if crate::native::inspect_mac_package().is_ok() {
         "verified"
@@ -536,6 +552,7 @@ pub(crate) fn snapshot() -> Value {
     }
     json!({"offline":false,"personal":personal,"package":package,
         "installerBound":personal && installer_pin().is_some(),
+        "selected":selected, "standalone":crate::native::chat::standalone_bin().is_some(),
         "enabled":crate::native::personal_mac_b1_chat_enabled(),
         "permitted":crate::mac_desktop::permits_chat(),
         "approved":crate::mac_desktop::next_launch(),"tools":tools})

@@ -212,3 +212,17 @@ test('the installer shortcut is limited to a bound package, no webview path and 
   assert.equal(root().findAllByProps({ id: 'agent-account-installer-codex' }).length, 0)
   assert.equal(calls.at(-1), 'desktop_environment')
 })
+test('a verified personal selection replaces the installer shortcut and never triggers login', async () => {
+  let changed = 0
+  answer = () => ({ ...fixture(), package: 'missing', installerBound: true, standalone: true })
+  await update({ onCliBound: () => { changed++ } })
+  assert.equal(root().findAllByProps({ id: 'agent-account-installer-codex' }).length, 0)
+  assert.match(textOf(root()), /bin\/codex/)
+  choice = () => 'verified'
+  answer = () => ({ ...fixture(), selected: true })
+  await act(async () => root().findByProps({ id: 'agent-account-select-codex' }).props.onClick())
+  assert.equal(changed, 1)
+  await act(async () => buttonByText(root(), '更多操作').props.onClick())
+  assert.match(textOf(root()), /已绑定独立版/)
+  assert.deepEqual(calls, ['desktop_environment', 'choose_local_cli', 'desktop_environment'])
+})

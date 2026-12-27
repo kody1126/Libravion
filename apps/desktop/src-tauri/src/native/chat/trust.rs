@@ -1,3 +1,5 @@
+pub(crate) mod release;
+pub(crate) mod binding;
 use crate::Result;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -288,6 +290,12 @@ fn manifest(
             .collect::<io::Result<Vec<_>>>()?;
         paths.sort();
         for p in paths {
+            if depth == 0 && p.file_name().is_some_and(|name| name == "codex")
+                && release::policy(path).is_some_and(|(_, standalone)| standalone)
+            {
+                release::installer_alias(&p)?;
+                continue;
+            }
             manifest(&p, exe, out, depth + 1, ctx)?
         }
     } else {
@@ -422,11 +430,11 @@ fn verify_codesign(exe: &Path) -> (bool, bool) {
     (team_ok, leaf_ok)
 }
 
-// Only the fixed standalone official package root is discoverable in production.
-// No PATH, npm, shell, environment override, project, or Desktop embedded CLI.
+// Only reviewed release roots can be inspected for production. No PATH
+// search, project discovery, shell shim or desktop-embedded binary.
 pub fn inspect(root: &Path) -> Result<(PathBuf, String, DeviceAudit)> {
-    let is_official = root == Path::new(INSTALL);
-    if is_official {
+    let policy = release::policy(root).map(|(profile, _)| profile);
+    if policy.is_some() {
         for dir in root.ancestors().skip(1) {
             checked(dir)?;
         }
@@ -444,25 +452,24 @@ pub fn inspect(root: &Path) -> Result<(PathBuf, String, DeviceAudit)> {
         audit: DeviceAudit::default(),
     };
     manifest(root, &exe, &mut files, 0, &mut ctx)?;
-    if is_official {
-        let meta: Value = serde_json::from_reader(checked(&root.join("codex-package.json"))?)?;
-        if meta["version"].as_str() != Some(EXPECTED_VERSION) {
-            return Err("codex-package.json 版本与固定版本不符".into());
+    if let Some(reviewed) = policy {
+        let package = checked(&root.join("codex-package.json"))?;
+        if package.metadata()?.len() > 16 * 1024 { return Err("组件布局超限".into()); }
+        let meta: Value = serde_json::from_reader(package)?;
+        reviewed.layout(&meta)?;
+        let binary = files.iter().find(|row| row[0] == json!(exe)).ok_or("缺少主程序")?;
+        if binary[2].as_str() != Some(reviewed.program)
+            || canonical_package_digest(root, &files)? != reviewed.manifest
+        {
+            return Err("程序或发行清单与已审核版本不符".into());
         }
-        let binary = files
-            .iter()
-            .find(|row| row[0] == json!(exe))
-            .ok_or("缺少主程序")?;
-        if binary[2].as_str() != Some(EXPECTED_MAIN_SHA256) {
-            return Err("主程序 SHA256 与官方固定版本不符".into());
-        }
-        let pkg_sha = canonical_package_digest(root, &files)?;
-        if pkg_sha != EXPECTED_PACKAGE_MANIFEST_SHA256 {
-            return Err("包清单 SHA256 与官方固定版本不符".into());
-        }
-        let (team_ok, leaf_ok) = verify_codesign(&exe);
-        if !team_ok || !leaf_ok {
-            return Err("主程序签名或叶证书与官方固定版本不符".into());
+        reviewed.signatures(root, &files)?;
+        for row in &files {
+            let file = checked(Path::new(row[0].as_str().ok_or("无效文件")?))?;
+            let meta = file.metadata()?;
+            let anchor = volume_anchor(&file)?;
+            check_uniform(ctx.root_dev, meta.dev(), &ctx.root_anchor, &anchor)?;
+            if row[1] != identity(&meta, &anchor) { return Err("签名检查期间组件发生变化".into()); }
         }
     }
     let pin = json!({
@@ -471,9 +478,9 @@ pub fn inspect(root: &Path) -> Result<(PathBuf, String, DeviceAudit)> {
         "arch": "arm64",
         "root": root,
         "path": exe,
-        "source": if is_official { "official-standalone-candidate" } else { "synthetic" },
-        "version": EXPECTED_VERSION,
-        "archiveSha256": if is_official { EXPECTED_ARCHIVE_SHA256 } else { "" },
+        "source": if policy.is_some() { "official-standalone-candidate" } else { "synthetic" },
+        "version": policy.map_or(EXPECTED_VERSION, |p| p.version),
+        "archiveSha256": policy.map_or("", |p| p.archive),
         "files": files
     });
     Ok((exe, pin.to_string(), ctx.audit))

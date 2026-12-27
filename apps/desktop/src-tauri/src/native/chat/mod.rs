@@ -21,7 +21,7 @@ pub(crate) mod h3_probe;
 pub(crate) mod recovery;
 #[cfg(any(test, h1_handshake_probe))]
 pub(crate) mod provider_storage;
-pub(crate) use trust::private_dir;
+pub(crate) use trust::{binding::Selection, private_dir, release::{approved_root, standalone_bin}};
 #[cfg(any(test, b4_tier1a_probe))]
 pub(crate) mod tier1a_codex;
 #[cfg(any(test, b4_tier1a_probe))]
@@ -322,7 +322,7 @@ impl Server {
 pub(super) use trust::{EXPECTED_MAIN_REL_PATH, INSTALL};
 
 pub(super) fn inspect_official_b1() -> Result<(PathBuf, String)> {
-    trust::inspect(Path::new(trust::INSTALL)).map(|(exe, pin, _audit)| (exe, pin))
+    crate::mac_desktop::selection().inspect()
 }
 
 pub(super) fn launch_official_b1(
@@ -331,9 +331,9 @@ pub(super) fn launch_official_b1(
     generation: i64,
     runtime_id: &str,
 ) -> Result<Server> {
-    let (exe, pin, _) = trust::inspect(Path::new(trust::INSTALL))?;
+    let (exe, pin) = inspect_official_b1()?;
     if pin != expected_pin {
-        return Err("官方固定包指纹发生漂移，拒绝启动".into());
+        return Err("程序文件已变化，请重新核验后连接".into());
     }
     let epoch = boot()?;
     if !valid_boot(&epoch) {

@@ -1,6 +1,6 @@
 //! Finder entry point. The private directory and explicit B1 choice belong
 //! to one local installation. Launching a development binary never adopts it.
-use crate::{native, project_folder, provider_stats, Result};
+use crate::{native, native::chat::Selection, project_folder, provider_stats, Result};
 use objc2_app_kit::NSAlert;
 use objc2_foundation::{MainThreadMarker, NSString};
 use std::{
@@ -35,6 +35,7 @@ struct Profile {
     // Set before Tauri starts, or after a native, cancel-first confirmation.
     // A request to turn off next launch never interrupts a running turn.
     active: AtomicBool,
+    selection: std::sync::Mutex<Selection>,
     _lock: File,
 }
 
@@ -152,6 +153,7 @@ impl Profile {
             root,
             identity,
             active: AtomicBool::new(false),
+            selection: Default::default(),
             _lock: lock,
         })
     }
@@ -221,6 +223,39 @@ impl Profile {
         }
         Ok(())
     }
+}
+
+pub(crate) fn restore_selection(db: &rusqlite::Connection) -> Result<()> {
+    if let Some(profile) = SESSION.get() {
+        let mut saved = profile.selection.lock().map_err(|_| "无法核对连接设置")?;
+        *saved = Selection::restore(db);
+    }
+    Ok(())
+}
+
+pub(crate) fn selection() -> Selection {
+    let Some(profile) = SESSION.get() else { return Selection::default() };
+    profile.selection.lock().map(|s| s.clone()).unwrap_or(Selection::Invalid)
+}
+
+// The picker only saves a preference. A change retires the previous opt-in
+// and in-memory catalog before the new path can be used.
+pub(crate) fn bind_choice(core: &crate::Core, choice: Selection) -> crate::Ipc<()> {
+    let profile = SESSION.get().ok_or("restricted")?;
+    let db = core.db.try_lock().map_err(|_| "busy")?;
+    let mut registry = core.registry.try_lock().map_err(|_| "busy")?;
+    if registry.connection.is_some() || !permits_chat() || core.control.requested().unwrap_or(true) {
+        return Err("busy".into());
+    }
+    let mut saved = profile.selection.lock().map_err(|_| "profile")?;
+    if *saved == choice { return Ok(()) }
+    if profile.approved() { profile.save(false).map_err(|_| "profile")?; }
+    profile.active.store(false, Ordering::Release);
+    registry.codex = None;
+    registry.mac_pin = None;
+    choice.save(&db.0).map_err(|_| "profile")?;
+    *saved = choice;
+    Ok(())
 }
 
 pub(crate) fn root() -> Option<&'static Path> {

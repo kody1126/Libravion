@@ -343,7 +343,7 @@ fn adapter(core: State<'_, Core>) -> Ipc<Value> {
         "provider": "codex",
         "macHost": cfg!(target_os = "macos"),
         "macB1Chat": native::personal_mac_b1_chat_enabled() && r.codex.is_some(),
-        "executable": r.codex,
+        "executable": r.codex.as_ref().map(|_| "codex"),
         "warning": status.warning,
         "blocked": status.blocked
     }))
@@ -993,6 +993,8 @@ fn main() {
                 std::time::Duration::from_secs(24 * 3600),
                 std::time::SystemTime::now(),
             );
+            #[cfg(target_os = "macos")]
+            mac_desktop::restore_selection(&store.0).map_err(std::io::Error::other)?;
             let registry = std::sync::Arc::new(Mutex::new(Registry::discover()));
             let watcher = std::sync::Arc::downgrade(&registry);
             std::thread::spawn(move || loop {

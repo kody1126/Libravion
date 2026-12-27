@@ -29,6 +29,8 @@ type Inspection = {
   personal: boolean
   package?: 'missing' | 'verified' | 'rejected'
   installerBound?: boolean
+  selected?: boolean
+  standalone?: boolean
   permitted?: boolean
   enabled?: boolean
   approved?: boolean
@@ -44,7 +46,7 @@ function validReport(value: Inspection) {
   const tools = value?.tools
   const ids = new Set(ACCOUNT_AGENT_FACTS.map(item => item.id))
   return value?.offline === false && typeof value.personal === 'boolean' &&
-    (value.installerBound === undefined || typeof value.installerBound === 'boolean') &&
+    [value.installerBound, value.selected, value.standalone].every(flag => flag === undefined || typeof flag === 'boolean') &&
     typeof value.permitted === 'boolean' && typeof value.enabled === 'boolean' && typeof value.approved === 'boolean' &&
     ['missing', 'verified', 'rejected'].includes(value.package ?? '') &&
     !!tools && Array.isArray(tools.agents) && tools.agents.length === ids.size &&
@@ -90,7 +92,7 @@ export function useMacEnvironment(mac: boolean, offline: boolean) {
 
 export function installationLabel(report: Inspection | null | undefined, id: AccountAgentId) {
   if (!report || report.offline) return '未核对'
-  if (id === 'codex' && report.package === 'verified') return '独立版 0.179.0'
+  if (id === 'codex' && report.package === 'verified') return report.selected ? '已绑定独立版 0.179.0' : '独立版 0.179.0'
   if (id === 'codex' && report.package === 'rejected') return '校验未通过'
   const item = report.tools?.agents.find(a => a.id === id)
   if (!item) return '未知'
@@ -123,12 +125,15 @@ export async function chooseMacCli(id: AccountAgentId) {
       case 'cancelled': return { checked: false, message: '已取消选择。' }
       case 'wrongName': return { checked: false, message: '文件名与此 Agent 的命令行工具不符，请检查选择。' }
       case 'unsafe': return { checked: false, message: '文件类型、路径或权限不符合要求。请选择原始可执行文件。' }
+      case 'arm64':
+        if (id !== 'codex') return { checked: false, message: '本机 ARM64 程序。未核验发布者或接口，不会运行。' }
+        break
       case 'unverified': return { checked: false, message: id === 'codex'
-        ? '此文件不在受保护的安装位置。请安装随附的 Codex 0.179.0 独立包。'
+        ? '请选择官方独立版目录内的 bin/codex，或安装随附的 0.179.0 版本。'
         : '已找到候选文件。当前无法核验此版本和来源，未启用连接。' }
       case 'rejected': return { checked: id === 'codex', message: '安装校验失败。请使用随附的独立包修复后重新检查。' }
       case 'verified':
-        if (id === 'codex') return { checked: true, message: '已核验 Codex 0.179.0，正在重新检查连接条件。' }
+        if (id === 'codex') return { checked: true, bound: true, message: '已保存并核验 Codex 0.179.0。请确认连接设置。' }
     }
   } catch (error) {
     if (error === 'busy') return { checked: false, message: '请等待当前任务结束后再选择文件。' }

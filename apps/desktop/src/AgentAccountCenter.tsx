@@ -62,6 +62,7 @@ function codexLoginResult(result: AgentAuthSnapshot) {
 
 export type AgentAccountCenterProps = AccountHost & {
   loginRefresh?: LoginRefresh
+  onCliBound?: () => void
   macHost?: boolean
   macEnvironment?: MacInspection
   macActivation?: MacActivation
@@ -159,7 +160,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
   const localStatus = installationLabel(report, row.id)
   const checking = report === undefined && !offline
   const needsInstall = codex && !connected && (report?.package === 'missing' || report?.package === 'rejected')
-  const canReveal = needsInstall && report.personal && report.installerBound === true
+  const canReveal = needsInstall && report.personal && report.installerBound === true && !report.standalone && !report.selected
   const active = task?.agent === row.id ? task.operation : null
   const state = offline || report?.offline ? '已暂停'
     : active === 'select' ? '选择文件中'
@@ -189,7 +190,8 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
     : row.loginWaiting ? '请在系统浏览器完成授权，也可以取消登录。'
     : report === null ? '检查失败后仍可手动选择本机命令行工具。'
     : !report?.permitted ? '本次运行不允许连接。'
-    : report.package === 'rejected' ? '独立包校验失败，已阻止新的连接。'
+    : report.package === 'rejected' ? '独立包校验失败。请重新选择可信版本。'
+    : report.package === 'missing' && report.standalone ? '发现官方独立版目录。请选择 bin/codex 核验版本和签名。'
     : report.package === 'missing' ? '连接需要经核验的 Codex 0.179.0 独立包。'
     : !admitted ? activation?.blocker || (activation?.available
       ? '已核验独立版 0.179.0。连接后可使用官方账号登录。'
@@ -218,7 +220,8 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
       </button>
     )
   }
-  const select = (main = false) => action('select', '选择本机 CLI…', userBusy || checking, main)
+  const select = (main = false) => action('select', codex ? '选择本机 CLI…' : '核对文件类型…',
+    userBusy || checking || connected, main)
   const change = (main = false) => <button type="button"
     className={main ? 'primary' : 'control-link'} disabled={!canSwitch}
     onClick={() => { if (canSwitch && latest.current === token) setConfirmEpoch(runtime?.epoch ?? null) }}>切换账号</button>
@@ -272,7 +275,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
               action('read', '重新读取账号与额度', !canUse || status.lockRead)}
             {host.onDisconnectAgent && action('disconnect', '断开连接', userBusy || runtime?.blocked !== false)}
           </>}
-          {(!needsInstall || canReveal) && report !== null && select()}
+          {!connected && (!needsInstall || canReveal) && report !== null && select()}
         </div>
         <dl className="agent-connection-facts">
           <div><dt>安装</dt><dd>{localStatus}</dd></div>
@@ -530,6 +533,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
           const result = await chooseMacCli(agent)
           if (generation !== permissionGeneration.current) return
           setNotice(result.message)
+          if (result.bound) props.onCliBound?.()
           if (result.checked) local.refresh()
           break
         }
