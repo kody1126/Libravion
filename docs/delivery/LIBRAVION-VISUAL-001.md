@@ -119,7 +119,7 @@ LIBRAVION_CHECK_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google C
 | 工作流规范与隔离原型 | `2afaffa` | 规范 + 原型，原型不进出厂包、不建立伪造执行路径 |
 | 交互与无障碍 + 渲染性能 | 本次 | 焦点陷阱、流式播报、快捷键标注、控件收纳、渲染热点 |
 
-当前验证状态：`npm run typecheck` 通过 · `npm run build` 通过 · `npm test` **528 / 528** · 窄窗口矩阵 **0 / 87 失败** · `visual-matrix` shots=6 problems=0 consoleErrors=0 · 令牌契约 **12 / 12**。
+当前验证状态（截至第 10 节）：`npm run typecheck` 通过 · `npm run build` 通过 · `npm test` **544 / 544** · 窄窗口矩阵 **0 / 87 失败** · `visual-matrix` shots=6 problems=0 consoleErrors=0 · 令牌契约 **12 / 12** · 一次整树重渲染 2.308 ms → 1.235 ms（60 会话）。
 
 ### 7.1 焦点管理
 
@@ -270,8 +270,78 @@ LIBRAVION_CHECK_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google C
 
 > 更正：本节初稿写的是「3 组」，且当时用了一个**朴素逗号拆分**的跨文件检测脚本——它会在 `:is(...)` 内部拆开，于是把 `.primary`、`.alpha2-drawer-empty`、`.alpha2-drawer-foot`、`.alpha2-activity-risk` 误报成跨文件同名选择器。改用括号感知拆分后，真实情况是上表的 5 组，且不存在属性重叠。
 
-### 9.7 与 Kody 分支
+### 9.7 探针可复现
+
+入库的只有带 sha256 的摘要（`css-cascade-probe-summary.json`）。完整探针 JSON 体积超过 20 MB，不入库，但可以随时复现：
+
+```sh
+cd apps/desktop
+LIBRAVION_CHECK_BROWSER='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'   node harness/css-cascade-probe.mjs --out <dir> --sizes 1440x900
+```
+
+### 9.8 与 Kody 分支
 
 - 远端仍是 `809783f`，`git merge-tree --write-tree` **零冲突**。
 - 重叠文件只有 1 个：`apps/desktop/src/projectGit.css`。我改的是 `.project-git .pg-new` 那条重复声明；Kody 改的是新增的 `.pg-recovery` 规则块，行段不交叠。
 - ⚠ 合并后 Kody 的 `.project-git .pg-recovery code { font-size: 12px }` 会触发字号刻度契约，请改为 `var(--lr-type-12)`。
+## 10. 渲染性能：把会话列表移出时钟路径（本轮新增）
+
+### 10.1 问题
+
+`Desktop.tsx` 保留一个 1 Hz 时钟（`Desktop.tsx:897-902`）：连接中或忙碌时，每秒 `setNowMs(Date.now())` 一次。它有三个消费者——活动面板的已用时（秒级）、账户就绪度与额度窗口（15 分钟 / 分钟级），以及 `useWorkbenchActivity` 的 `observedAt`。最后一个决定**审批是否过期**，属于治理语义。
+
+于是整个外壳每秒重渲染一次，而跨厂商会话列表每次都会被重新算一遍：`codexSessionsToUnified` + `previewSessionsToUnified` + 两次 filter + 分组，复杂度 O(会话数)。工作区越大，每个 tick 越贵。
+
+> 这一项在上一轮被明确列为「本轮未做」（见第 7.7 节），理由是它落在运行时会话层。本轮只动前端层：没有改 Runtime、Provider 与计费路径，也没有改审批语义。
+
+### 10.2 方法
+
+- 探针：`apps/desktop/harness/render-cost-probe.mjs`。它用**仓库自带的 React 渲染器**渲染**真实的 `<Desktop/>`**，IPC 层沿用 `test/providerFixture.mjs` 的连接夹具；测量期间**屏蔽应用自己的 1 秒定时器**，于是「一次重渲染」就是时钟每秒做的事本身。
+- 一次重渲染 = 用不变的证据强制更新外壳根节点，取多次更新的**中位数**。
+- 改前 / 改后用同一探针、同一夹具、同一会话规模跑；改前的 Desktop 用 `git stash` 临时回退到 `fea000a` 的状态再测。
+- 引擎口径：**Node + react-test-renderer**。它不是浏览器，也不是原生 WKWebView——它只证明 React 侧的渲染成本，原生窗口级取证仍待人工（第 6 节）。
+
+```sh
+cd apps/desktop
+node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders 24
+```
+
+### 10.3 结果
+
+| 会话数 | 轮次 | 改前一次重渲染 | 改后一次重渲染 | 降幅 |
+| --- | --- | --- | --- | --- |
+| 60 | 360 | 2.308 ms | 1.235 ms | −46.5% |
+| 240 | 1440 | 6.332 ms | 2.190 ms | −65.4% |
+
+证据：`docs/delivery/evidence/meridian-visual/render-cost-probe.json`（含方法与口径说明）。
+
+### 10.4 改了什么
+
+1. **派生列表记忆化**（新增 `src/sessionDerivation.ts`）：跨厂商会话列表的推导从 `Desktop.tsx` 主体搬进一个纯函数 + `useDerivedSessions`，记忆键是它真正读到的证据（工作区快照、运行时状态、预览快照、分组当天日期）。一个 tick 不再重做 O(会话数) 的推导。
+2. **会话行 memo 化**（`src/ProjectSessionTree.tsx`）：会话行抽成 `SessionLeaf = memo(...)`，只依赖它自己那条记录。侧边栏因此不必在每个 tick 上重建整张列表。
+3. **稳定身份**（`src/Alpha2App.tsx` / `src/Alpha2Sidebar.tsx` / `src/Desktop.tsx`）：会话选择入口改为 `useCallback`；`Desktop` 侧用「ref 指向当前实现 + 恒定身份」的写法，入口身份稳定而不持有过期闭包；项目标签数组按工作区快照记忆化；分组展开只算一次。
+
+### 10.5 新增契约（防回归）
+
+`apps/desktop/test/session-derivation.test.mjs`（4 条）与 `apps/desktop/test/session-row-memo.test.mjs`（2 条），全部是**引用同一性**与**源码契约**，没有任何 wall-clock 断言：
+
+1. 证据不变时，会话列表保持同一个引用；证据变化时必须重建。
+2. 可见 / 已归档拆分正确。
+3. 已记录的发送问题仍然压制旧控件。
+4. 外壳必须经由记忆化 hook 推导会话列表（源码契约：`Desktop.tsx` 不得再直接调用 `groupUnifiedSessions` / `codexSessionsToUnified` / `previewSessionsToUnified`）。
+5. 列表被重建时，会话行保持它已渲染的输出；记录变化时必须重绘；行仍然选中自己的那条记录。
+6. 会话行确实是 memo 组件（源码契约）。
+
+> 第 5 条做过反向验证：把 memo 的比较器改成「永远不等」后，该条在 6 ms 内干净失败。断言用 `assert.ok` 而不是 `assert.equal`——对 React props 生成 diff 又慢又难读，实测会把一次失败拖成 86 秒。
+
+### 10.6 保留的部分与理由
+
+- **1 Hz 时钟本身保持不变。** `observedAt` 决定审批是否过期：过期审批必须及时失去可操作性，这是治理语义，不属于渲染性能范畴，本轮不改。
+- `useWorkbenchActivity` 每秒重建映射、返回新的 `canStop` / `stillOwnsStop` 闭包身份：属于同一治理面，未改。
+- 剩余成本是 React 对顶栏、活动抽屉与诊断区的协调。要彻底消除，需要把活动观测搬进带 context 的子组件，让 tick 不再触及整棵外壳——那是治理相邻的重构，本轮**不擅自做**，作为建议提交给 Kody / Asuka（第 10.7 节）。
+
+### 10.7 与 Kody 分支
+
+- 远端已到 `1f0def6`（此前 `809783f`）。`git merge-tree --write-tree FETCH_HEAD HEAD` **零冲突**。
+- 重叠文件 2 个：`apps/desktop/src/Desktop.tsx`（Kody 新增 `workflowDestinations` / `dispatchWorkflow`，读取 `unifiedSessions`；本轮把它改为记忆化派生，取值语义不变，合并无冲突）与 `apps/desktop/src/projectGit.css`（上一轮已记录）。
+- Kody 的工作流派发读到的 `unifiedSessions` 现在是记忆化数组，元素内容与顺序不变。

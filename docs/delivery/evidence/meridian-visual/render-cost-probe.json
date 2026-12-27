@@ -1,0 +1,46 @@
+{
+  "schema": "libravion.render-cost.v1",
+  "engine": "Node + react-test-renderer (NOT a browser, NOT the native macOS WKWebView)",
+  "command": "node apps/desktop/harness/render-cost-probe.mjs --out <dir> --sessions <n> --turns <n> --renders <n>",
+  "method": [
+    "The real <Desktop/> is rendered through the repository's own React test renderer with the same Tauri IPC fixture the connection tests use.",
+    "The application's own one-second interval is suppressed during the measurement, so the numbers are the cost of one re-render alone.",
+    "One re-render is one forced update of the shell root with unchanged evidence: exactly what the one-second clock does.",
+    "The median of the forced updates is reported. The numbers are evidence, not assertions; the regression tests use reference identity instead."
+  ],
+  "scenarios": [
+    {
+      "sessions": 60,
+      "turns": 360,
+      "elementsBefore": 1130,
+      "elementsAfter": 1190,
+      "rerenderMedianMsBefore": 2.308,
+      "rerenderMedianMsAfter": 1.235,
+      "rerenderMinMsBefore": 1.821,
+      "rerenderMinMsAfter": 1.083,
+      "savedMsPerTick": 1.073,
+      "reductionPercent": 46.5,
+      "derivationMedianMs": 0.039,
+      "derivationMedianMsBefore": 0.042
+    },
+    {
+      "sessions": 240,
+      "turns": 1440,
+      "elementsBefore": 3650,
+      "elementsAfter": 3890,
+      "rerenderMedianMsBefore": 6.332,
+      "rerenderMedianMsAfter": 2.19,
+      "rerenderMinMsBefore": 5.117,
+      "rerenderMinMsAfter": 1.903,
+      "savedMsPerTick": 4.142,
+      "reductionPercent": 65.4,
+      "derivationMedianMs": 0.136,
+      "derivationMedianMsBefore": 0.125
+    }
+  ],
+  "summary": {
+    "clockHz": 1,
+    "note": "The one-second clock stays. Approval expiry is governed by it, so the tick keeps its exact cadence.",
+    "remainingCost": "What is left is React reconciling the rest of the shell (top bar, activity drawer, diagnostics). Removing it needs the activity observation to move into a child component with context, which is a governance-adjacent change and is proposed to Kody/Asuka instead of being taken here."
+  }
+}
