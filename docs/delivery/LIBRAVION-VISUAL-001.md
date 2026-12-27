@@ -1168,7 +1168,7 @@ Agent 快捷栏底部的状态卡、输入区的 Agent 选择器，都是浮层�
 ### 10.21.2 怎么打开的
 
 - harness 的桩增加 `workflow_request` 的回答：一个项目的两个已保存工作流（列表），以及一个运行中的工作流（节点、事件、审批表单）。**夹具不跑任何东西**，它只是让面板能渲染出来，好让界面被量到。
-- 两个审计脚本各加两个状态：`project-workflow`（工作流库）与 `project-workflow-run`（运行详情）。这两个状态依赖他的界面，所以**没有进本分支**，而是以补丁交付：`docs/delivery/evidence/meridian-visual/workflow-native-states.patch`（2 个文件、35 行）。合并之后，这两个状态本来就该在共享的审计脚本里。
+- 两个审计脚本各加两个状态：`project-workflow`（工作流库）与 `project-workflow-run`（运行详情）。这两个状态依赖他的界面，所以**没有进本分支**，而是以补丁交付：`docs/delivery/evidence/meridian-visual/workflow-native-states.patch`（2 个文件、6 行新增）。补丁落点是**本分支的**两个审计脚本——`native-scroll-audit.mjs` 与 `scroll-container-audit.mjs` 是我这边新增的，Kody 分支上没有这两个文件，所以补丁在 `1f0def67` 上**不适用**；在本分支上 `git apply --check` 与 `git apply` 都通过。合并之后，这两个状态就在共享的脚本里。
 
 ### 10.21.3 两个引擎的读数
 
@@ -1196,4 +1196,4 @@ Agent 快捷栏底部的状态卡、输入区的 Agent 选择器，都是浮层�
 
 - 结论：Kody 的工作流界面在原生引擎里**键盘可达，到不了的滚动面为零**，两个引擎一致。这一面此前是盲区。
 - 仍然待验：夹具不是真实后端——真实的工作流引擎（节点真的在跑、事件真的回传、审批真的落库）没有量过，那属于他的运行时。
-- 补丁等他应用；夹具与两个状态一旦合并就都在共享的 harness 里。
+- 补丁的落点是本分支的审计脚本（Kody 分支没有那两个文件）；夹具与两个状态一旦合并就都在共享的 harness 里。

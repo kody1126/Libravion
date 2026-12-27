@@ -4,7 +4,8 @@
  "where": {
   "measuredIn": "合并工作树：minimax/meridian-visual-adaptation-001 + kody1126/Libravion:collab/macos-personal-delivery-001 @ 1f0def67a4bcb18a814612e4665c9c057e0e041d",
   "fixture": "harness/stub.js 增加 workflow_request 的回答：一个项目的两个已保存工作流（列表），以及一个运行中的工作流（节点、事件、审批表单）。夹具不跑任何东西，不代表真实工作。",
-  "states": "两个审计脚本各加两个状态（project-workflow、project-workflow-run）。这两个状态依赖他的界面，所以没有进本分支，以补丁交付：docs/delivery/evidence/meridian-visual/workflow-native-states.patch（2 个文件、35 行）。"
+  "states": "两个审计脚本各加两个状态（project-workflow、project-workflow-run）。这两个状态依赖他的界面，所以没有进本分支，以补丁交付：docs/delivery/evidence/meridian-visual/workflow-native-states.patch（2 个文件、35 行）。",
+  "patchAppliesTo": "The two audit runners are on this branch (native-scroll-audit.mjs and scroll-container-audit.mjs were added here, Kody has no such files). git apply --check and git apply both succeed on this branch; the patch does not apply to 1f0def67 because the files are not there."
  },
  "native": {
   "engine": "WKWebView (the engine the macOS app ships with)",
@@ -327,5 +328,45 @@
  "stillPending": [
   "夹具不是真实后端：真实的工作流引擎（节点真的在跑、事件真的回传、审批真的落库）没有量过，那属于 Kody 的运行时。",
   "两个审计状态要等分支合并（或等他应用补丁）才在共享脚本里；本分支上它们不存在，因为本分支没有工作流界面。"
- ]
+ ],
+ "tabOrderWithNames": {
+  "engine": "Chromium headless (the browser engine)",
+  "method": "The focus is put on the workflow toggle and the Tab key is pressed; every stop is read with its visible text.",
+  "why": "The native audit counts the same stops but records the tag and the class, not the visible text, so the names in the delivery table are measured here.",
+  "stops": [
+   {
+    "order": 1,
+    "tag": "textarea",
+    "aria": "想完成什么？"
+   },
+   {
+    "order": 2,
+    "tag": "button",
+    "text": "手动新建"
+   },
+   {
+    "order": 3,
+    "tag": "summary",
+    "text": "从模板创建 · 4"
+   },
+   {
+    "order": 4,
+    "tag": "button",
+    "text": "刷新列表"
+   },
+   {
+    "order": 5,
+    "tag": "button",
+    "cls": "lr-row",
+    "text": "通用交付 #101 · 版本 3"
+   },
+   {
+    "order": 6,
+    "tag": "button",
+    "cls": "lr-row",
+    "text": "研究核查 #102 · 版本 1"
+   }
+  ],
+  "note": "The seventh Tab press leaves the workflow panel for the next control of the page."
+ }
 }
