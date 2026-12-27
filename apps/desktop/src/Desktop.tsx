@@ -114,7 +114,6 @@ import {
   type HostAgentId,
 } from './agentCapability'
 import {
-  codexTurnsToMessages,
   dshSessionMessages,
   previewStreamMatches,
   previewStreamTargetsSession,
@@ -129,6 +128,12 @@ import {
   useDerivedSessions,
   type CodexIssue,
 } from './sessionDerivation'
+import {
+  NO_MESSAGES,
+  NO_TURNS,
+  codexConversationMessages,
+  useStableMessages,
+} from './messageDerivation'
 import type { PendingDecision } from './GlobalActivityDrawer'
 import { matchesPreviewTurn, previewNotSentUserCopy, type PreviewAgent, type PreviewSession } from './nativePreviewModel'
 import {
@@ -1456,6 +1461,13 @@ export function Desktop() {
 
   const inFlight = submittedMessage && submittedMessage.session === session?.id &&
     !data?.turns.some(turn => turn.requestId === submittedMessage.request) ? submittedMessage : null
+  // The conversation list only changes when its own content changes. Stable
+  // message objects are what let the memoized message row skip the re-render
+  // on every clock tick.
+  const codexMessages = useStableMessages(() =>
+    codexConversationMessages(data?.turns ?? NO_TURNS, inFlight))
+  const previewMessages = useStableMessages(() =>
+    activePreviewSession ? dshSessionMessages(activePreviewSession) : NO_MESSAGES)
   const codexView: CodexSessionViewModel | null =
     activePreview || !session || !workspaceReady
       ? null
@@ -1464,17 +1476,7 @@ export function Desktop() {
           draft: inFlight && drafts[session.id] === inFlight.revision ? '' : draft,
           canCheck: !modeHint && !busy && !!unresolvedTurn?.requestId,
           canReconnect: !modeHint && !busy && !stopBlocked && chatAdmitted && adapter?.blocked === false,
-          messages: [...codexTurnsToMessages(
-            (data?.turns ?? []).map(turn => ({
-              id: turn.id,
-              prompt: turn.prompt,
-              reply: turn.reply,
-              state: turn.state,
-            })),
-          ), ...(inFlight ? [{
-            id: 'codex-pending-' + inFlight.request, role: 'user' as const,
-            text: inFlight.prompt, state: 'normal' as const,
-          }] : [])],
+          messages: codexMessages,
           modelId: model,
           thinking: effort,
           canSend:
@@ -1517,7 +1519,7 @@ export function Desktop() {
           ? preview.stream!.request : null,
         title: activePreviewSession.title,
         draft: previewDraft,
-        messages: dshSessionMessages(activePreviewSession),
+        messages: previewMessages,
         contextUsage: streamingContextUsage(activePreviewSession, preview.stream),
         modelId: unboundProduct ? '' :
           previewManifest.models.find(item => item.id === activePreviewSession.model)?.id ??

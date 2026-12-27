@@ -30,6 +30,14 @@ const outDir = path.resolve(argOf('out', path.join(process.cwd(), '.render-cost'
 const sessionCount = Number(argOf('sessions', '60')) || 60
 const turnsPerSession = Number(argOf('turns', '6')) || 6
 const renderCount = Number(argOf('renders', '24')) || 24
+// The length of one answer. A real answer is a few kilobytes, and the
+// conversation surface scans every answer for control markup on every render,
+// so the text length decides what a long conversation really costs.
+const replyChars = Number(argOf('reply-chars', '2000')) || 2000
+// The surface the probe measures. The session surface is the default: the
+// conversation is what the shell re-renders every second. The home surface
+// is kept for the comparison against the earlier list measurement.
+const view = argOf('view', 'session')
 
 // The shell keeps a one-second clock once a runtime is connected. It is not
 // part of the measurement, so the interval is suppressed.
@@ -65,23 +73,40 @@ const modelSpec = {
 const sessions = Array.from({ length: sessionCount }, (_, index) => ({
   id: index + 1, name: '会话 ' + (index + 1), projectId: 1,
 }))
+// The workspace store reports the turns of the selected session only
+// (src-tauri/src/store.rs). The probe follows the host, so the session list
+// carries no turns of its own and the conversation holds the turns of the
+// selected session. An earlier version of this probe put every session's
+// turns into the ledger, which rendered a conversation the host can never
+// produce.
+const selected = sessions[0]
+const answer = '这是一段用于测量的较长回答内容，模拟真实会话中一条 KB 量级的回复。'
+const longReply = head => head + answer.repeat(Math.max(1, Math.ceil(replyChars / answer.length)))
 const turns = []
-for (const session of sessions) {
-  for (let t = 0; t < turnsPerSession; t += 1) {
-    turns.push({
-      id: session.id * 100 + t,
-      prompt: '提示 ' + session.id + '-' + t,
-      reply: '回复 ' + session.id + '-' + t,
-      model: 'gpt-fixture', requestedEffort: 'high', effectiveEffort: 'high',
-      runtimeId: 'rt-probe-1', requestId: 'req-probe-' + session.id + '-' + t,
-      threadId: 'thread-probe-1', turnId: 'turn-probe-' + session.id + '-' + t,
-      state: 'completed',
-    })
-  }
+for (let t = 0; t < turnsPerSession; t += 1) {
+  turns.push({
+    id: selected.id * 100 + t,
+    prompt: '提示 ' + selected.id + '-' + t,
+    reply: longReply('回复 ' + selected.id + '-' + t + ' '),
+    model: 'gpt-fixture', requestedEffort: 'high', effectiveEffort: 'high',
+    runtimeId: 'rt-probe-1', requestId: 'req-probe-' + selected.id + '-' + t,
+    threadId: 'thread-probe-1', turnId: 'turn-probe-' + selected.id + '-' + t,
+    state: 'completed',
+  })
 }
 const workspace = {
   projects: [{ id: 1, name: '探针项目' }],
   sessions, resources: [], project: 1, session: 1, turns,
+}
+// The host always reports the session directory
+// (src-tauri/src/session_lifecycle.rs), and the shell reads it to decide
+// which surface to open. A probe without it measured the home surface.
+if (view === 'session') {
+  workspace.sessionDirectory = sessions.map(row => ({
+    id: row.id, name: row.name, projectId: 1, archived: false,
+    lifecycleRevision: 1, turnCount: row.id === 1 ? turns.length : 0,
+    needsReview: false, lifecycleBlocked: false,
+  }))
 }
 
 const previewAgent = (label, connected) => ({
@@ -173,6 +198,9 @@ const report = {
   sessionCount,
   turnsPerSession,
   turnCount: turns.length,
+  messageCount: turns.length * 2,
+  replyChars,
+  view,
   renderCount,
   suppressedIntervals,
 }
@@ -191,6 +219,22 @@ try {
   await tick(120)
 
   report.elementCount = renderer.root.findAll(() => true).length
+
+  // Did the conversation rows survive a whole-shell re-render? The shell
+  // rebuilds the capability manifest on every clock tick, so a row that is
+  // rendered again is a row whose memo did not hold.
+  const messageRows = () => renderer.root.findAll(node =>
+    node.type === 'article' && typeof node.props.className === 'string' &&
+    node.props.className.includes('alpha2-message'))
+  const rowsBefore = messageRows().map(node => node.props)
+  await act(async () => { renderer.update(React.createElement(Desktop)) })
+  const rowsAfter = messageRows().map(node => node.props)
+  let rowsKept = 0
+  for (let i = 0; i < Math.min(rowsBefore.length, rowsAfter.length); i += 1) {
+    if (rowsBefore[i] === rowsAfter[i]) rowsKept += 1
+  }
+  report.messageRows = rowsBefore.length
+  report.messageRowsKept = rowsKept
 
   // The cost of the derivation the shell used to redo on every clock tick.
   const derivationInput = {
@@ -235,6 +279,7 @@ try {
   console.log('RENDER_COST_PROBE sessions=' + sessionCount +
     ' turns=' + turns.length +
     ' elements=' + report.elementCount +
+    ' rowsKept=' + report.messageRowsKept + '/' + report.messageRows +
     ' mountMs=' + report.mountMs +
     ' rerenderMedianMs=' + report.rerenderMs.median +
     ' rerenderMinMs=' + report.rerenderMs.min +

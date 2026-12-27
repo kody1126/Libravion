@@ -146,6 +146,7 @@ LIBRAVION_CHECK_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google C
 
 - `Markdown` 此前在每次渲染时重新解析整段答案，答案没变也会重绘。现在解析结果按内容记忆化，组件本身 `memo`。
 - 会话列表改为逐条 `memo` 的消息组件：流式输出只重绘发生变化的那条消息，不再重建整条会话。
+  > **公开更正（后续轮次）**：这条当时**并不成立**。`memo` 的两个 prop 每次渲染都是新对象（消息对象每次重建、能力清单每次重建），所以它从未命中过。第 10.12 节修好了它，并补上了引用同一性的回归契约。
 - 外壳里可派生的列表（可用 Agent、会话筛选、运行中与最近会话）改为 `useMemo`，会话状态判断改为 `useCallback`。
 - 底栏设置入口此前每次渲染都是新函数，底栏因此在**每次渲染**拆装 9 个 window 监听器；现在入口身份稳定。
 - 工程面板的文件变更按路径做 key（此前按数组下标），额度桶按自身标识做 key。
@@ -330,6 +331,10 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 
 派生本身的**单次成本没有变**（60 会话 0.039 ms、240 会话 0.136 ms）；变的是**时钟不再调用它**——改前每个 tick 都要付这笔，改后不用了。
 
+> **公开更正（后续轮次）**：这一组数字量的**不是会话页**。当时的探针 fixture 有两处与主机不一致：① 把**所有会话**的轮次都放进了工作区账本，而主机（`src-tauri/src/store.rs`）只上报**当前选中会话**的轮次；② fixture 没有 `sessionDirectory`，`restoreLocation` 从不执行，外壳一直停在**首页**。所以「60 会话 / 360 轮」那两行测的是首页 + 侧栏，**不是长对话**。
+>
+> 这**不影响**该轮支持的结论（会话列表的派生不再每个 tick 重算；该结论由 `test/session-derivation.test.mjs` 守住），但它当时**不构成**长对话成本的证据。修正口径后的首页对照与会话页测量见第 10.12 节。
+
 ### 10.4 改了什么
 
 1. **派生列表记忆化**（新增 `src/sessionDerivation.ts`）：跨厂商会话列表的推导从 `Desktop.tsx` 主体搬进一个纯函数 + `useDerivedSessions`，记忆键是它真正读到的证据（工作区快照、运行时状态、预览快照、分组当天日期）。一个 tick 不再重做 O(会话数) 的推导。
@@ -402,3 +407,89 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 - 顺带加了 `?perf=N`：给外壳一条长会话列表，把负载放大到引擎噪声之上。它放大的是 **Codex 一侧**的工作区会话与轮次；预览宿主一侧没有放大。
 
 桩里仍然**没有**实现 agent 授权与账户读取命令（会抛错），这与 Node 连接测试夹具的行为一致；外壳因此显示「未核对授权」，不影响性能测量。
+
+## 10.12 长对话的消息行：`memo` 此前从未命中（本轮新增，含取证口径更正）
+
+### 10.12.1 问题
+
+两件事同时成立，第二个是第一个藏起来的原因。
+
+**（一）消息行的 `memo` 从未命中。** `UnifiedSessionView.tsx` 里的 `Message = memo(...)` 有两个 prop，每次渲染都是新对象：
+
+- `Desktop.tsx` 每次渲染重建整段会话的消息列表（`codexTurnsToMessages((data?.turns ?? []).map(...))` 再加一次数组展开），每条消息都是新对象；
+- 能力清单（`codexManifest` / `previewManifest`）每次渲染由 `build*Manifest` 重新构造，同样是新对象。
+
+于是外壳每秒重渲染一次，整段会话的每一行都被重新渲染：每行要重扫一遍答案正文（`conversationText` 的正则扫描），还要重跑一次 Markdown 解析（`Markdown` 虽然按内容记忆化，但传进去的字符串每次都是新对象，`useMemo` 的键随之失效）。
+
+**（二）取证口径失真，长对话的成本此前根本没被测过。** 探针的 fixture 与主机不一致：
+
+- `src-tauri/src/store.rs` 的工作区快照只上报**当前选中会话**的轮次（`WHERE session=?`），而 fixture 把**所有会话**的轮次都放进了账本；
+- `src-tauri/src/session_lifecycle.rs` 的快照**总是**带 `sessionDirectory`，外壳靠它（`restoreLocation`）决定打开哪个界面；fixture 没有它，于是 `restoreLocation` 从不执行，外壳一直停在**首页**。
+
+结论：第 10 节那些数字量的是**首页 + 侧栏**，不是会话页。
+
+### 10.12.2 方法
+
+- **先把缺陷证成事实**：`test/message-derivation.test.mjs` 断言「外壳重渲染时，消息行保持已渲染输出」。把三个源文件回退到改动前，这条断言**干净失败**（`AssertionError: the memoized row kept its rendered output`），改动后通过。断言用引用同一性，没有 wall-clock。
+- **修好探针口径**：账本只放选中会话的轮次；fixture 报告 `sessionDirectory`；`?view=session` 打开会话页，`?view=home` 保留首页做对照。答案正文长度按真实量级取 2000 字符——真实回答是 KB 级，而每行每次渲染都要重扫正文，短文本会把成本藏起来。
+- **同一探针、同一夹具做前后对照**：改前用 `git stash` 临时回退三个源文件再测，机器、夹具、规模完全一致。
+- **引擎口径**：`harness/perf-probe.mjs`，Chromium headless，取引擎自己的 scripting / task 指标，每侧 5 轮取中位数；`?clock=off` 那一跑每轮拦到 2 个 1 秒定时器，证明时钟真在跑。
+
+### 10.12.3 结果
+
+会话页（2 个会话，其中 1 个有 40 轮 → 80 条消息，每条回答约 2000 字符）：
+
+| 口径 | 改前 | 改后 | 读法 |
+| --- | --- | --- | --- |
+| React 侧一次重渲染（中位数，40 次） | 1.797 ms | 1.014 ms | **−43.6%**；改前最小值 1.606 ms 高于改后中位数 1.014 ms，**区间不重叠** |
+| React 侧消息行保留数 | **0 / 80** | **80 / 80** | 改前整段会话每个 tick 全部重绘；改后一行都不重绘 |
+| 浏览器引擎侧时钟成本（scripting 中位数） | 3.000 ms/s | 2.666 ms/s | −11.1%，**取值区间重叠**，只作方向性证据，不当赢面 |
+| 浏览器引擎侧时钟成本（task 中位数） | 3.833 ms/s | 2.833 ms/s | 每侧各有一个离群轮次，读法同上 |
+
+首页（60 个会话，修正后的 fixture）：
+
+| 口径 | 改前 | 改后 | 读法 |
+| --- | --- | --- | --- |
+| React 侧一次重渲染（中位数，两次） | 0.919 / 0.936 ms | 0.966 / 0.985 ms | **中性**。首页不渲染会话，本轮改动在那里没有收益；差异在重复测量的散布之内 |
+
+每 tick 仍要付「消息派生 + 对账」的成本（这是不再重绘会话的代价）。它被记在改后那一侧的数字里，没有被藏起来。
+
+证据：`docs/delivery/evidence/meridian-visual/render-cost-session-probe.json`。
+
+### 10.12.4 改了什么
+
+1. **消息列表按内容对账**（新增 `src/messageDerivation.ts`）：
+   - `reconcileMessages(next, previous)` 是纯函数：内容没变的消息**复用旧对象**，变了的那条换新对象，**它的邻居不受影响**；上下文用量按值比较（`{used, size}`），不按引用。
+   - `useStableMessages(derive)` 每次渲染都派生（成本很低），但结果与**上一次已提交**的列表对账；没变就返回同一个数组。已提交列表在提交后（`useLayoutEffect`）才写回，被丢弃的渲染不会污染它。
+   - `codexConversationMessages(turns, pending)` 是纯派生：Codex 轮次账本 + 尚未确认的那次发送。
+2. **徽标拆成展示件与清单**（`src/AgentPicker.tsx`）：`AgentBadgeMark` 只吃 `agentId` / `badgeCode` / `blocked` / `size`，`AgentBadge` 委托给它。**渲染出的 DOM 完全不变**（首页视觉矩阵 6 张逐字节一致即为证），但消息行不再依赖每次重建的清单对象。
+3. **消息行改吃稳定的徽标描述**（`src/UnifiedSessionView.tsx`）：`Message` 的 prop 从 `manifest` 换成 `badge`（`agentId` / `badgeCode` / `displayName` / `blocked`），由 `useMemo` 以清单里**它真正用到的那四个字段**为键派生。清单被门禁改成 `blocked_by_gate` 时，徽标照样重绘。
+4. **接线**（`src/Desktop.tsx`）：Codex 侧与预览侧的消息列表都走 `useStableMessages`。预览侧尤其需要：预览快照每 3 秒会被换成一个新对象，靠引用比较会一直失效，靠内容对账才不会。
+
+### 10.12.5 新增契约（防回归）
+
+`test/message-derivation.test.mjs`（7 条）：
+
+- 外壳重渲染时消息行保持已渲染输出（**在改动前的代码上会失败**）；
+- 消息正文变了必须重绘；
+- Agent 被门禁阻断时徽标必须重绘并显示阻断态；
+- 对账后列表身份不变、内容变的那条换新对象、未变的邻居保持身份；
+- 上下文用量按值比较；
+- 轮次账本没变时会话列表身份不变；
+- 源码契约：外壳走 `useStableMessages`，不再内联重建消息列表。
+
+没有 wall-clock 断言，测试只断言引用同一性与行为。
+
+### 10.12.6 视觉与原生复验
+
+- **首页视觉矩阵**：6 张截图与第 9 节已验证的基线**逐字节一致**（sha256）——本轮只改「什么时候重算」，没改「渲染成什么样」。
+- **会话页视觉矩阵**（本轮新增，之前没有）：6 张截图覆盖 1440×900 / 1280×800 / 900×700 的深浅两色，**无横向溢出、无底栏遮挡、无工程术语泄漏、0 条控制台错误**。取证在 `docs/delivery/evidence/meridian-visual/session-visual-matrix.json` 与 `*-session.png`。
+- **原生 WebKit 矩阵**：21 / 21，dpr=2，横向溢出 0。
+- **窄窗口矩阵**：0 / 87 失败。
+- **测试**：557 / 557。
+
+### 10.12.7 与 Kody 分支
+
+重叠文件仍是两个：`apps/desktop/src/Desktop.tsx`（Kody 新增的 `workflowDestinations` / `dispatchWorkflow`，读取 `unifiedSessions`，语义未变）与 `apps/desktop/src/projectGit.css`（Kody 的 `.project-git .pg-recovery code { font-size: 12px }` 合并后会触发字号刻度契约，**需要改成 `var(--lr-type-12)`**，已在 PR 与 Issue 点名）。
+
+合并验证（独立工作树，两侧分支均未检出或改写）：本分支单独 557 / 557，Kody 单独 541 / 541，**合并 588 / 588**，typecheck 与 build 通过。

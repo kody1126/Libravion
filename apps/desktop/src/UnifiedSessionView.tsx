@@ -14,9 +14,9 @@ import { ExecutionVisibilityPanel } from './ExecutionVisibilityPanel'
 import { conversationText } from './conversationText'
 import type { ConversationExecution } from './workbenchActivity'
 import './composer.css'
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, ArrowUp, Square, XOctagon } from 'lucide-react'
-import { AgentBadge, AgentPicker } from './AgentPicker'
+import { AgentBadge, AgentBadgeMark, AgentPicker } from './AgentPicker'
 import { Markdown } from './Markdown'
 import type { AgentCapabilityManifest, AgentId } from './agentCapability'
 import type { UnifiedMessage } from './unifiedSession'
@@ -60,15 +60,25 @@ export type UnifiedSessionViewProps = {
   notice?: string
 }
 
+// The identity of the agent that wrote the message. The capability manifest
+// is rebuilt on every render, so the message row reads these fields instead
+// of the manifest object.
+export type MessageBadge = {
+  agentId: AgentId
+  badgeCode: string
+  displayName: string
+  blocked: boolean
+}
+
 // A message only changes when its own text changes. Keeping it out of the
 // thread render means a streamed answer no longer re-renders every earlier
 // message of the conversation.
 const Message = memo(function Message({
   message,
-  manifest,
+  badge,
 }: {
   message: UnifiedMessage
-  manifest: AgentCapabilityManifest
+  badge: MessageBadge
 }) {
   const text = message.role === 'user' ? message.text : conversationText(message.text)
   if (!text.trim()) return null
@@ -80,8 +90,13 @@ const Message = memo(function Message({
       ) : (
         <>
           <div className="alpha2-message-head">
-            <AgentBadge manifest={manifest} size="lg" />
-            <strong>{manifest.displayName}</strong>
+            <AgentBadgeMark
+              agentId={badge.agentId}
+              badgeCode={badge.badgeCode}
+              blocked={badge.blocked}
+              size="lg"
+            />
+            <strong>{badge.displayName}</strong>
             {message.state === 'not_sent' && (
               <span className="alpha2-message-tag">未发送</span>
             )}
@@ -137,6 +152,14 @@ export function UnifiedSessionView({
   const { field, submit, shortcutHint, canSubmit } = useMessageInput(
     draft, onDraftChange, canSend && !streaming, onSend, disabled,
   )
+  // The badge reads only the manifest fields it actually shows. A rebuilt
+  // manifest must not invalidate the memoized message rows.
+  const badge = useMemo<MessageBadge>(() => ({
+    agentId: manifest.agentId,
+    badgeCode: manifest.badgeCode,
+    displayName: manifest.displayName,
+    blocked: manifest.availability === 'blocked_by_gate',
+  }), [manifest.agentId, manifest.badgeCode, manifest.displayName, manifest.availability])
   const end = useRef<HTMLDivElement>(null)
   const [liveStatus, setLiveStatus] = useState('')
   const streamingRef = useRef(false)
@@ -177,7 +200,7 @@ export function UnifiedSessionView({
           )}
           {messages.map(message => {
             if (message.role === 'system') return null
-            return <Message key={message.id} message={message} manifest={manifest} />
+            return <Message key={message.id} message={message} badge={badge} />
           })}
 
           {execution && <ExecutionVisibilityPanel key={execution.request} input={execution.input} conversation={execution} />}

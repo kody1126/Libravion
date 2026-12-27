@@ -35,6 +35,10 @@ const sampleMs = Number(argOf('sample-ms', '6000')) || 6000
 const settleMs = Number(argOf('settle-ms', '2500')) || 2500
 const repeat = Math.max(1, Number(argOf('repeat', '1')) || 1)
 const perf = Math.max(0, Number(argOf('perf', '0')) || 0)
+const turns = Math.max(0, Number(argOf('turns', '0')) || 0)
+// The surface the probe measures. The conversation surface is the default,
+// because a long conversation is what the shell re-renders every second.
+const view = argOf('view', 'session')
 
 function findBrowser() {
   if (process.env.LIBRAVION_CHECK_BROWSER && existsSync(process.env.LIBRAVION_CHECK_BROWSER)) {
@@ -132,6 +136,8 @@ const report = {
   sampleMs,
   settleMs,
   perf,
+  turns,
+  view,
   consoleErrors: [],
   runs: [],
 }
@@ -175,7 +181,8 @@ try {
   for (let pass = 0; pass < repeat; pass += 1) {
    for (const clock of ['off', 'on']) {
     const url = origin + '/harness/perf-probe.html?transport=provider&clock=' + clock +
-      (perf > 0 ? '&perf=' + perf : '')
+      (view === 'session' ? '&view=session' : '') +
+      (perf > 0 ? '&perf=' + perf : '') + (turns > 0 ? '&turns=' + turns : '')
     await send('Page.navigate', { url })
     let ready = false
     let lastError = ''
@@ -211,6 +218,8 @@ try {
       pass,
       clock,
       perf,
+      turns,
+      view,
       sampleMs,
       suppressedIntervals: suppressed,
       domNodes,

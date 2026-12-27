@@ -27,11 +27,24 @@ const PROVIDER_TRANSPORT = new URLSearchParams(window.location.search).get('tran
 // Dev-only amplification for the engine-cost probe (?perf=N). It gives the
 // shell a long session list, so the cost of the one-second clock can be
 // separated from the engine's own noise. Opt-in, and inert by default.
+//
+// The workspace store reports the turns of the selected session only
+// (src-tauri/src/store.rs). The amplified list therefore carries no turns of
+// its own; a long conversation is asked for separately with ?turns=N, which
+// adds turns to the selected session.
 const PERF = (() => {
-  const raw = Number(new URLSearchParams(window.location.search).get('perf'))
+  const params = new URLSearchParams(window.location.search)
+  const raw = Number(params.get('perf'))
   const sessions = Number.isFinite(raw) ? Math.max(0, Math.min(120, Math.floor(raw))) : 0
-  return { sessions, turnsPerSession: 6 }
+  const turnsRaw = Number(params.get('turns'))
+  const turns = Number.isFinite(turnsRaw) ? Math.max(0, Math.min(200, Math.floor(turnsRaw))) : 0
+  return { sessions, turns }
 })()
+
+// Which surface the harness opens. The default keeps the delivered visual
+// matrix reproducible: the home surface. ?view=session opens a real Codex
+// conversation, which needs the session directory the host always reports.
+const VIEW = new URLSearchParams(window.location.search).get('view') === 'session' ? 'session' : 'home'
 
 // The provider transport delivers { provider, event } frames. The older
 // command names deliver the event itself.
@@ -275,26 +288,54 @@ let preview = {
   ],
 }
 
-// Dev-only: a long-conversation workload for the engine-cost probe.
+// Dev-only: a long session list for the engine-cost probe. The host reports
+// the turns of the selected session only, so the extra list rows carry none.
 if (PERF.sessions > 0) {
   for (let i = 0; i < PERF.sessions; i += 1) {
     workspace.sessions.push({ id: 1000 + i, name: '压测会话 ' + (i + 1) })
-    for (let t = 0; t < PERF.turnsPerSession; t += 1) {
-      workspace.turns.push({
-        id: 100000 + i * 100 + t,
-        prompt: '压测提示 ' + (i + 1) + '-' + (t + 1),
-        reply: '压测回复 ' + (i + 1) + '-' + (t + 1),
-        model: 'gpt-6.3-astra',
-        requestedEffort: 'high',
-        effectiveEffort: 'high',
-        runtimeId: catalog.runtimeId,
-        requestId: 'req-perf-' + i + '-' + t,
-        threadId: 'thread-harness-1',
-        turnId: 'turn-harness-perf-' + i + '-' + t,
-        state: 'completed',
-      })
-    }
   }
+}
+
+// Dev-only: a long conversation for the engine-cost probe. Its turns belong to
+// the selected session, the only session the host reports turns for.
+//
+// The answer is a few kilobytes, the length a real answer has. The
+// conversation surface scans every answer for control markup on every render,
+// so a short answer would hide the cost of a long conversation.
+const LONG_ANSWER = '这是一段用于测量的较长回答内容，模拟真实会话中一条 KB 量级的回复。'.repeat(60)
+
+if (PERF.turns > 0) {
+  for (let t = 0; t < PERF.turns; t += 1) {
+    workspace.turns.push({
+      id: 200000 + t,
+      prompt: '长对话提示 ' + (t + 1),
+      reply: '长对话回复 ' + (t + 1) + ' ' + LONG_ANSWER,
+      model: 'gpt-6.3-astra',
+      requestedEffort: 'high',
+      effectiveEffort: 'high',
+      runtimeId: catalog.runtimeId,
+      requestId: 'req-perf-turn-' + t,
+      threadId: 'thread-harness-1',
+      turnId: 'turn-harness-perf-turn-' + t,
+      state: 'completed',
+    })
+  }
+}
+
+// The host always reports the session directory
+// (src-tauri/src/session_lifecycle.rs), and the shell reads it to decide
+// which surface to open. Without it the harness never reaches a conversation.
+if (VIEW === 'session') {
+  workspace.sessionDirectory = workspace.sessions.map(row => ({
+    id: row.id,
+    name: row.name,
+    projectId: workspace.project,
+    archived: false,
+    lifecycleRevision: 1,
+    turnCount: row.id === workspace.session ? workspace.turns.length : 0,
+    needsReview: false,
+    lifecycleBlocked: false,
+  }))
 }
 
 const capabilities = {

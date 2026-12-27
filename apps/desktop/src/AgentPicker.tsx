@@ -18,6 +18,32 @@ import {
   type AgentId,
 } from './agentCapability'
 
+// The presentational half of the badge. It only needs the agent id, the badge
+// code and whether the agent is blocked. A long conversation renders one badge
+// per message, so it is kept apart from the capability manifest, which the
+// shell rebuilds on every render.
+export function AgentBadgeMark({
+  agentId,
+  badgeCode,
+  blocked,
+  size = 'sm',
+}: {
+  agentId: AgentId
+  badgeCode: string
+  blocked: boolean
+  size?: 'sm' | 'lg'
+}) {
+  return (
+    <span
+      className={`agent-badge agent-badge-${size}${blocked ? ' is-blocked' : ''}`}
+      data-agent={agentId}
+      aria-hidden="true"
+    >
+      {badgeCode}
+    </span>
+  )
+}
+
 export function AgentBadge({
   manifest,
   size = 'sm',
@@ -25,15 +51,13 @@ export function AgentBadge({
   manifest: AgentCapabilityManifest
   size?: 'sm' | 'lg'
 }) {
-  const blocked = !isAgentSelectable(manifest)
   return (
-    <span
-      className={`agent-badge agent-badge-${size}${blocked ? ' is-blocked' : ''}`}
-      data-agent={manifest.agentId}
-      aria-hidden="true"
-    >
-      {manifest.badgeCode}
-    </span>
+    <AgentBadgeMark
+      agentId={manifest.agentId}
+      badgeCode={manifest.badgeCode}
+      blocked={!isAgentSelectable(manifest)}
+      size={size}
+    />
   )
 }
 

@@ -33,6 +33,9 @@ const argOf = (name, fallback) => {
   return index === -1 ? fallback : args[index + 1]
 }
 const outDir = path.resolve(argOf('out', path.join(tmpdir(), 'libravion-visual-matrix-')))
+// The surface the matrix captures. The home surface keeps the delivered
+// baseline; the session surface opens a real conversation.
+const view = argOf('view', 'home')
 const sizes = argOf('sizes', '1440x900,1280x800,900x700').split(',')
   .map(item => item.split('x').map(Number))
   .filter(([w, h]) => Number.isFinite(w) && Number.isFinite(h))
@@ -147,6 +150,8 @@ const probeCode = `(() => {
     headline: document.querySelector('.alpha2-home-head h1')?.textContent?.trim() || null,
     entryTitle: document.querySelector('.alpha2 .entry-inner h1')?.textContent?.trim() || null,
     composer: !!document.querySelector('#home-agent'),
+    sessionOpen: !!document.querySelector('.alpha2-session'),
+    messageCount: document.querySelectorAll('.alpha2-message').length,
   }
 })()`
 
@@ -165,6 +170,7 @@ const report = {
   engine: 'Chromium headless over CDP (NOT the native macOS WKWebView)',
   browser: (await client.send('Browser.getVersion')).product,
   platform: process.platform,
+  view,
   sizes,
   shots: [],
   consoleErrors: [],
@@ -198,14 +204,23 @@ try {
       await send('Page.addScriptToEvaluateOnNewDocument', {
         source: 'try { localStorage.setItem("libravion.theme", "' + theme + '") } catch (e) {}',
       })
-      await send('Page.navigate', { url: origin + '/harness/index.html' })
+      await send('Page.navigate', {
+        url: origin + '/harness/index.html' + (view === 'session' ? '?view=session' : ''),
+      })
       let ready = false
       for (let i = 0; i < 80; i++) {
         try {
           // The shell is ready when the workspace root is mounted. The
           // composer is a separate question: the home shows the entry
           // surface until an Agent is connected.
-          if (await evalJson("Boolean(document.querySelector('.alpha2'))")) { ready = true; break }
+          // The shell is ready when the workspace root is mounted. The
+          // session surface also has to be open, or the matrix would
+          // photograph the home surface again.
+          const surface = await evalJson(
+            "Boolean(document.querySelector('.alpha2')) && " +
+            (view === 'session' ? "Boolean(document.querySelector('.alpha2-session'))" : "true"),
+          )
+          if (surface) { ready = true; break }
         } catch (err) {
           // The document may still be swapping; keep waiting for the shell.
         }
@@ -231,6 +246,7 @@ try {
       report.shots.push({
         file,
         width, height, theme,
+        view,
         probe,
         sha256: createHash('sha256').update(Buffer.from(data, 'base64')).digest('hex'),
       })
