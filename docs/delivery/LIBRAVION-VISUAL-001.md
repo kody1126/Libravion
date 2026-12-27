@@ -635,6 +635,6 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 
 - `npm run typecheck` 通过 · `npm run build` 通过 · `npm test` **568 / 568**
 - 像素不变：浏览器会话页与长对话矩阵 **12 / 12** 逐字节一致；原生 21 张截图逐字节一致；窄窗口矩阵 **0 / 87** 失败
-- 与 Kody 分支合并 **606 / 606**（合并提交 `4c8fb1c7ef1a323045e93e3ab185fce0d96b2d4c`，merge tree `726c49f34845c7e5615f268c6528e365a3bc245c`，冲突 0；在 `908855c` 上复跑）
+- 与 Kody 分支合并 **606 / 606**（合并提交 `6f07c928b040bb1b22a3f18fb299b818c152ecfd`，merge tree `5435103e6e21a09993d602ab4c412bfab2a2742c`，冲突 0；在 `79f650c` 上复跑）
 
 证据：`docs/delivery/evidence/meridian-visual/scroll-surface-keyboard.json`、`session-keyboard-webkit.json`、`session-keyboard-chromium.json`。
