@@ -5,7 +5,7 @@ import type { GoogleIdentityControls } from './googleIdentity'
 import { nativeMac } from './appearance'
 import { presentAgentStatus, type AgentCapabilityManifest } from './agentCapability'
 import { peekAgentAuth, peekCodexSnapshot, subscribeAgentAuth, subscribeCodexSnapshot } from './agentAccountStore'
-import { buildQuickStatuses, type QuickStatusInput } from './quickStatusModel'
+import { agentStatusDetail, buildQuickStatuses, type QuickStatusInput } from './quickStatusModel'
 import { formatStamp, isStale } from './agentAccountModel'
 import { FloatingPanel } from './floatingLayer'
 import { composerPlatform } from './composerShortcutModel'
@@ -171,7 +171,7 @@ export function AgentBottomDock({
           const state = presentAgentStatus(agent)
           const summary = quickStatuses[id]
           const detail = summary
-            ? `${summary.connectionLabel}，${summary.accountLabel === '已登录' ? '上次核对' : ''}${summary.accountLabel}，${summary.quotaLabel}，${summary.tasks.label}`
+            ? agentStatusDetail(summary)
             : state.label
           const description = `${agent.displayName} 状态：${detail}`
           return (
