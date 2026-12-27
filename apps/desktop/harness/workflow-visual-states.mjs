@@ -79,6 +79,26 @@ const readSurface = `(() => {
   })
 })()`
 
+// The diagnostics surface holds the activity panel, which shows how long
+// the runtime has been connected. That text moves every second, so the
+// samples prove that the shell's own clock is running in this engine.
+const openDiagnostics = `(() => {
+  window.dispatchEvent(new Event('libravion:open-diagnostics'))
+  return true
+})()`
+
+const watchClock = `(() => {
+  window.__lvWatch = { samples: [] }
+  const read = () => {
+    const panel = document.querySelector('.activity-panel')
+    const codes = panel ? [...panel.querySelectorAll('code')].map(node => node.textContent) : []
+    window.__lvWatch.samples.push(codes)
+  }
+  read()
+  window.__lvWatchTimer = setInterval(read, 400)
+  return true
+})()`
+
 export const states = sizes => {
   const list = []
   for (const size of sizes) {
@@ -88,6 +108,18 @@ export const states = sizes => {
       size,
       path: '/harness/index.html?view=session&turns=40&' + MANY,
       afterScript: readSurface,
+      lag: true,
+      sampleMs: 4000,
+    })
+    // The clock: the shell re-renders on its own every second, and the
+    // reading says how long that re-render held the main thread.
+    list.push({
+      name: 'clock-tick',
+      size,
+      path: '/harness/index.html?view=session&turns=40&' + MANY,
+      script: openDiagnostics,
+      expect: '.diagnostic-commands',
+      watch: watchClock,
       lag: true,
       sampleMs: 4000,
     })

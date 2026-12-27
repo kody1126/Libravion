@@ -143,6 +143,7 @@ function shoot(binary, target, state) {
     if (state.afterScript) args.push('--after-script', state.afterScript)
     if (state.expectTimeoutMs) args.push('--expect-timeout-ms', String(state.expectTimeoutMs))
     if (state.lag) args.push('--lag', 'true')
+    if (state.watch) args.push('--watch', state.watch)
     if (freezeAnimations || state.freezeAnimations) args.push('--freeze-animations', 'true')
     if (state.sampleMs) args.push('--sample-ms', String(state.sampleMs))
     const child = spawn(binary, args, {

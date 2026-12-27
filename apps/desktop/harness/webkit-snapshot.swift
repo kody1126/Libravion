@@ -207,6 +207,10 @@ let afterScript = argument("after-script", "")
 // The event loop lag probe and the window it samples.
 let lagProbe = argument("lag", "false") == "true"
 let sampleMs = Int(argument("sample-ms", "0")) ?? 0
+// A script that watches the page while the sampling window runs. It
+// leaves its reading in window.__lvWatch, and the run reads it after the
+// window.
+let watchScript = argument("watch", "")
 // A running indicator pulses forever, so two pictures of the same state
 // taken at different moments are not the same picture. Freezing the
 // animation before the picture makes the comparison possible.
@@ -231,6 +235,8 @@ final class Shot: NSObject, WKNavigationDelegate {
     let lagProbe: Bool
     let sampleMs: Int
     let freezeAnimations: Bool
+    let watchScript: String
+    var watchResult = ""
     var scriptResult = ""
     var afterResult = ""
     var lagResult = ""
@@ -238,7 +244,7 @@ final class Shot: NSObject, WKNavigationDelegate {
 
     init(url: URL, outPath: String, jsonPath: String, width: Double, height: Double, settleMs: Int, waitMs: Int,
          scriptExpression: String, expectSelector: String, expectTimeoutMs: Int, afterScript: String,
-         lagProbe: Bool, sampleMs: Int, freezeAnimations: Bool) {
+         lagProbe: Bool, sampleMs: Int, freezeAnimations: Bool, watchScript: String) {
         self.url = url
         self.outPath = outPath
         self.jsonPath = jsonPath
@@ -251,6 +257,7 @@ final class Shot: NSObject, WKNavigationDelegate {
         self.lagProbe = lagProbe
         self.sampleMs = sampleMs
         self.freezeAnimations = freezeAnimations
+        self.watchScript = watchScript
         let config = WKWebViewConfiguration()
         // A command line tool has no bundle identifier, so the default data
         // store resolves to a folder named 'undefined' in the working
@@ -378,6 +385,21 @@ final class Shot: NSObject, WKNavigationDelegate {
     // longest gap between two of its own ticks is the longest block of the
     // main thread, which is what a re-render of the shell costs.
     func startSampling() {
+        let afterWatch = { [weak self] in
+            guard let self else { return }
+            self.startLagProbe()
+        }
+        guard !watchScript.isEmpty else {
+            afterWatch()
+            return
+        }
+        webView.evaluateJavaScript(watchScript) { [weak self] _, _ in
+            guard let self else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) { afterWatch() }
+        }
+    }
+
+    func startLagProbe() {
         guard lagProbe else {
             self.readSampling()
             return
@@ -391,15 +413,26 @@ final class Shot: NSObject, WKNavigationDelegate {
     }
 
     func readSampling() {
-        guard lagProbe else {
-            self.capture()
-            return
-        }
-        webView.evaluateJavaScript(lagReadScript) { [weak self] result, _ in
+        let finish = { [weak self] in
             guard let self else { return }
-            self.lagResult = (result as? String) ?? ""
             self.capture()
         }
+        let readWatch = { next in
+            guard !self.watchScript.isEmpty else { next(); return }
+            let read = "(() => { const value = window.__lvWatch; return value === undefined ? '' : JSON.stringify(value) })()"
+            self.webView.evaluateJavaScript(read) { result, _ in
+                self.watchResult = (result as? String) ?? ""
+                next()
+            }
+        }
+        let readLag = { next in
+            guard self.lagProbe else { next(); return }
+            self.webView.evaluateJavaScript(lagReadScript) { result, _ in
+                self.lagResult = (result as? String) ?? ""
+                next()
+            }
+        }
+        readLag { readWatch(finish) }
     }
 
     // The surface never arrived: the run writes what it measured and
@@ -451,6 +484,7 @@ final class Shot: NSObject, WKNavigationDelegate {
             payload["afterResult"] = self.afterResult
             payload["lag"] = Shot.decodeObject(self.lagResult)
             payload["frozenAnimations"] = self.freezeAnimations
+            payload["watch"] = Shot.decodeObject(self.watchResult)
             let text = Shot.encode(payload)
             if !self.jsonPath.isEmpty {
                 try? text.write(toFile: self.jsonPath, atomically: true, encoding: .utf8)
@@ -488,7 +522,8 @@ let shot = Shot(url: url, outPath: outPath, jsonPath: jsonPath, width: width, he
                 settleMs: settleMs, waitMs: waitMs,
                 scriptExpression: scriptExpression, expectSelector: expectSelector,
                 expectTimeoutMs: expectTimeoutMs, afterScript: afterScript,
-                lagProbe: lagProbe, sampleMs: sampleMs, freezeAnimations: freezeAnimations)
+                lagProbe: lagProbe, sampleMs: sampleMs, freezeAnimations: freezeAnimations,
+                watchScript: watchScript)
 let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
                       styleMask: [.borderless], backing: .buffered, defer: false)
 window.contentView = shot.webView
