@@ -4,6 +4,7 @@
 import AppKit
 import Foundation
 import Darwin
+import CryptoKit
 
 func require(_ condition: Bool, _ message: String) {
     if !condition {
@@ -13,27 +14,43 @@ func require(_ condition: Bool, _ message: String) {
 }
 
 let args = CommandLine.arguments
-require(args.count == 4, "Expected app-path, commit and scratch, migration or first-install")
+require(args.count == 4 || (args.count == 5 && args[3] == "migration"),
+        "Expected app-path, commit and scratch, migration [Build-285-path] or first-install")
 let installed = args[3] == "first-install"
 let migration = args[3] == "migration"
 require(installed || migration || args[3] == "scratch", "Unknown profile")
-let app = URL(fileURLWithPath: args[1]).standardizedFileURL
+let candidate = URL(fileURLWithPath: args[1]).standardizedFileURL
+let prior = args.count == 5 ? URL(fileURLWithPath: args[4]).standardizedFileURL : nil
 let fm = FileManager.default
 let id = "com.libravion.desktop.personal"
 let existing = NSRunningApplication.runningApplications(withBundleIdentifier: id)
 require(existing.isEmpty, "Already running. No launch or termination attempted.")
-require(app.lastPathComponent == "Libravion.app" && app.resolvingSymlinksInPath().path == app.path,
-        "Expected a canonical bundle")
-require(!installed || app.path == "/Applications/Libravion.app", "Wrong Applications path")
-let info = Bundle(url: app)?.infoDictionary
-require(info?["CFBundleIdentifier"] as? String == id &&
-        info?["LibravionSourceCommit"] as? String == args[2], "Incorrect source identity")
-let signature = Process()
-signature.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-signature.arguments = ["--verify", "--strict", "--deep", app.path]
-try signature.run()
-signature.waitUntilExit()
-require(signature.terminationStatus == 0, "Invalid local seal")
+func verifyBundle(_ app: URL, commit: String) throws {
+    require(app.lastPathComponent == "Libravion.app" && app.resolvingSymlinksInPath().path == app.path,
+            "Expected a canonical bundle")
+    require(!installed || app.path == "/Applications/Libravion.app", "Wrong Applications path")
+    let info = Bundle(url: app)?.infoDictionary
+    require(info?["CFBundleIdentifier"] as? String == id &&
+            info?["LibravionSourceCommit"] as? String == commit, "Incorrect source identity")
+    let signature = Process()
+    signature.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+    signature.arguments = ["--verify", "--strict", "--deep", app.path]
+    try signature.run()
+    signature.waitUntilExit()
+    require(signature.terminationStatus == 0, "Invalid local seal")
+}
+try verifyBundle(candidate, commit: args[2])
+if let prior {
+    // The archived local Build 285 must match its independent delivery pins.
+    // No existing workspace or copy of a personal database is used.
+    try verifyBundle(prior, commit: "0e844a20d688ccc15554d9b51e0cad4a2e2c6375")
+    let file = prior.appendingPathComponent("Contents/MacOS/Libravion")
+    let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
+    let sha = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    require(prior.path != candidate.path && sha == "2be7e3106628d74d56045c2605fc9170b1488fef895db5b016bbb8b5142fcf64",
+            "Unexpected prior build")
+    print("prior=285 source_and_executable_pinned=true")
+}
 
 let scratch = URL(fileURLWithPath: "/private/tmp/libravion-launch-\(UUID().uuidString)")
 let personal = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/\(id)")
@@ -58,18 +75,30 @@ func fileID(_ url: URL) throws -> UInt64 {
     return (mode[.systemFileNumber] as! NSNumber).uint64Value
 }
 
-// Only touch a scratch root this process has just created. The v10 fixture
-// removes the two v11-only tables from an otherwise empty, clean schema.
+// Only touch a scratch root this process has just created. Use the archived
+// build when supplied, otherwise reconstruct v10 from an empty v11 schema.
 // No existing profile, authorization or personal database is ever imported.
+func ownsFixture(_ path: URL) -> Bool {
+    // Foundation may shorten /private/tmp to /tmp even when the path has no links.
+    // Check the physical path without that spelling change and pin the created file.
+    guard migration, path == database, let expectedID = dbID,
+          path.path == scratch.path + "/" + id + "/workspace-v1/workspace.sqlite3",
+          let resolved = realpath(path.path, nil) else { return false }
+    defer { free(resolved) }
+    var dir = stat()
+    var info = stat()
+    return String(cString: resolved) == path.path &&
+        lstat(scratch.path, &dir) == 0 && dir.st_uid == geteuid() &&
+        (dir.st_mode & S_IFMT) == S_IFDIR && (dir.st_mode & 0o777) == 0o700 &&
+        lstat(path.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG &&
+        info.st_ino == expectedID && info.st_nlink == 1 && info.st_uid == geteuid()
+}
+
 func sql(_ path: URL, _ statement: String, writable: Bool = false) throws -> String {
     let sqlite = Process()
     sqlite.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
     if writable {
-        require(migration && path == database && root.deletingLastPathComponent().path == scratch.path &&
-                path.resolvingSymlinksInPath().path == path.path, "Refused non-fixture mutation")
-        var info = stat()
-        require(lstat(path.path, &info) == 0 && info.st_nlink == 1 && info.st_uid == geteuid(),
-                "Untrusted fixture path")
+        require(ownsFixture(path), "Refused non-fixture mutation")
     }
     sqlite.arguments = ["-batch", "-bail", "-init", "/dev/null"] + (writable ? [] : ["-readonly"]) +
         [path.path, statement]
@@ -84,18 +113,23 @@ func sql(_ path: URL, _ statement: String, writable: Bool = false) throws -> Str
 
 func verifyMigration(pass: Int) throws {
     if pass == 1 {
+        let extraCount = prior == nil ? """
+            + (SELECT count(*) FROM project_context_revisions) + (SELECT count(*) FROM google_desktop_client)
+            """ : ""
         let empty = try sql(database, """
-            SELECT (SELECT count(*) FROM projects)+(SELECT count(*) FROM sessions)+
-                   (SELECT count(*) FROM turns)+(SELECT count(*) FROM project_context_revisions)+
-                   (SELECT count(*) FROM google_desktop_client);
+            SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM sessions) +
+                   (SELECT count(*) FROM turns) \(extraCount);
             """)
         require(empty == "0\n", "Migration requires an empty scratch workspace")
-        let seeded = try sql(database, """
-            PRAGMA foreign_keys=ON;
-            BEGIN EXCLUSIVE;
+        let reconstruct = prior == nil ? """
             DROP TABLE google_desktop_client;
             DROP TABLE project_context_revisions;
             PRAGMA user_version=10;
+            """ : ""
+        let seeded = try sql(database, """
+            PRAGMA foreign_keys=ON;
+            BEGIN EXCLUSIVE;
+            \(reconstruct)
             INSERT INTO projects VALUES(1,'Cedar');
             INSERT INTO sessions VALUES(1,1,'兰花','fixture-thread');
             INSERT INTO sessions VALUES(2,NULL,'历史',NULL);
@@ -159,6 +193,8 @@ func verifyMigration(pass: Int) throws {
 var dbID: UInt64?
 var markerID: UInt64?
 for pass in 1...(migration ? 3 : 2) {
+    let app = pass == 1 ? (prior ?? candidate) : candidate
+    let schema = pass == 1 && prior != nil ? 10 : 11
     let config = NSWorkspace.OpenConfiguration()
     config.activates = false
     config.createsNewApplicationInstance = true
@@ -200,8 +236,8 @@ for pass in 1...(migration ? 3 : 2) {
             "Unexpected provider directory")
     require(instance.terminate() && until(25, { instance.isTerminated }), "Normal termination not confirmed")
     let values = try sql(database, "PRAGMA quick_check; PRAGMA user_version;")
-    require(values == "ok\n11\n", "Unexpected workspace schema or integrity")
-    print("launch=\(pass) mode=\(args[3]) ready=true normal_exit=true stable_database=true schema=11 quick_check=ok provider_directory=absent")
+    require(values == "ok\n\(schema)\n", "Unexpected workspace schema or integrity")
+    print("launch=\(pass) mode=\(args[3]) ready=true normal_exit=true stable_database=true schema=\(schema) quick_check=ok provider_directory=absent")
     if migration { try verifyMigration(pass: pass) }
 }
 if !installed {
