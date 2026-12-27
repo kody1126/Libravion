@@ -109,6 +109,10 @@ pub(crate) fn unresolved(db: &Store, project: Option<i64>) -> Result<bool> {
 }
 
 pub(crate) fn check_rebind(db: &Store, project: i64) -> crate::Ipc<()> {
+    #[cfg(target_os = "macos")]
+    if crate::human_terminal::unresolved(db, Some(project)).unwrap_or(true) {
+        return Err("请先在此项目的本地终端核对进程状态，再更改目录".into());
+    }
     match unresolved(db, Some(project)) {
         Ok(false) => Ok(()),
         _ => Err("请先核对该项目的工程任务，再更改目录".into()),

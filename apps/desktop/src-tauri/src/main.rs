@@ -13,6 +13,8 @@ mod mac_settings;
 mod local_resources;
 #[cfg(target_os = "macos")]
 mod mac_directory;
+#[cfg(target_os = "macos")]
+mod human_terminal;
 mod project_context;
 #[cfg(target_os = "macos")]
 mod mac_environment;
@@ -454,6 +456,21 @@ fn collect_active_tasks(app: &tauri::AppHandle) -> Vec<String> {
     tasks
 }
 
+// A Human terminal blocks updates and changes to its own directory.
+// It must not disable other projects or ordinary account preferences.
+fn collect_update_tasks(app: &tauri::AppHandle) -> Vec<String> {
+    let tasks = collect_active_tasks(app);
+    #[cfg(target_os = "macos")]
+    let tasks = {
+        let mut tasks = tasks;
+        if let Some(blocker) = human_terminal::update_blocker(&app.state::<Core>()) {
+            tasks.push(blocker.into());
+        }
+        tasks
+    };
+    tasks
+}
+
 fn updater_status_value(app: &tauri::AppHandle) -> Ipc<Value> {
     let mut value = serde_json::to_value(app.state::<Core>().updates.status())
         .map_err(|_| "无法读取更新状态".to_owned())?;
@@ -462,7 +479,7 @@ fn updater_status_value(app: &tauri::AppHandle) -> Ipc<Value> {
         .ok_or_else(|| "无法读取更新状态".to_owned())?;
     object.insert(
         "activeTasks".into(),
-        serde_json::to_value(collect_active_tasks(app)).map_err(|_| "无法读取任务状态".to_owned())?,
+        serde_json::to_value(collect_update_tasks(app)).map_err(|_| "无法读取任务状态".to_owned())?,
     );
     Ok(value)
 }
@@ -525,7 +542,7 @@ async fn download_and_launch(
     // The hold has blocked new operations since before the download. Probe
     // once more immediately before replacing anything, in case an external
     // runtime started outside the command admission path.
-    let active = collect_active_tasks(app);
+    let active = collect_update_tasks(app);
     if !active.is_empty() {
         return Ok(blocked_update(active));
     }
@@ -568,12 +585,12 @@ async fn updater_install(
 ) -> Ipc<Value> {
     let channel = updates::Channel::parse(&channel)?;
     let service = app.state::<Core>().updates.clone();
-    let active = collect_active_tasks(&app);
+    let active = collect_update_tasks(&app);
     if !active.is_empty() {
         return Ok(blocked_update(active));
     }
     let hold = service.acquire_update_hold().map_err(|e| e)?;
-    let active = collect_active_tasks(&app);
+    let active = collect_update_tasks(&app);
     if !active.is_empty() {
         drop(hold);
         return Ok(blocked_update(active));
@@ -622,12 +639,12 @@ async fn updater_rollback(
             updates::PERSISTENCE_FORMAT_VERSION
         ));
     }
-    let active = collect_active_tasks(&app);
+    let active = collect_update_tasks(&app);
     if !active.is_empty() {
         return Ok(blocked_update(active));
     }
     let hold = service.acquire_update_hold().map_err(|e| e)?;
-    let active = collect_active_tasks(&app);
+    let active = collect_update_tasks(&app);
     if !active.is_empty() {
         drop(hold);
         return Ok(blocked_update(active));
@@ -713,7 +730,11 @@ fn close_workspace(window: &impl tauri::Manager<tauri::Wry>) -> bool {
     let preview = window.state::<native_preview::Host>();
     let core = window.state::<Core>();
     let auth = window.state::<agent_auth::Host>();
-    coordinate_window_close(
+    #[cfg(target_os = "macos")]
+    let terminal = window.state::<human_terminal::Host>();
+    #[cfg(target_os = "macos")]
+    if !terminal.begin_close(&core) { return false; }
+    let closed = coordinate_window_close(
         || dsh.close(),
         || preview.close(),
         || match core.registry.try_lock() {
@@ -722,7 +743,10 @@ fn close_workspace(window: &impl tauri::Manager<tauri::Wry>) -> bool {
         },
         &auth,
         || google_identity::clear_on_close(window),
-    )
+    );
+    #[cfg(target_os = "macos")]
+    if !closed { terminal.resume(); }
+    closed
 }
 
 #[cfg(all(target_os = "macos", test))]
@@ -786,6 +810,8 @@ fn main() {
             local_resources::local_resource_request,
             #[cfg(target_os = "macos")]
             local_resources::reveal_local_resource,
+            #[cfg(target_os = "macos")]
+            human_terminal::human_terminal_request,
             project_context::project_context_request,
             project_git::project_git_request,
             workflow::workflow_request,
@@ -852,6 +878,8 @@ fn main() {
             });
             app.manage(Mutex::new(agent_adapter::governance::Planner::default()));
             app.manage(engineering::Workbench::default());
+            #[cfg(target_os = "macos")]
+            app.manage(human_terminal::Host::default());
             #[cfg(target_os = "macos")]
             let profile = app.state::<google_identity::Host>().restore_desktop_client(
                 &store.0, base.join("google-identity.keychain"),
@@ -923,7 +951,16 @@ fn main() {
             // Dock / system termination may bypass the window's CloseRequested.
             // Once the OS is terminating this is a best-effort cleanup only.
             #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::ExitRequested { api, .. } = &_event {
+                if let Some(window) = _app.get_webview_window("main") {
+                    if !close_workspace(&window) { api.prevent_exit(); }
+                }
+            }
+            #[cfg(target_os = "macos")]
             if matches!(_event, tauri::RunEvent::Exit) {
+                if let Some(terminal) = _app.try_state::<human_terminal::Host>() {
+                    terminal.shutdown();
+                }
                 if let Some(window) = _app.get_webview_window("main") {
                     let _ = close_workspace(&window);
                 }
@@ -1072,7 +1109,7 @@ mod tests {
 #[cfg(test)]
 #[test]
 fn secondary_window_cannot_invoke_host_operations() {
-    for cmd in ["workspace", "workflow_request", "provider_request", "provider_stream", "request_mac_chat", "updater_check", "google_identity_status", "google_client_preferences", "project_context_request", "local_resources_snapshot", "reveal_local_resource", "choose_local_cli", "reveal_codex_installer", "open_preferences", "sync_preferences_theme", "drag_workbench"] {
+    for cmd in ["workspace", "workflow_request", "human_terminal_request", "provider_request", "provider_stream", "request_mac_chat", "updater_check", "google_identity_status", "google_client_preferences", "project_context_request", "local_resources_snapshot", "reveal_local_resource", "choose_local_cli", "reveal_codex_installer", "open_preferences", "sync_preferences_theme", "drag_workbench"] {
         assert!(!command_allowed("settings", cmd));
         assert!(!command_allowed("other", cmd));
         assert!(command_allowed("main", cmd));

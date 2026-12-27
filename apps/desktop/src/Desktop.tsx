@@ -53,6 +53,7 @@ import { WorkflowPanel } from './WorkflowPanel'
 import { destinations, resolveDispatch } from './workflow/destination'
 import type { SendSelection, WorkflowBinding } from './workflow/contract'
 import { ProjectFolderCard } from './ProjectFolderCard'
+import { HumanTerminal } from './HumanTerminal'
 import { Tier1aHostSurface } from './Tier1aHostSurface'
 import { ProjectGithubMcpCard } from './ProjectGithubMcpCard'
 import { ProjectWorkspaceContextCard } from './ProjectWorkspaceContextCard'
@@ -2528,6 +2529,7 @@ export function Desktop() {
           setDestination({ view: 'session', projectId: project.id })
         }}
         onDispatch={dispatchWorkflow} />
+      {macWorkspace && <HumanTerminal key={'terminal-' + project.id} projectId={project.id} />}
       {!macWorkspace && projectDiagnostics}
       {!macWorkspace && <ProjectGithubMcpCard projectId={project.id} />}
 
