@@ -186,6 +186,39 @@
   overflow-wrap: anywhere;
 }
 
+.mac-connection-prompt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+}
+
+@media (max-height: 650px) {
+  .alpha2-home:has(.mac-connection-prompt) {
+    padding-block: 16px;
+  }
+  .alpha2 .alpha2-home-inner:has(.mac-connection-prompt) {
+    gap: 14px;
+  }
+}
+
+.mac-connection-prompt p {
+  flex: 1 1 260px;
+  min-width: 0;
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.mac-environment > .primary {
+  justify-self: start;
+}
+
 .mac-environment {
   display: grid;
   gap: 8px;

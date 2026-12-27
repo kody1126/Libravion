@@ -147,10 +147,10 @@ def build(destination, package, expected):
     (volume / "使用说明.txt").write_text(
         "Libravion · Apple Silicon · 本机版\n\n"
         "把 Libravion 拖入 Applications，已有同名应用时请停止，避免覆盖。\n"
-        "推出磁盘后，从应用程序打开。在「Agent 与账户」核对「这台 Mac」。\n"
-        "仅在缺少独立包时，按需打开 Codex 文件夹中的固定版本依赖包，由本人在系统安装器确认。\n"
-        "已核验的独立包无需重装。使用「Libravion → Codex 隔离聊天偏好…」明确启用后，退出再打开。\n"
-        "使用独立官方登录，核对订阅和额度后再发送。旧记录不会自动重发。\n\n"
+        "从应用程序打开 Libravion，在首页或「Agent 与账户」核对这台 Mac 的安装状态。\n"
+        "仅在缺少独立包时打开映像内的 Codex 文件夹，双击随附依赖包并在系统安装器中确认，再点「重新检查」。\n"
+        "已核验的独立包无需重装。推出磁盘，点「连接 Codex」，在系统对话框中确认。\n"
+        "使用独立官方登录，完成后点「重新连接并核对账号与额度」。核对后再发送，旧记录不会自动重发。\n\n"
         "本机临时签名封装，未做 Apple 公证。保持系统安全设置。如系统拦截请停止，不要绕过。\n"
         f"源码 {commit}\n", encoding="utf-8")
     image = destination / IMAGE

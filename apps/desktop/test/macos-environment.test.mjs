@@ -20,7 +20,7 @@ const { AgentAccountCenter } = await loadDesktopModule('/src/AgentAccountCenter.
 const { installationLabel } = await loadDesktopModule('/src/MacEnvironment.tsx')
 const ids = ['codex', 'deepseek-harness', 'antigravity', 'minimax-code', 'cursor']
 const fixture = () => ({
-  offline: false, personal: true, package: 'verified', enabled: false, approved: false,
+  offline: false, personal: true, package: 'verified', permitted: true, enabled: false, approved: false,
   tools: {
     agents: ids.map(id => ({
       id, app: id === 'antigravity', version: id === 'antigravity' ? '2.43.1' : null,

@@ -217,7 +217,7 @@ pub(crate) fn snapshot() -> Value {
     }
     let package = if !Path::new(crate::native::mac_package_root()).exists() {
         "missing"
-    } else if crate::native::verify_mac_package().is_ok() {
+    } else if crate::native::inspect_mac_package().is_ok() {
         "verified"
     } else {
         "rejected"
@@ -240,6 +240,7 @@ pub(crate) fn snapshot() -> Value {
     }
     json!({"offline":false,"personal":personal,"package":package,
         "enabled":crate::native::personal_mac_b1_chat_enabled(),
+        "permitted":crate::mac_desktop::permits_chat(),
         "approved":crate::mac_desktop::next_launch(),"tools":tools})
 }
 

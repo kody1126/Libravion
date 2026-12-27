@@ -12,7 +12,10 @@ use std::{
         unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        OnceLock,
+    },
 };
 use tauri::{
     menu::{Menu, MenuItem},
@@ -29,6 +32,9 @@ static SESSION: OnceLock<Profile> = OnceLock::new();
 struct Profile {
     root: PathBuf,
     identity: String,
+    // Set before Tauri starts, or after a native, cancel-first confirmation.
+    // A request to turn off next launch never interrupts a running turn.
+    active: AtomicBool,
     _lock: File,
 }
 
@@ -145,6 +151,7 @@ impl Profile {
         Ok(Self {
             root,
             identity,
+            active: AtomicBool::new(false),
             _lock: lock,
         })
     }
@@ -155,6 +162,50 @@ impl Profile {
             &format!("b1-only {}", self.identity),
         )
         .is_ok()
+    }
+
+    fn activate(
+        &self,
+        registry: &mut native::Registry,
+        allowed: impl Fn() -> bool,
+        inspect: impl Fn() -> Result<(PathBuf, String)>,
+        confirm: impl FnOnce() -> bool,
+    ) -> crate::Ipc<bool> {
+        if !allowed() {
+            return Err("restricted".into());
+        }
+        let approved = self.approved();
+        if registry.connection.is_some()
+            || (self.active.load(Ordering::Acquire) && (!approved || registry.codex.is_some()))
+        {
+            return Err("busy".into());
+        }
+        let proof = inspect().map_err(|_| "package")?;
+        if !confirm() {
+            return Ok(false);
+        }
+        // No path, pin or approval flag comes from the webview. Revalidate
+        // after the modal, including a pending change via the native menu.
+        if !allowed() || self.approved() != approved {
+            return Err("restricted".into());
+        }
+        if inspect().map_err(|_| "package")? != proof {
+            return Err("package".into());
+        }
+        if !approved {
+            self.save(true).map_err(|_| "profile")?;
+        }
+        owned_dir(&self.root).map_err(|_| "profile")?;
+        read_record(&self.root.join(MARKER), &self.identity).map_err(|_| "profile")?;
+        if !self.approved() || !allowed() {
+            return Err("restricted".into());
+        }
+        // Keep the existing generation and catalog epochs. The normal
+        // connection path checks the pin again before it spawns anything.
+        registry.codex = Some(proof.0);
+        registry.mac_pin = Some(proof.1);
+        self.active.store(true, Ordering::Release);
+        Ok(true)
     }
 
     fn save(&self, enabled: bool) -> Result<()> {
@@ -186,6 +237,20 @@ fn startup_consent(approved: bool, offline: bool, operator: Option<&std::ffi::Os
     approved && !offline && operator.is_none_or(|v| v == "1")
 }
 
+pub(crate) fn permits_chat() -> bool {
+    startup_consent(
+        true,
+        provider_stats::no_provider_mode(),
+        env::var_os(B1).as_deref(),
+    )
+}
+
+pub(crate) fn active() -> Option<bool> {
+    SESSION
+        .get()
+        .map(|profile| permits_chat() && profile.active.load(Ordering::Acquire))
+}
+
 pub(crate) fn prepare() -> Result<()> {
     let exe = env::current_exe()?;
     if !exe.ends_with("Contents/MacOS/Libravion") {
@@ -211,20 +276,12 @@ pub(crate) fn prepare() -> Result<()> {
             .join("Library/Application Support"),
     };
     let profile = Profile::attach(&parent)?;
-    let enable = startup_consent(
-        profile.approved(),
-        provider_stats::no_provider_mode(),
-        env::var_os(B1).as_deref(),
-    );
+    // Keep an explicit operator veto intact. Never rewrite process-wide
+    // environment variables to grant consent to a running application.
+    profile
+        .active
+        .store(profile.approved() && permits_chat(), Ordering::Release);
     SESSION.set(profile).map_err(|_| "工作台已经初始化。")?;
-    // Called once from main, before Tauri or any worker is started. Only the
-    // native menu below can save this choice. The chat gate and all package,
-    // account, quota and process checks still run in the native registry.
-    if enable {
-        env::set_var(B1, "1");
-    } else {
-        env::remove_var(B1);
-    }
     Ok(())
 }
 
@@ -246,6 +303,27 @@ fn dialog(title: &str, detail: &str, action: Option<&str>) -> bool {
     alert.runModal() == 1001
 }
 
+pub(crate) fn request_chat(
+    window: &tauri::WebviewWindow,
+    registry: &mut native::Registry,
+) -> crate::Ipc<bool> {
+    let profile = SESSION.get().ok_or("restricted")?;
+    profile.activate(registry, permits_chat, native::inspect_mac_package, || {
+        let (reply, answer) = std::sync::mpsc::sync_channel(1);
+        if window.run_on_main_thread(move || {
+            let approved = dialog(
+                "在这台 Mac 上连接 Codex？",
+                "Libravion 将启动已核验的 Codex 0.179.0，使用独立登录，并在下次打开时尝试恢复连接。不会读取其他客户端的凭据或自动发送消息。发送前仍需核对账号和额度。可在菜单栏的「Codex 隔离聊天偏好」中关闭下次连接。",
+                Some("启用并连接"),
+            );
+            let _ = reply.send(approved);
+        }).is_err() {
+            return false;
+        }
+        answer.recv().unwrap_or(false)
+    })
+}
+
 pub(crate) fn close_refused() {
     dialog(
         "暂时无法退出",
@@ -262,10 +340,10 @@ fn preference() -> Result<()> {
     let profile = SESSION.get().ok_or("此操作仅适用于安装版的独立工作区。")?;
     let enabled = profile.approved();
     if !enabled {
-        if provider_stats::no_provider_mode() {
-            return Err("本机离线限制已生效。".into());
+        if !permits_chat() {
+            return Err("本次启动已限制连接，不能启用隔离聊天。".into());
         }
-        native::verify_mac_package()
+        native::inspect_mac_package()
             .map_err(|_| "未通过官方 Codex 0.179.0 固定包检查。请先安装或修复受保护的独立包。")?;
     }
     let (title, detail, button) = if enabled {
@@ -306,17 +384,21 @@ pub(crate) fn install_menu(app: &tauri::App) -> tauri::Result<()> {
         first.insert(
             &MenuItem::with_id(
                 app,
-                "libra.agents",
-                "Agent 与账户…",
+                "libra.settings",
+                "设置…",
                 true,
                 Some("CmdOrCtrl+,"),
             )?,
             1,
         )?;
+        first.insert(
+            &MenuItem::with_id(app, "libra.agents", "Agent 与账户…", true, None::<&str>)?,
+            2,
+        )?;
         if root().is_some() {
             first.insert(
                 &MenuItem::with_id(app, "libra.b1", "Codex 隔离聊天偏好…", true, None::<&str>)?,
-                2,
+                3,
             )?;
         }
     }
@@ -327,16 +409,24 @@ pub(crate) fn install_menu(app: &tauri::App) -> tauri::Result<()> {
                 let _ = w.close();
             }
         }
-        "libra.agents" => {
+        "libra.settings" | "libra.agents" => {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.set_focus();
-                let _ = w.eval("window.dispatchEvent(new Event('libravion:open-agent-settings'))");
+                let _ = w.eval(if event.id().as_ref() == "libra.settings" {
+                    "window.dispatchEvent(new Event('libravion:open-settings'))"
+                } else {
+                    "window.dispatchEvent(new Event('libravion:open-agent-settings'))"
+                });
             }
         }
         "libra.b1" => {
-            let _ = app.run_on_main_thread(|| {
+            let window = app.get_webview_window("main");
+            let _ = app.run_on_main_thread(move || {
                 if let Err(e) = preference() {
                     dialog("无法更改 Codex 隔离聊天偏好", &e.to_string(), None);
+                } else if let Some(window) = window {
+                    let _ =
+                        window.eval("window.dispatchEvent(new Event('libravion:mac-preference'))");
                 }
             });
         }
@@ -358,6 +448,94 @@ mod tests {
         assert!(!startup_consent(true, true, None));
         assert!(startup_consent(true, false, None));
         assert!(startup_consent(true, false, Some(OsStr::new("1"))));
+    }
+
+    #[test]
+    fn native_consent_requires_live_permissions_an_unchanged_package_and_an_intact_profile() {
+        let parent = env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("libra-confirm-{}", std::process::id()));
+        DirBuilder::new().mode(0o700).create(&parent).unwrap();
+        let profile = Profile::attach(&parent).unwrap();
+        let mut registry = native::Registry {
+            codex: None,
+            connection: None,
+            catalog_epoch: 7,
+            mac_pin: None,
+            mac_generation: 3,
+        };
+        let verify = || Ok((PathBuf::from("synthetic"), "fixture-pin".to_owned()));
+        let refuse = || panic!("prompt must not run");
+        assert_eq!(
+            profile.activate(&mut registry, || false, verify, refuse),
+            Err("restricted".into())
+        );
+        assert_eq!(
+            profile.activate(&mut registry, || true, || Err("invalid".into()), refuse),
+            Err("package".into())
+        );
+        assert_eq!(
+            profile.activate(&mut registry, || true, verify, || false),
+            Ok(false)
+        );
+        let policy = std::cell::Cell::new(true);
+        assert_eq!(
+            profile.activate(
+                &mut registry,
+                || policy.get(),
+                verify,
+                || {
+                    policy.set(false);
+                    true
+                }
+            ),
+            Err("restricted".into())
+        );
+        let changed = std::cell::Cell::new(false);
+        let drift = || {
+            if changed.replace(true) {
+                Ok((PathBuf::from("synthetic"), "other-pin".to_owned()))
+            } else {
+                verify()
+            }
+        };
+        assert_eq!(
+            profile.activate(&mut registry, || true, drift, || true),
+            Err("package".into())
+        );
+        assert!(!profile.approved() && !profile.active.load(Ordering::Acquire));
+        assert!(registry.codex.is_none() && registry.mac_pin.is_none());
+        let marker = profile.root.join(MARKER);
+        let backup = profile.root.join("backup");
+        fs::rename(&marker, &backup).unwrap();
+        assert_eq!(
+            profile.activate(&mut registry, || true, verify, || true),
+            Err("profile".into())
+        );
+        fs::rename(&backup, &marker).unwrap();
+        assert!(!profile.approved());
+        assert_eq!(
+            profile.activate(&mut registry, || true, verify, || true),
+            Ok(true)
+        );
+        assert!(profile.approved() && profile.active.load(Ordering::Acquire));
+        assert_eq!(registry.mac_pin.as_deref(), Some("fixture-pin"));
+        assert_eq!(registry.codex.as_deref(), Some(Path::new("synthetic")));
+        assert!(registry.connection.is_none());
+        assert_eq!((registry.catalog_epoch, registry.mac_generation), (7, 3));
+        assert_eq!(
+            profile.activate(&mut registry, || true, verify, refuse),
+            Err("busy".into())
+        );
+        profile.save(false).unwrap();
+        assert!(profile.active.load(Ordering::Acquire));
+        assert!(!profile.approved());
+        drop(profile);
+        let reopened = Profile::attach(&parent).unwrap();
+        assert!(!reopened.approved());
+        drop(reopened);
+        fs::remove_dir_all(parent).unwrap();
     }
 
     #[test]

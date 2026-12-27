@@ -147,7 +147,10 @@ export function AgentPicker({
             aria-expanded={open}
             aria-controls={open ? listId : undefined}
             disabled={disabled}
-            onClick={() => setOpen(value => !value)}
+            onClick={event => {
+              event?.currentTarget?.focus?.({ preventScroll: true })
+              setOpen(value => !value)
+            }}
           >
             {current && <AgentBadge manifest={current} />}
             <span>{current?.displayName ?? '选择 Agent'}</span>

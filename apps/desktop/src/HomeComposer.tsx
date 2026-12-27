@@ -5,7 +5,7 @@
 // control follow the selected Agent, and the thinking control disappears
 // entirely for a model that does not declare it.
 
-import { useEffect } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { useMessageInput } from './useMessageInput'
 import { ComposerShortcutHint } from './ComposerShortcutHint'
 import { ArrowUp } from 'lucide-react'
@@ -56,6 +56,7 @@ export type HomeComposerProps = {
   onSubmit: () => void | Promise<void>
   canSubmit: boolean
   submitHint: string
+  connectionPrompt?: ReactNode
   projects: readonly { id: number; name: string }[]
   projectId: number | null
   projectLocked?: boolean
@@ -77,6 +78,7 @@ export function HomeComposer({
   onSubmit,
   canSubmit,
   submitHint,
+  connectionPrompt,
   projects,
   projectId,
   projectLocked = false,
@@ -111,6 +113,7 @@ export function HomeComposer({
           {!projectLocked && quickCards.length > 0 && <p>选择 Agent，或从下方示例开始。</p>}
         </div>
 
+        {connectionPrompt}
         <div className="alpha2-composer">
           <textarea
             {...field}

@@ -506,6 +506,32 @@ async fn desktop_environment(window: tauri::WebviewWindow) -> Ipc<Value> {
     { Ok(Value::Null) }
 }
 
+/// Request the native, cancel-first confirmation, without accepting a path,
+/// an approval flag or a command from the webview. This never starts an agent.
+#[tauri::command]
+async fn request_mac_chat(window: tauri::WebviewWindow) -> Ipc<bool> {
+    only_main_window(&window)?;
+    #[cfg(target_os = "macos")]
+    {
+        tauri::async_runtime::spawn_blocking(move || {
+            let core = window.state::<Core>();
+            let _guard = core.updates.begin_agent_operation().map_err(|_| "busy")?;
+            if !collect_active_tasks(window.app_handle()).is_empty() {
+                return Err("busy".into());
+            }
+            let mut registry = core.registry.try_lock().map_err(|_| "busy")?;
+            if core.control.requested().unwrap_or(true) || !registry.active_tasks().is_empty() {
+                return Err("busy".into());
+            }
+            mac_desktop::request_chat(&window, &mut registry)
+        })
+        .await
+        .map_err(|_| "unconfirmed")?
+    }
+    #[cfg(not(target_os = "macos"))]
+    { Err("restricted".into()) }
+}
+
 #[tauri::command]
 fn gui_test_mode() -> Value {
     json!({
@@ -933,6 +959,7 @@ fn main() {
             native_preview_request,
             gui_test_mode,
             desktop_environment,
+            request_mac_chat,
             agent_account_request,
             agent_auth::agent_auth_request,
             google_identity::google_identity_status,

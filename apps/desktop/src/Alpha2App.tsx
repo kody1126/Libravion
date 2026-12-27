@@ -96,6 +96,7 @@ export type Alpha2AppProps = {
   manifests: readonly AgentCapabilityManifest[]
   composerBlock?: (agent: AgentId) => string
   googleIdentity?: GoogleIdentityControls
+  macConnectionPrompt?: ReactNode
   sessions: readonly UnifiedSession[]
   workbench: WorkbenchActivity
   execution: ConversationExecution | null
@@ -217,7 +218,8 @@ export function Alpha2App(props: Alpha2AppProps) {
     (manifest.agentId === 'codex' || isPreviewHostAgent(manifest.agentId))
   const preferredReady = props.manifests.find(m => m.agentId === 'deepseek-harness' && isReadyComposer(m))
   const composerAgentId = preferredComposerAgent ??
-    (preferredReady ?? props.manifests.find(isReadyComposer))?.agentId ?? 'deepseek-harness'
+    (preferredReady ?? props.manifests.find(isReadyComposer))?.agentId ??
+    (props.googleIdentity?.macHost ? 'codex' : 'deepseek-harness')
   const [composerModelId, setComposerModelId] = useState('')
   const [composerThinking, setComposerThinking] = useState('')
   const [composerDrafts, setComposerDrafts] = useState<Record<string, { text: string }>>({})
@@ -230,6 +232,11 @@ export function Alpha2App(props: Alpha2AppProps) {
     setView(location.view)
     if (location.view === 'home') setComposerProjectId(null)
   }, [props.destination])
+
+  useLayoutEffect(() => {
+    // All four sections share the workspace scroller, even after a long account list.
+    if (view === 'settings' && content.current) content.current.scrollTop = 0
+  }, [view, settingsTab])
 
   useLayoutEffect(() => {
     if (!focusConversation.current || props.switching || view !== 'session' || searchOpen || inboxOpen || manage) return
@@ -307,6 +314,9 @@ export function Alpha2App(props: Alpha2AppProps) {
 
   useEffect(() => {
     function onOpenAgentSettings() {
+      if (manage) return
+      setSearchOpen(false)
+      setInboxOpen(false)
       setSettingsTab('agents')
       setView('settings')
     }
@@ -561,6 +571,7 @@ export function Alpha2App(props: Alpha2AppProps) {
             {(view === 'home' || (projectComposer && projectTargetValid)) && (
               <HomeComposer
                 key={composerScope}
+                connectionPrompt={composerAgentId === 'codex' ? props.macConnectionPrompt : null}
                 manifests={props.manifests}
                 agentId={composerAgentId}
                 modelId={composerModelId}
@@ -738,6 +749,7 @@ export function Alpha2App(props: Alpha2AppProps) {
             {view === 'settings' && (
               <SettingsView
                 tab={settingsTab}
+                macHost={props.googleIdentity?.macHost === true}
                 onTabChange={setSettingsTab}
                 light={props.light}
                 onToggleTheme={props.onToggleTheme}
@@ -776,6 +788,7 @@ export function Alpha2App(props: Alpha2AppProps) {
         sessions={props.sessions}
         pendingDecisions={props.pendingDecisions}
         onSettings={() => {
+          if (manage) return
           setSearchOpen(false)
           setInboxOpen(false)
           setSettingsTab('general')

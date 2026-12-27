@@ -3,7 +3,7 @@
 // starts a login flow. Every read, auth probe, official browser sign-in,
 // cancel and reconnect happens only on an explicit user click.
 
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { copyToClipboard } from './clipboard'
 import {
@@ -32,7 +32,8 @@ import { describeConnection, hostUnavailable, type AccountHost } from './account
 import type { ReconnectResult } from './accountReconnect'
 import { GoogleAccount, unsupportedNativeHost } from './GoogleAccount'
 import type { GoogleIdentityControls } from './googleIdentity'
-import { MacEnvironment, installationLabel, useMacEnvironment } from './MacEnvironment'
+import { MacEnvironment, installationLabel, useMacEnvironment, type MacInspection } from './MacEnvironment'
+import type { MacActivation } from './MacConnection'
 import './agentAccount.css'
 
 export const READ_CODEX_LABEL = '读取 Codex 账号与额度'
@@ -57,6 +58,8 @@ function codexLoginResult(result: AgentAuthSnapshot) {
 
 export type AgentAccountCenterProps = AccountHost & {
   macHost?: boolean
+  macEnvironment?: MacInspection
+  macActivation?: MacActivation
   macB1Chat?: boolean
   googleIdentity?: GoogleIdentityControls
   /** Host callback invoked only when the user elects to reconnect. */
@@ -113,11 +116,12 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
 
   const offline = hostUnavailable(props, authSnapshot)
   const mac = props.macHost === true
-  const local = useMacEnvironment(mac, offline)
+  const fallback = useMacEnvironment(mac && !props.macEnvironment, offline)
+  const local = props.macEnvironment ?? fallback
   const unsupportedHost = mac || unsupportedNativeHost()
   const b1 = props.macB1Chat === true && props.codexDiscovered === true
   const unsupported = unsupportedHost && !b1
-  useLayoutEffect(() => () => { reconnect.current?.abort() }, [offline, unsupported])
+  useLayoutEffect(() => () => { reconnect.current?.abort() }, [offline, unsupported, mac, b1])
   const [nowMs, setNowMs] = useState(Date.now)
   useEffect(() => {
     if (!snapshot && !authSnapshot) return
@@ -273,6 +277,12 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
       if (result === 'disconnectUnknown') setNotice('无法确认原连接已断开，已停止重连。请先核对运行状态。')
       else if (result === 'busy') setNotice('已有连接操作正在进行，请稍后再试。')
       else if (result !== 'connected') setNotice('未能确认新连接，请核对运行状态。')
+      else if (mac && b1 && agent === 'codex') {
+        // Only this expressly labelled user action includes an account read.
+        // Login closes the previous catalog; never reuse its receipt.
+        clearTimeout(timer)
+        await readCodex()
+      }
     } finally {
       clearTimeout(timer)
       reconnect.current = null
@@ -307,12 +317,15 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
     nowMs,
   })
 
+  const mainAccount = (
+    <div className="alpha2-card agent-main-account">
+      <GoogleAccount controls={googleIdentity} disabled={offline} />
+    </div>
+  )
   return (
     <section className="alpha2-settings-section agent-account" aria-label="账号、计费来源与额度">
-      {mac && !offline && <MacEnvironment {...local} />}
-      <div className="alpha2-card agent-main-account">
-        <GoogleAccount controls={googleIdentity} disabled={offline} />
-      </div>
+      {mac && !offline && <MacEnvironment {...local} activation={props.macActivation} />}
+      {(!mac || !b1) && mainAccount}
       <div>
         <h3>Agent 连接与资源</h3>
         <p className="alpha2-settings-note">{ACCOUNT_CENTER_NOTICE}</p>
@@ -394,11 +407,12 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
             })
           }
           if (row.canReconnect && onReconnectAgent) {
+            const reconnectLabel = mac && isolatedCodex ? '重新连接并核对账号与额度' : RECONNECT_LABEL
             actions.push({
               key: 'reconnect',
               id: `agent-account-reconnect-${authKey}`,
-              label: reconnecting === row.id ? '正在核对连接…' : RECONNECT_LABEL,
-              ariaLabel: `${RECONNECT_LABEL}（${row.displayName}）`,
+              label: reconnecting === row.id ? '正在核对连接…' : reconnectLabel,
+              ariaLabel: `${reconnectLabel}（${row.displayName}）`,
               className: 'control-chip',
               disabled: busy || status.lockConnection,
               title: disabledReason,
@@ -452,16 +466,20 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
                     ? 'reconnect'
                     : actions[0]?.key
           const primary = actions.find(action => action.key === primaryKey)
-          const secondary = actions.filter(action => action !== primary)
+          const visible = [primary, ...(mac && isolatedCodex && primaryKey === 'read' &&
+            status.authorization !== '已授权' ? [actions.find(a => a.key === 'login')] : [])]
+            .filter((a): a is typeof actions[number] => !!a)
+          const secondary = actions.filter(action => !visible.includes(action))
           const isExpanded = expanded[row.id] === true
           const runLabel = !unsupported ? (status.run === '未知' ? '能否运行未知' : status.run)
             : !mac ? '当前系统不支持'
             : offline ? '离线' : row.id !== 'codex' ? '尚未准入'
+            : local.report?.package === 'missing' ? '缺少独立包'
             : local.report?.package === 'rejected' ? '校验未通过'
             : local.report?.enabled ? '当前不可连接' : '隔离聊天未启用'
           return (
+            <Fragment key={row.id}>
             <article
-              key={row.id}
               className="alpha2-card agent-account-card"
               aria-label={`${row.displayName} 账号、计费来源与额度`}
             >
@@ -487,7 +505,10 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
                   <div><dt>授权</dt><dd>{status.authorization}</dd></div>
                 </dl>
                 {isolatedCodex && !offline && status.authorization !== '已授权' && (
-                  <p className="agent-account-meta">使用此处的官方账号登录，再重新连接。隔离聊天不会使用终端的登录信息。</p>
+                  <p className="agent-account-meta">{row.loginWaiting ? '请在系统浏览器完成授权，也可在此取消。'
+                    : !props.codexRuntime?.connected ? '请先连接，再核对当前账号。不会自动发送之前的消息。'
+                    : status.authorization === '未授权' ? '尚未登录。请使用官方账号登录，完成后确认重新连接。'
+                    : '读取当前账号或使用官方账号登录。隔离聊天不会使用终端的登录信息。'}</p>
                 )}
                 {status.reason && !unsupported && <p className="agent-account-meta">{status.reason}</p>}
                 <div className="agent-account-status">
@@ -495,7 +516,8 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
                     {status.historical && '上次记录 · '}{row.login.label}
                   </span>
                   <span className="agent-account-detail">
-                    {status.historical && row.id === 'cursor' ? '请刷新当前命令行工具的授权状态。' : accountSummaryDetail(row)}
+                    {mac && unsupported ? disabledReason
+                      : status.historical && row.id === 'cursor' ? '请刷新当前命令行工具的授权状态。' : accountSummaryDetail(row)}
                   </span>
                 </div>
                 <p className="agent-account-meta">
@@ -514,19 +536,20 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
                 )}
               </div>
               <div className="agent-account-actions">
-                {primary && (
+                {visible.map(action => (
                   <button
+                    key={action.key}
                     type="button"
-                    id={primary.id}
-                    className={primary.className}
-                    aria-label={primary.ariaLabel}
-                    disabled={primary.disabled}
-                    title={primary.title}
-                    onClick={() => void perform(primary)}
+                    id={action.id}
+                    className={mac && isolatedCodex && action === primary ? 'primary' : action.className}
+                    aria-label={action.ariaLabel}
+                    disabled={action.disabled}
+                    title={action.title}
+                    onClick={() => void perform(action)}
                   >
-                    {primary.label}
+                    {action.label}
                   </button>
-                )}
+                ))}
                 {secondary.length > 0 && (
                   <button
                     type="button"
@@ -561,6 +584,8 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
                 <p className="agent-account-meta">连接报告的模型 · {status.models.join(' / ')}</p>
               )}
             </article>
+            {mac && isolatedCodex && mainAccount}
+            </Fragment>
           )
         })}
       </div>

@@ -631,14 +631,16 @@ pub(crate) fn mac_package_root() -> &'static str {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn verify_mac_package() -> Result<()> {
-    chat::inspect_official_b1().map(|_| ())
+pub(crate) fn inspect_mac_package() -> Result<(PathBuf, String)> {
+    chat::inspect_official_b1()
 }
 
 #[cfg(target_os = "macos")]
 pub(crate) fn personal_mac_b1_chat_enabled() -> bool {
-    !crate::provider_stats::no_provider_mode()
-        && std::env::var_os("LIBRAVION_PERSONAL_MVP_MAC_CHAT_B1").is_some_and(|v| v == "1")
+    crate::mac_desktop::active().unwrap_or_else(|| {
+        !crate::provider_stats::no_provider_mode()
+            && std::env::var_os("LIBRAVION_PERSONAL_MVP_MAC_CHAT_B1").is_some_and(|v| v == "1")
+    })
 }
 
 #[cfg(not(target_os = "macos"))]

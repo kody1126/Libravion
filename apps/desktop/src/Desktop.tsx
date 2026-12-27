@@ -163,8 +163,10 @@ import { copyToClipboard } from './clipboard'
 import { AgentAccountCenter, AgentAccountDiagnostics } from './AgentAccountCenter'
 import { AccountRuntimeContext } from './AgentBottomDock'
 import { reconnectPreviewAccount, type ReconnectResult } from './accountReconnect'
-import { peekAgentAuth, subscribeAgentAuth } from './agentAccountStore'
-import type { AccountAgentId } from './agentAccountModel'
+import { peekAgentAuth, peekCodexSnapshot, subscribeAgentAuth, subscribeCodexSnapshot } from './agentAccountStore'
+import { agentReadiness, type AccountAgentId } from './agentAccountModel'
+import { useMacEnvironment } from './MacEnvironment'
+import { MacConnectionPrompt, useMacActivation } from './MacConnection'
 import { DshFixtureDiagnostics } from './DshNativePanel'
 import { DshLive } from './DshLive'
 import './desktop.css'
@@ -287,6 +289,7 @@ export function Desktop() {
     text: string
   } | null>(null)
   const agentAuth = useSyncExternalStore(subscribeAgentAuth, peekAgentAuth)
+  const codexAccount = useSyncExternalStore(subscribeCodexSnapshot, peekCodexSnapshot)
   const [exitAcknowledged, setExitAcknowledged] = useState(false)
   // The session the user picked, tracked until the workspace store confirms it.
   const [switching, setSwitching] = useState(false)
@@ -1356,6 +1359,7 @@ export function Desktop() {
   })
   const previews = [dshManifest, agyManifest, minimaxManifest, cursorManifest]
   if (adapter?.macHost) {
+    if (adapter.blocked) codexManifest.blockReasonUserCopy = adapter.warning || '请在「Agent 与账户」核对隔离聊天。'
     for (const manifest of previews) {
       manifest.availability = 'blocked_by_gate'
       manifest.blockReasonUserCopy = '此 Agent 的进程隔离尚未在 macOS 获准。可在「Agent 与账户」查看安装状态。'
@@ -2177,6 +2181,40 @@ export function Desktop() {
         : '当前宿主不允许访问剪贴板，请手动复制诊断内容。',
     )
   }
+  // Discovery is metadata-only. Keep it alive across settings tabs; entering
+  // the account page must never start a provider or a login.
+  const macHost = adapter?.macHost === true
+  const macLocal = useMacEnvironment(macHost, !!modeHint)
+  const macBlocker = modeHint || (!macHost || !data || capabilityState.status === 'loading' ? '正在检查连接权限。'
+    : !chatAdmitted ? '未能确认文本对话权限，连接已关闭。'
+    : stopBlocked || unresolved || activityState.phase === 'process_unknown' ? '有任务或进程的结果待核对，请先检查活动面板。'
+    : busy || preview.busy || preview.stream || activityState.phase !== 'disconnected' ? '请等待当前操作结束。' : '')
+  const macActivation = useMacActivation(macLocal, adapter?.macB1Chat === true, macBlocker,
+    async () => {
+      if (working.current || accountReconnectInFlight.current) return false
+      autoConnectAttempted.current = true
+      return run('正在连接 Codex', async () => {
+        const next = await invoke<Adapter>('adapter')
+        if (next?.macHost !== true || next.macB1Chat !== true || !next.executable || next.blocked !== false)
+          throw new Error('尚未核对隔离聊天的运行环境。')
+        setAdapter(next)
+        await connectCodex()
+      })
+    })
+  // If a confirmation response was lost or superseded, the registry may
+  // already be enabled. Refresh its metadata without authorizing a retry.
+  useEffect(() => {
+    if (!macActivation.unconfirmed || macActivation.pending || !macHost || modeHint ||
+        adapter?.macB1Chat || !macLocal.report?.enabled || macLocal.report.package !== 'verified') return
+    let active = true
+    void invoke<Adapter>('adapter').then(next => {
+      if (active && next?.macHost === true && next.macB1Chat === true && next.blocked === false && next.executable) {
+        autoConnectAttempted.current = true
+        setAdapter(next)
+      }
+    }).catch(() => { /* User can retry metadata discovery. */ })
+    return () => { active = false }
+  }, [macHost, modeHint, adapter?.macB1Chat, macLocal.report, macActivation.pending, macActivation.unconfirmed])
   if (!data) return <div className="loading">{error || '正在读取本地工作区…'}</div>
   const entry = modal && !['removeResource', 'workspaceBinding'].includes(modal)
   const workspaceValidation =
@@ -2189,17 +2227,27 @@ export function Desktop() {
         }, declarationPlatform)
       : null
 
-  // Account, billing source and quota for every Agent. The panel keeps the
-  // "Agent 与账户" tab as its only surface and reads nothing until asked.
+  // Display only current-epoch evidence. Previous logins cannot verify a
+  // new connection, and the main Google identity cannot authorize an Agent.
   const accountHost = {
     noProviderMode,
     codexDiscovered: adapter?.executable ? true : adapter?.blocked === false ? false : undefined,
     codexRuntime: { connected: isConnectedPhase(activityState.phase), epoch: catalogEpoch,
       hasModels: models.length > 0, blocked: stopBlocked || !chatAdmitted },
   }
+  const readiness = agentReadiness('codex', accountHost.codexRuntime, codexAccount, agentAuth, preview.snapshot, nowMs)
+  const macReason = readiness.chat === 'preflightPassed' ? null
+    : stopBlocked || activityState.phase === 'process_unknown' ? '尚未确认旧进程已退出，暂时不能重连。'
+    : readiness.loginFlow === 'waiting' || readiness.loginFlow === 'cancelling' ? '请在账户设置中核对登录进度。'
+    : readiness.runtime !== 'connected' ? 'Codex 当前未连接，请在账户设置中检查连接。'
+    : readiness.auth === 'signedOut' ? 'Codex 尚未登录，请使用官方账号登录。'
+    : readiness.quota === 'exhausted' ? 'Codex 普通额度受限，请核对额度。'
+    : '已连接 Codex，请核对当前账号与额度。'
   const agentAccountPanel = (
     <AgentAccountCenter
-      macHost={adapter?.macHost === true}
+      macEnvironment={macLocal}
+      macActivation={macActivation}
+      macHost={macHost}
       macB1Chat={adapter?.macB1Chat === true}
       googleIdentity={googleIdentity}
       manifests={manifests}
@@ -2723,6 +2771,8 @@ export function Desktop() {
         pendingDecisions={pendingDecisions}
         onCopyDiagnosticBundle={() => void copyDiagnosticBundle()}
         diagnosticCopyState={diagnosticCopyState}
+        macConnectionPrompt={macHost && !modeHint
+          ? <MacConnectionPrompt local={macLocal} activation={macActivation} reason={macReason} /> : null}
         agentAccountPanel={agentAccountPanel}
         diagnosticsPanel={diagnosticsPanel}
         updatePanel={<SoftwareUpdateConnected />}

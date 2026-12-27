@@ -7,6 +7,7 @@ import { peekAgentAuth, peekCodexSnapshot, subscribeAgentAuth, subscribeCodexSna
 import { buildQuickStatuses, type QuickStatusInput } from './quickStatusModel'
 import { formatStamp, isStale } from './agentAccountModel'
 import { FloatingPanel } from './floatingLayer'
+import { composerPlatform } from './composerShortcutModel'
 import type { PreviewSnapshot } from './nativePreviewModel'
 import type { UnifiedSession } from './unifiedSession'
 import type { PendingDecision } from './GlobalActivityDrawer'
@@ -41,6 +42,7 @@ export function AgentBottomDock({
 }) {
   const [open, setOpen] = useState<AgentCapabilityManifest['agentId'] | 'profile' | null>(null)
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  const macShortcuts = composerPlatform(globalThis.navigator?.platform) === 'macos'
   const profileButton = useRef<HTMLButtonElement>(null)
   const profileGroup = useRef<HTMLDivElement>(null)
   const snapshot = useSyncExternalStore(subscribeCodexSnapshot, peekCodexSnapshot)
@@ -69,16 +71,29 @@ export function AgentBottomDock({
   const quick = current ? quickStatuses[current.id] : undefined
 
   useEffect(() => {
-    const handleShortcut = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.repeat || !(event.ctrlKey || event.metaKey) ||
-          event.altKey || event.shiftKey || event.key !== ',') return
-      event.preventDefault()
+    const openSettings = () => {
       setOpen(null)
       setAnchor(null)
       onSettings()
     }
+    const handleShortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat ||
+          !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key !== ',') return
+      event.preventDefault()
+      openSettings()
+    }
+    const closeDock = () => {
+      setOpen(null)
+      setAnchor(null)
+    }
     window.addEventListener('keydown', handleShortcut)
-    return () => window.removeEventListener('keydown', handleShortcut)
+    window.addEventListener('libravion:open-agent-settings', closeDock)
+    window.addEventListener('libravion:open-settings', openSettings)
+    return () => {
+      window.removeEventListener('keydown', handleShortcut)
+      window.removeEventListener('libravion:open-agent-settings', closeDock)
+      window.removeEventListener('libravion:open-settings', openSettings)
+    }
   }, [onSettings])
 
   useEffect(() => {
@@ -109,7 +124,9 @@ export function AgentBottomDock({
           className="alpha2-dock-profile-trigger" aria-label="账户与设置" title="账户与设置"
           aria-expanded={open === 'profile'}
           aria-controls={open === 'profile' ? 'agent-dock-profile-panel' : undefined}
-          onClick={() => {
+          onClick={event => {
+            // A pointer click need not focus a button in macOS WebKit.
+            event?.currentTarget?.focus?.({ preventScroll: true })
             setAnchor(null)
             setOpen(previous => previous === 'profile' ? null : 'profile')
           }}>
@@ -124,11 +141,11 @@ export function AgentBottomDock({
               <strong>本地模式</strong>
               <small>无需登录即可使用</small>
             </div>
-            <button type="button" className="alpha2-dock-profile-settings" aria-label="设置" aria-keyshortcuts="Control+,"
+            <button type="button" className="alpha2-dock-profile-settings" aria-label="设置" aria-keyshortcuts={macShortcuts ? 'Meta+,' : 'Control+,'}
               onClick={() => { profileButton.current?.focus(); setOpen(null); onSettings() }}>
               <Settings size={17} aria-hidden="true" />
               <span>设置</span>
-              <kbd aria-hidden="true">Ctrl+,</kbd>
+              <kbd aria-hidden="true">{macShortcuts ? '⌘,' : 'Ctrl+,'}</kbd>
             </button>
             <div className="alpha2-dock-profile-account">
               <GoogleAccount controls={googleIdentity} disabled={previewSnapshot?.noProviderMode === true} />
@@ -153,6 +170,7 @@ export function AgentBottomDock({
               aria-label={description}
               aria-expanded={open === id} aria-controls={open === id ? 'agent-dock-details' : undefined}
               onClick={event => {
+                event?.currentTarget?.focus?.({ preventScroll: true })
                 if (open === id) {
                   setOpen(null)
                   setAnchor(null)
