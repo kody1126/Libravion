@@ -1,3 +1,4 @@
+import { transportFixture } from './providerFixture.mjs'
 // Synthetic state and IPC only. No local inventory, AppKit, credentials,
 // browser, network, provider process or model is used by these tests.
 import { after, afterEach, test } from 'node:test'
@@ -12,6 +13,7 @@ const calls = []
 let answer
 globalThis.__TAURI_INTERNALS__ = {
   async invoke(cmd, args) {
+    ;[cmd, args] = transportFixture(cmd, args)
     calls.push([cmd, args?.request?.op, args?.request?.agent])
     return answer(cmd, args)
   },

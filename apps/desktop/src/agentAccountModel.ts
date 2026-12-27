@@ -1207,8 +1207,13 @@ export function buildAccountRows(input: {
           canReconnect: available && !gateClosed,
         }
       }
-      case 'grok-build':
-        return { ...base, ...notIntegrated(facts) }
+      case 'grok-build': {
+        const entry = notIntegrated(facts)
+        const inventory = input.preview?.agents?.['cursor-agent']?.install
+        const detected = isObject(inventory) && inventory['grokBuildDetected'] === true
+        return { ...base, ...entry, login: detected ?
+          { ...entry.login, detail: '检测到 Grok Build 命令行工具，尚未验证登录或对话接口。' } : entry.login }
+      }
       case 'cursor': {
         const previewState = input.preview?.agents?.['cursor-agent']
         const install = previewState?.install

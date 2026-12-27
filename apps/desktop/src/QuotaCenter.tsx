@@ -2,7 +2,7 @@ import {
   createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore,
   type ReactNode,
 } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { provider } from './providers/driver'
 import { Gauge, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
 import {
   accountGeneration, commitCodexSnapshot, peekAgentAuth, peekCodexSnapshot, subscribeAgentAuth, subscribeCodexSnapshot,
@@ -170,7 +170,7 @@ export function QuotaCenter({ children, light, ...nativeHost }: Props) {
       if (valid()) setFailure({ snapshot, message })
     }
     try {
-      const raw: unknown = await invoke('agent_account_request', { request: { op: 'read' } })
+      const raw: unknown = await provider.codex.account()
       if (!valid()) return
       const next = parseCodexSnapshot(raw)
       if (!next) return fail('未收到完整的账户与额度数据，请重试。')

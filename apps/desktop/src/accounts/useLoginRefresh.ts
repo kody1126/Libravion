@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { provider } from '../providers/driver'
 import { parseAgentAuthSnapshot, parseCodexSnapshot, codexLoginFailure, type AgentAuthSnapshot } from '../agentAccountModel'
 import { accountGeneration, commitAgentAuth, commitCodexSnapshot, peekAgentAuth, peekCodexSnapshot } from '../agentAccountStore'
 import type { ReconnectResult } from '../accountReconnect'
@@ -54,7 +54,7 @@ export function useLoginRefresh(
       async function poll() {
         if (!op || op.signal.aborted || !active) return
         try {
-          const next = parseAgentAuthSnapshot(await invoke('agent_auth_request', { request: { op: 'status' } }))
+          const next = parseAgentAuthSnapshot(await provider.authStatus())
           if (!active || op.signal.aborted || peekAgentAuth() !== auth) return
           if (!next?.revision || next.codexAttempt !== ticket || next.noProviderMode || !next.agents.codex) {
             clear()
@@ -98,7 +98,7 @@ export function useLoginRefresh(
       try {
         if (await reconnectNow.current('codex', op.signal) !== 'connected' || !valid()) throw Error()
         const started = Math.floor(Date.now() / 1000)
-        const next = parseCodexSnapshot(await invoke('agent_account_request', { request: { op: 'read' } }))
+        const next = parseCodexSnapshot(await provider.codex.account())
         if (!valid() || previous !== peekCodexSnapshot() || next?.connection !== 'connected' ||
             !next.catalogEpoch || !next.readAt || next.readAt < started || next.readAt * 1000 > Date.now()) throw Error()
         commitCodexSnapshot(next)

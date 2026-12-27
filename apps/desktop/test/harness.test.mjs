@@ -499,7 +499,9 @@ test('Desktop.tsx, ActivityPanel.tsx, and HarnessPanels.tsx wire Harness contrac
   const harnessPanels = readFileSync(new URL('../src/HarnessPanels.tsx', import.meta.url), 'utf8')
 
   assert.match(desktop, /invoke<unknown>\('harness_capabilities'\)/)
-  assert.match(desktop, /invoke\('cancel_turn', \{ binding \}\)/)
+  assert.match(desktop, /provider\.codex\.cancel\(binding\)/)
+  const driver = readFileSync(new URL('../src/providers/driver.ts', import.meta.url), 'utf8')
+  assert.match(driver, /request<void>\('codex', \{ op: 'cancel', binding: \{ kind: 'appServer', target \} \}\)/)
   assert.match(desktop, /WorkspaceIdentityCard/)
   // Alpha.2 pins the execution profile to the admitted chat-only profile and
   // moves the gate notices into developer diagnostics. No profile switcher and

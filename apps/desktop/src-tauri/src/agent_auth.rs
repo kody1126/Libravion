@@ -1,6 +1,6 @@
 //! Unified native account authorization & read-only auth-status host for the
 //! five Track A Agents (Codex, DeepSeek Harness, Antigravity, MiniMax Code,
-//! Cursor / Grok Build).
+//! legacy Cursor Agent). Grok Build is a separate product.
 //!
 //! Hard boundaries:
 //! - Never reads/copies credential files, cookies, or private daemon stores.
@@ -10,8 +10,8 @@
 //! - `agy login --status` was traced (2026-12-20) opening
 //!   `%USERPROFILE%\.gemini\config\config.json` with no isolation flags; the
 //!   automated probe therefore fails closed as `blocked`.
-//! - Cursor / Grok Build fails closed as `blocked` when only the Electron IDE
-//!   is installed and no standalone `cursor-agent` / `grok` CLI exists.
+//! - Cursor Agent fails closed as `blocked` when only the Electron IDE
+//!   is installed and no standalone Cursor CLI exists.
 //! - Official browser sign-in runs ONLY after an explicit user click, inside a
 //!   Windows Job (`ProcessTree`), with a 180s timeout, cancel support, and
 //!   automatic read-back verification (never assuming exit 0 == signed in).
@@ -618,7 +618,7 @@ impl Host {
             AuthAgent::CursorAgent => {
                 let probe = cursor_install_probe();
                 let cli = probe.standalone_cli.ok_or_else(|| {
-                    probe.blocked_reason.unwrap_or_else(|| "未发现 Cursor / Grok Build 独立登录命令行".into())
+                    probe.blocked_reason.unwrap_or_else(|| "未发现 Cursor 独立登录命令行".into())
                 })?;
                 let args = probe.cli_kind.unwrap_or(CursorCliKind::CursorAgent).login_args();
                 let mut cmd = Command::new(cli);
@@ -1293,8 +1293,7 @@ fn probe_cursor_with_install(
     probe_cli_with_install(install, "Cursor CLI", run_status)
 }
 
-#[tauri::command]
-pub async fn agent_auth_request(
+pub(crate) async fn dispatch(
     window: WebviewWindow,
     host: State<'_, Host>,
     core: State<'_, crate::Core>,

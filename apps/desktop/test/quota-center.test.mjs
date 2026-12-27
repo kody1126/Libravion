@@ -1,3 +1,4 @@
+import { transportFixture } from './providerFixture.mjs'
 // Synthetic Tauri replies only. No provider process, account or network.
 import { after, afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -13,6 +14,7 @@ const calls = []
 let reply
 globalThis.__TAURI_INTERNALS__ = {
   async invoke(command, args) {
+    ;[command, args] = transportFixture(command, args)
     calls.push([command, args])
     if (command !== 'agent_account_request') throw Error('unapproved method')
     return reply()

@@ -109,6 +109,8 @@ mod tests {
             "native_preview_request",
             "dsh_live_request",
             "dsh_native_fixture_send",
+            "provider_request",
+            "provider_stream",
             "antigravity",
             "minimax",
             "cursor",

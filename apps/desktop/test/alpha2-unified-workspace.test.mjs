@@ -1,3 +1,4 @@
+import { transportFixture } from './providerFixture.mjs'
 // Alpha.2 unified workspace regression. Migrated from the retired DSH Native
 // page tests: the cross-vendor session list, the capability driven composer
 // and the inline boundary states now live in one surface.
@@ -731,7 +732,8 @@ test('a delayed cancel receipt cannot update a later turn in the same Preview se
     sessions: [{ agent: 'dsh', id: 'same', nativeSessionId: 'native', locked: false, history: [] }],
   }
   globalThis.__TAURI_INTERNALS__ = {
-    invoke(command, { request }) {
+    invoke(raw, args) {
+      const [command, { request }] = transportFixture(raw, args)
       assert.equal(command, 'native_preview_request')
       operations.push(request)
       if (request.op === 'send' || request.op === 'cancel') {

@@ -27,6 +27,7 @@ mod dsh_live;
 mod dsh_live;
 mod native_preview;
 mod provider_stats;
+mod provider_driver;
 mod events;
 mod harness;
 mod engineering;
@@ -330,71 +331,6 @@ fn continuity(
 fn harness_capabilities() -> Value {
     harness::capabilities()
 }
-#[tauri::command]
-fn cancel_turn(core: State<'_, Core>, binding: stop::Binding) -> Ipc<()> {
-    core.control.request(&binding).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn adapter(core: State<'_, Core>) -> Ipc<Value> {
-    let r = core.registry.try_lock().map_err(|_| "Codex 正忙")?;
-    let status = native::access_status();
-    Ok(json!({
-        "provider": "codex",
-        "macHost": cfg!(target_os = "macos"),
-        "macB1Chat": native::personal_mac_b1_chat_enabled() && r.codex.is_some(),
-        "executable": r.codex.as_ref().map(|_| "codex"),
-        "warning": status.warning,
-        "blocked": status.blocked
-    }))
-}
-
-#[tauri::command]
-async fn connect(app: tauri::AppHandle, events: Channel<Value>) -> Ipc<native::Catalog> {
-    let guard = app
-        .state::<Core>()
-        .updates
-        .begin_agent_operation()
-        .map_err(|e| e)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let _guard = guard;
-        let core = app.state::<Core>();
-        let mut r = core.registry.try_lock().map_err(|_| "Codex 正忙")?;
-        let runtime = core.db()?.runtime_id().map_err(|e| e.to_string())?;
-        r.connect(
-            &core.cwd,
-            events::Events::new(runtime, move |v| {
-                let _ = events.send(v);
-            }),
-        )
-        .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|_| "连接中断")?
-}
-
-#[tauri::command]
-async fn send_text(
-    app: tauri::AppHandle,
-    session: i64,
-    runtime_id: String,
-    catalog_epoch: u64,
-    request_id: String,
-    model: String,
-    effort: Option<String>,
-    prompt: String,
-) -> std::result::Result<(), Value> {
-    let guard = app.state::<Core>().updates.begin_agent_operation()
-        .map_err(|_| json!({"notSent":true, "reason":"workspace"}))?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let _guard = guard;
-        app.state::<Core>().send_checked(runtime::Request {
-            session, runtime_id, catalog_epoch, request_id, model, effort, prompt,
-        })
-    })
-    .await
-    .map_err(|_| json!("发送状态未知，请核对会话"))?
-}
 
 impl Core {
     fn guard(&self) -> Ipc<()> {
@@ -418,96 +354,6 @@ impl Core {
         }
         Ok(())
     }
-}
-
-#[tauri::command]
-async fn disconnect(app: tauri::AppHandle, runtime_id: String) -> Ipc<()> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let core = app.state::<Core>();
-        let mut r = core.registry.try_lock().map_err(|_| "Codex 正忙")?;
-        if r.connection.is_none() {
-            return Ok(());
-        }
-        r.identify(&runtime_id).map_err(|e| e.to_string())?;
-        r.close("user").map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|_| "退出状态未知")?
-}
-
-#[tauri::command]
-async fn reconcile(app: tauri::AppHandle, runtime_id: String, session: i64) -> Ipc<()> {
-    let guard = app
-        .state::<Core>()
-        .updates
-        .begin_agent_operation()
-        .map_err(|e| e)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let _guard = guard;
-        let core = app.state::<Core>();
-        core.guard()?;
-        core.reconcile(&runtime_id, session)
-            .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|_| "核对中断")?
-}
-
-#[tauri::command]
-async fn dsh_live_request(app: tauri::AppHandle, request: dsh_live::Request, events: Channel<Value>) -> Ipc<Value> {
-    // Cancelling is always admitted, including while the update gate is
-    // closed; it only flags the active mailbox and never starts a new task.
-    let read_only = matches!(
-        &request,
-        dsh_live::Request::Status {} | dsh_live::Request::Cancel { .. }
-    );
-    let guard = if read_only {
-        None
-    } else {
-        Some(
-            app.state::<Core>()
-                .updates
-                .begin_agent_operation()
-                .map_err(|e| e)?,
-        )
-    };
-    tauri::async_runtime::spawn_blocking(move || {
-        let _guard = guard;
-        app.state::<dsh_live::Host>().handle(request, |event| { let _ = events.send(event); })
-    }).await.map_err(|_| "DSH 宿主中断，请检查持久化记录")?
-}
-
-#[tauri::command]
-async fn native_preview_request(window: tauri::WebviewWindow, app: tauri::AppHandle, request: native_preview::Request, events: Channel<Value>) -> Ipc<Value> {
-    if matches!(&request, native_preview::Request::SessionLifecycle { .. }) {
-        only_main_window(&window)?;
-    }
-    let read_only = matches!(
-        &request,
-        native_preview::Request::Status {} | native_preview::Request::Cancel { .. }
-    );
-    let guard = if read_only {
-        None
-    } else {
-        Some(
-            app.state::<Core>()
-                .updates
-                .begin_agent_operation()
-                .map_err(|e| e)?,
-        )
-    };
-    tauri::async_runtime::spawn_blocking(move || {
-        let _guard = guard;
-        match &request {
-            native_preview::Request::NewInProject { project_id, .. }
-            | native_preview::Request::SessionLifecycle { project_id: Some(project_id), .. } => {
-                let core = app.state::<Core>();
-                core.db()?.require_project(*project_id).map_err(|e| e.to_string())?;
-            }
-            _ => {}
-        }
-        app.state::<native_preview::Host>().handle_ipc(request, |event| { let _ = events.send(event); })
-    }).await.map_err(|_| "Native Preview 宿主中断，请核对持久化记录")?
 }
 
 #[tauri::command]
@@ -547,25 +393,6 @@ async fn request_mac_chat(window: tauri::WebviewWindow) -> Ipc<bool> {
     }
     #[cfg(not(target_os = "macos"))]
     { Err("restricted".into()) }
-}
-
-#[tauri::command]
-fn provider_access(window: tauri::WebviewWindow) -> Ipc<Value> {
-    only_main_window(&window)?;
-    Ok(json!({ "noProvider": provider_stats::no_provider_mode() }))
-}
-
-// The only operation is a read over the Codex connection the workbench already
-// owns. It runs off the UI thread because the vendor may take seconds to
-// answer, and it never starts a provider or changes the account.
-#[tauri::command]
-async fn agent_account_request(app: tauri::AppHandle, request: agent_account::Request) -> Ipc<Value> {
-    if !matches!(request, agent_account::Request::Read {}) {
-        return Err("账号与额度只支持读取".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || agent_account::read(&app.state::<Core>()))
-        .await
-        .map_err(|_| "账号读取中断，未取得结果".to_owned())
 }
 
 /// Read-only backend proof used by both the update UI and the install gate.
@@ -942,23 +769,14 @@ fn main() {
             set_project_github_repository,
             set_project_github_mcp_enabled,
             github_mcp_call,
-            adapter,
-            connect,
-            send_text,
-            disconnect,
-            reconcile,
+            provider_driver::provider_request,
+            provider_driver::provider_stream,
             continuity,
             scheduler,
             harness_capabilities,
             engineering::engineering,
-            cancel_turn,
-            dsh_live_request,
-            native_preview_request,
-            provider_access,
             desktop_environment,
             request_mac_chat,
-            agent_account_request,
-            agent_auth::agent_auth_request,
             #[cfg(target_os = "macos")]
             google_identity::desktop_client::google_client_preferences,
             google_identity::google_identity_status,
@@ -1226,7 +1044,7 @@ mod tests {
 #[cfg(test)]
 #[test]
 fn secondary_window_cannot_invoke_host_operations() {
-    for cmd in ["workspace", "adapter", "connect", "send_text", "request_mac_chat", "updater_check", "agent_auth_request", "google_identity_status", "google_client_preferences", "project_context_request", "local_resources_snapshot", "reveal_local_resource", "choose_local_cli", "reveal_codex_installer", "open_preferences", "sync_preferences_theme", "drag_workbench"] {
+    for cmd in ["workspace", "provider_request", "provider_stream", "request_mac_chat", "updater_check", "google_identity_status", "google_client_preferences", "project_context_request", "local_resources_snapshot", "reveal_local_resource", "choose_local_cli", "reveal_codex_installer", "open_preferences", "sync_preferences_theme", "drag_workbench"] {
         assert!(!command_allowed("settings", cmd));
         assert!(!command_allowed("other", cmd));
         assert!(command_allowed("main", cmd));

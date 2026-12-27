@@ -1,4 +1,4 @@
-import { Channel, invoke } from '@tauri-apps/api/core'
+import { invoke } from '@tauri-apps/api/core'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Check, Pencil, Plus, Trash2 } from 'lucide-react'
 import { ActivityPanel } from './ActivityPanel'
@@ -55,7 +55,7 @@ import { Tier1aHostSurface } from './Tier1aHostSurface'
 import { ProjectGithubMcpCard } from './ProjectGithubMcpCard'
 import { ProjectWorkspaceContextCard } from './ProjectWorkspaceContextCard'
 import { SoftwareUpdateConnected, SoftwareUpdateDiagnosticsConnected, UpdateAvailabilityConnected } from './SoftwareUpdateConnected'
-import { type Catalog, type ModelSpec, selectEffortOnModelChange, validateSelection } from './models'
+import { type ModelSpec, selectEffortOnModelChange, validateSelection } from './models'
 import {
   beginConnectAttempt,
   completeConnectAttempt,
@@ -171,6 +171,7 @@ import { reconnectPreviewAccount, type ReconnectResult } from './accountReconnec
 import { invalidateCodexAccount, peekAgentAuth, peekCodexSnapshot, subscribeAgentAuth, subscribeCodexSnapshot } from './agentAccountStore'
 import { agentReadiness, type AccountAgentId } from './agentAccountModel'
 import { useMacEnvironment } from './MacEnvironment'
+import { provider, type Adapter } from './providers/driver'
 import { useLoginRefresh } from './accounts/useLoginRefresh'
 import { MacConnectionPrompt, useMacActivation } from './MacConnection'
 import { DshLive } from './DshLive'
@@ -232,7 +233,7 @@ type Snapshot = {
     state: 'completed' | 'unknown' | 'pending' | 'note'
   }[]
 }
-type Adapter = { macHost?: boolean; macB1Chat?: boolean; executable: string | null; warning: string | null; blocked: boolean }
+
 
 const titles = {
   project: '新建项目',
@@ -903,7 +904,7 @@ export function Desktop() {
           })
         }
       })
-    invoke<Adapter>('adapter')
+    provider.codex.discover()
       .then(a => {
         if (current) setAdapter(a)
       })
@@ -916,7 +917,7 @@ export function Desktop() {
           })
         }
       })
-    invoke<{ noProvider?: boolean }>('provider_access')
+    provider.access()
       .then(mode => {
         if (current && typeof mode?.noProvider === 'boolean') setNoProviderMode(mode.noProvider)
       })
@@ -1157,7 +1158,7 @@ export function Desktop() {
     autoConnectAttempted.current = true
     autoReconnectUsed.current = true
     return run('正在断开', async () => {
-      await invoke('disconnect', { runtimeId: runtime.current })
+      await provider.codex.disconnect(runtime.current)
       connectAttempt.current++
       clearConnection()
       setActivityState(prev => markManualDisconnect(prev))
@@ -1187,7 +1188,7 @@ export function Desktop() {
     setSentCancelKey(key)
     try {
       // Must invoke directly without going through run(), because working.current is true during send_text.
-      await invoke('cancel_turn', { binding })
+      await provider.codex.cancel(binding)
       if (owner !== codexRequest.current || !owner.ownsStop(binding)) return
       setActivityState(prev => markCancelInvokeAccepted(prev, binding))
     } catch (e) {
@@ -1212,9 +1213,8 @@ export function Desktop() {
     let sawUnknownStopOrProcess = false
     let catalogRevoked = false
     setActivityState(prev => beginConnectAttempt(prev))
-    const events = new Channel<RuntimeEvent>()
     const accept = eventCursor()
-    events.onmessage = event => {
+    const receive = (event: RuntimeEvent) => {
       if (attempt !== connectAttempt.current) return
       const result = accept(event)
       if (result === 'ignored') return
@@ -1274,7 +1274,7 @@ export function Desktop() {
       if (part) setDelta(prev => prev + part)
     }
     try {
-      const catalog = await invoke<Catalog>('connect', { events })
+      const catalog = await provider.codex.connect(receive)
       if (attempt !== connectAttempt.current) return
       runtime.current = catalog.runtimeId
       if (!catalogRevoked) {
@@ -1775,7 +1775,7 @@ export function Desktop() {
       setStreamingSessionId(sessionId)
       setSubmittedMessage({ session: sessionId, request: requestId, prompt, revision: submitted })
       try {
-        await invoke('send_text', {
+        await provider.codex.send({
           session: sessionId,
           runtimeId: runtime.current,
           requestId,
@@ -2191,7 +2191,7 @@ export function Desktop() {
       const owner = createCodexRequest(runtime.current, session.id, requestId)
       codexRequest.current = owner
       try {
-        await invoke('reconcile', { runtimeId: runtime.current, session: session.id })
+        await provider.codex.reconcile(runtime.current, session.id)
       } finally {
         owner.settle()
         const revision = projectNavigationVersion.current
@@ -2261,7 +2261,7 @@ export function Desktop() {
       if (working.current || accountReconnectInFlight.current) return false
       autoConnectAttempted.current = true
       return run('正在连接 Codex', async () => {
-        const next = await invoke<Adapter>('adapter')
+        const next = await provider.codex.discover()
         if (next?.macHost !== true || next.macB1Chat !== true || !next.executable || next.blocked !== false)
           throw new Error('尚未核对隔离聊天的运行环境。')
         setAdapter(next)
@@ -2274,7 +2274,7 @@ export function Desktop() {
     if (!macActivation.unconfirmed || macActivation.pending || !macHost || modeHint ||
         adapter?.macB1Chat || !macLocal.report?.enabled || macLocal.report.package !== 'verified') return
     let active = true
-    void invoke<Adapter>('adapter').then(next => {
+    void provider.codex.discover().then(next => {
       if (active && next?.macHost === true && next.macB1Chat === true && next.blocked === false && next.executable) {
         autoConnectAttempted.current = true
         setAdapter(next)
@@ -2316,7 +2316,7 @@ export function Desktop() {
         autoReconnectUsed.current = true
         invalidateCodexAccount()
         setAdapter({ macHost: true, macB1Chat: false, blocked: true, executable: null, warning: null })
-        void invoke<Adapter>('adapter').then(next => {
+        void provider.codex.discover().then(next => {
           if (next.macHost === true) setAdapter(next)
         }).catch(() => setError('请重新检查连接设置。'))
       }}

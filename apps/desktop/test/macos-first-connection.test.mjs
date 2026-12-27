@@ -1,3 +1,4 @@
+import { transportFixture } from './providerFixture.mjs'
 // Synthetic host only. Exercise Desktop's actual discovery, consent, login
 // and reconnection callbacks without opening AppKit, a browser or a provider.
 import { test, after, afterEach } from 'node:test'
@@ -15,6 +16,7 @@ const calls = []
 let host
 globalThis.__TAURI_INTERNALS__ = {
   async invoke(command, args) {
+    ;[command, args] = transportFixture(command, args)
     calls.push(command)
     return host(command, args)
   },

@@ -1,3 +1,4 @@
+import { transportFixture } from './providerFixture.mjs'
 import { test, after, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { closeComponentServer, loadDesktopModule, textOf, buttonByText, React, TestRenderer, act } from './componentHarness.mjs'
@@ -73,6 +74,7 @@ let capabilityCalls = 0
 let adapterCalls = 0
 globalThis.__TAURI_INTERNALS__ = {
   async invoke(cmd, args) {
+    ;[cmd, args] = transportFixture(cmd, args)
     if (cmd === 'workspace') {
       if (args?.edit?.kind === 'select') data = crossProject
         ? projectSnapshot(args.edit.project, args.edit.session)
@@ -650,6 +652,7 @@ for (const edited of [false, true]) {
     const calls = []
     data = sessionSnapshot(1)
     api.invoke = async (cmd, args) => {
+      ;[cmd, args] = transportFixture(cmd, args)
       // Home clears SQLite selection, not the session directory or its ledger.
       // The generic two-session fixture does not know about session 3.
       if (cmd === 'workspace' && args?.edit?.kind === 'select') {
@@ -711,6 +714,7 @@ test('a verified new Codex conversation opens before settlement and cannot redir
   sendHold = { promise: wait.promise, args: null }
   data = sessionSnapshot(1)
   api.invoke = async (cmd, args) => {
+    ;[cmd, args] = transportFixture(cmd, args)
     if (cmd === 'workspace' && args.edit?.kind === 'session') {
       data = sessionSnapshot(3)
       // The new identity is deliberately not the first item.
@@ -759,6 +763,7 @@ for (const outcome of ['missing', 'saved', 'pending', 'retyped']) {
     let returned = false
     data = sessionSnapshot(1)
     api.invoke = async (cmd, args) => {
+      ;[cmd, args] = transportFixture(cmd, args)
       if (cmd === 'send_text') {
         count++
         request = args

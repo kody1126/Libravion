@@ -1,5 +1,4 @@
-// Thin client + React hook for the persistent multi-agent host
-// (`native_preview_request`).
+// Session projection for the ACP driver.
 //
 // The host owns the local DeepSeek Harness and Antigravity processes, the
 // session ledger and the safety gates. This module only observes and drives it;
@@ -17,7 +16,7 @@ import {
   type PreviewStreamProgress,
 } from './stateContract.ts'
 import type { PreviewExpectedSelection } from './previewPolicy'
-import { Channel, invoke } from '@tauri-apps/api/core'
+import { provider } from './providers/driver'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   isPreviewSnapshot,
@@ -81,9 +80,7 @@ function previewIpc<T = PreviewSnapshot>(
   request: PreviewOperation,
   receive: (frame: PreviewStreamEvent) => void = () => {},
 ): Promise<T> {
-  const events = new Channel<PreviewStreamEvent>()
-  events.onmessage = receive
-  return invoke<T>('native_preview_request', { request, events })
+  return provider.acp<T>(request, receive)
 }
 
 type Pending = Pick<PreviewStream, 'agent' | 'id' | 'request' | 'runtime' | 'nativeSession'> &

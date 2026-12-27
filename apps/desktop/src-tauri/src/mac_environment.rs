@@ -13,18 +13,7 @@ use std::{
 };
 use tauri::Manager;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub(crate) enum LocalAgent {
-    Codex,
-    Antigravity,
-    #[serde(rename = "deepseek-harness")]
-    DeepSeekHarness,
-    #[serde(rename = "minimax-code")]
-    MiniMaxCode,
-    Cursor,
-    GrokBuild,
-}
+pub(crate) use crate::provider_driver::Provider as LocalAgent;
 
 impl LocalAgent {
     const ALL: [Self; 6] = [

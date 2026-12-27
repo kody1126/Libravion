@@ -1567,11 +1567,10 @@ fn cursor_live_launch_gate_stays_closed_and_minimax_user_home_is_audited() {
 
     let host = Host::new(temp_root("live-gates-closed")).with_no_provider(false);
     let probe = cursor_install_probe();
-    if probe.standalone_cli.is_none() {
-        assert!(host.agent_safe_to_start(PreviewAgent::CursorAgent).is_err());
-    }
+    assert!(host.agent_safe_to_start(PreviewAgent::CursorAgent).is_err());
+    assert_ne!(probe.cli_kind, Some(CursorCliKind::Grok));
     let snap = ok(&host, json!({"op":"status"}));
-    assert_eq!(snap["agents"]["cursor-agent"]["safeToStart"], probe.standalone_cli.is_some());
+    assert_eq!(snap["agents"]["cursor-agent"]["safeToStart"], false);
     assert_eq!(snap["agents"]["cursor-agent"]["install"]["kind"], "cursor-agent");
     assert_eq!(snap["agents"]["cursor-agent"]["install"]["available"], probe.standalone_cli.is_some());
 }

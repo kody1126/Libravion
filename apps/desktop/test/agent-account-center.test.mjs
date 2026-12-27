@@ -1,3 +1,4 @@
+import { transportFixture } from './providerFixture.mjs'
 import { test, after, afterEach, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { closeComponentServer, loadDesktopModule, textOf, React, TestRenderer, act } from './componentHarness.mjs'
@@ -18,6 +19,7 @@ let answer = undefined
 let authAnswer = undefined
 globalThis.__TAURI_INTERNALS__ = {
   async invoke(cmd, args) {
+    ;[cmd, args] = transportFixture(cmd, args)
     calls.push({ cmd, args })
     if (cmd === 'agent_auth_request') {
       if (authAnswer instanceof Error) throw authAnswer

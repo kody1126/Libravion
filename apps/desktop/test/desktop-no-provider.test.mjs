@@ -1,3 +1,4 @@
+import { transportFixture } from './providerFixture.mjs'
 import { test, after, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { closeComponentServer, loadDesktopModule, textOf, buttonByText, React, TestRenderer, act } from './componentHarness.mjs'
@@ -40,6 +41,7 @@ const previewSnapshot = () => ({
 
 globalThis.__TAURI_INTERNALS__ = {
   async invoke(cmd, args) {
+    ;[cmd, args] = transportFixture(cmd, args)
     commandCalls.push(cmd)
     if (cmd === 'workspace') return { projects: [], sessions: [], resources: [], project: null, session: null, turns: [] }
     if (cmd === 'harness_capabilities') {
@@ -161,6 +163,7 @@ for (const mode of ['offline', 'unknown', 'isolated', 'unavailable']) {
     snapshot.sessions.push(session, { ...session, id: 'editable', title: 'History two',
       nativeSessionId: 'native-2', open: true, locked: false, history: [] })
     api.invoke = async (cmd, args) => {
+      ;[cmd, args] = transportFixture(cmd, args)
       if (cmd === 'provider_access') {
         if (mode === 'unknown') throw Error('missing mode')
         return { noProvider: snapshot.noProviderMode }

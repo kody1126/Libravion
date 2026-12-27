@@ -4,7 +4,7 @@
 // cancel and reconnect happens only on an explicit user click.
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { provider } from './providers/driver'
 import { copyToClipboard } from './clipboard'
 import {
   accountGeneration,
@@ -355,7 +355,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
     let timer: ReturnType<typeof setTimeout>
     async function poll() {
       try {
-        const answer: unknown = await invoke('agent_auth_request', { request: { op: 'status' } })
+        const answer: unknown = await provider.authStatus()
         if (stopped) return
         const parsed = parseAgentAuthSnapshot(answer)
         if (parsed) {
@@ -401,7 +401,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
     const started = Math.floor(Date.now() / 1000)
     setNotice('')
     try {
-      const answer: unknown = await invoke('agent_account_request', { request: { op: 'read' } })
+      const answer: unknown = await provider.codex.account()
       if (generation !== permissionGeneration.current || accountAtStart !== accountGeneration()) return
       const next = parseCodexSnapshot(answer)
       if (!next) {
@@ -440,7 +440,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
     setBusyAuth(`${op}:${key}`)
     setNotice('')
     try {
-      const answer: unknown = await invoke('agent_auth_request', { request: { op, agent: key } })
+      const answer: unknown = await provider.authenticate(agentId, op)
       if (generation !== permissionGeneration.current && mac) return
       const parsed = parseAgentAuthSnapshot(answer)
       if (!parsed || !parsed.agents[key]) {

@@ -1,4 +1,4 @@
-import { Channel, invoke } from '@tauri-apps/api/core'
+import { provider } from './providers/driver'
 import { useEffect, useRef, useState } from 'react'
 import type { AcpConfigCatalog, DshUsageUpdate } from './dshNativeModel'
 
@@ -11,6 +11,7 @@ type Snapshot = {
   admitted: boolean; connected: boolean; reason?: string; runtime: string; transport: string
   sessions: Session[]; next: string; remaining: number
 }
+export type WindowsDshOperation = Operation
 type Operation =
   | { op: 'status' | 'connect' | 'disconnect' | 'list' | 'new' }
   | { op: 'resume' | 'reconcile'; id: string }
@@ -22,9 +23,7 @@ type Frame = {
   rpc: number; message: string | null; sequence: number; kind: string; payload: unknown
 }
 function ipc(request: Operation, receive: (frame: Frame) => void = () => {}) {
-  const events = new Channel<Frame>()
-  events.onmessage = receive
-  return invoke<Snapshot>('dsh_live_request', { request, events })
+  return provider.windowsDsh<Snapshot, Frame>(request, receive)
 }
 const labels: Record<string, string> = {
   notSent: '未发送 · 未扣额度', registered: '请求已登记', delta: '正在回复', usage: '正在回复', terminal: '收到原生终态，正在保存',

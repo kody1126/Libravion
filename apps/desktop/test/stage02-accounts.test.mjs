@@ -1,3 +1,4 @@
+import { transportFixture } from './providerFixture.mjs'
 import { after, afterEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { describeConnection } from '../src/accountConnection.ts'
@@ -168,6 +169,7 @@ const calls = []
 let reply
 globalThis.__TAURI_INTERNALS__ = {
   async invoke(command, args) {
+    ;[command, args] = transportFixture(command, args)
     calls.push([command, args?.request?.op])
     return reply?.(command, args)
   },
