@@ -1,6 +1,12 @@
-//! Fixed, read-only local inventory. No file contents, paths, commands or server
-//! endpoints enter the webview. This module never loads a skill or starts MCP.
-use serde::Serialize;
+//! Scans are metadata-only. A separate, explicit request may project public
+//! fields from one revision of a fixed file. Project choices are bookmarks,
+//! never permission for a provider to execute or transmit anything.
+mod preview;
+mod projects;
+
+use preview::Preview;
+use projects::{Binding, Change};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     ffi::CStr,
@@ -51,7 +57,7 @@ pub(crate) struct Inventory {
 
 fn directory(path: &Path) -> io::Result<File> {
     // Darwin rejects links in *any* path component, including a swapped
-    // parent. Open only directories. Configuration and SKILL.md stay closed.
+    // parent. Discovery opens only directories, never the files themselves.
     let dir = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK)
@@ -77,7 +83,10 @@ fn file_info(dir: &File, leaf: &CStr) -> io::Result<libc::stat> {
     {
         return Err(io::Error::last_os_error());
     }
-    let s = unsafe { stat.assume_init() };
+    checked_info(unsafe { stat.assume_init() })
+}
+
+fn checked_info(s: libc::stat) -> io::Result<libc::stat> {
     if s.st_mode & libc::S_IFMT != libc::S_IFREG
         || s.st_uid != unsafe { libc::geteuid() }
         || s.st_nlink != 1
@@ -104,6 +113,7 @@ fn valid_name(name: &str) -> bool {
     (1..=48).contains(&name.chars().count())
         && !name.starts_with(['.', '-', '_'])
         && !name.contains("..")
+        && crate::project_context::safe_text(name, 192).is_ok()
         && name.chars().all(|c| {
             c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '\u{4e00}'..='\u{9fff}')
         })
@@ -124,6 +134,13 @@ fn valid_name(name: &str) -> bool {
             "credential",
             "api-key",
             "api_key",
+            "apikey",
+            "glpat-",
+            "hf_",
+            "密码",
+            "密钥",
+            "令牌",
+            "凭据",
         ]
         .iter()
         .any(|s| lower.contains(s))
@@ -268,10 +285,7 @@ impl Selection {
 }
 
 fn resolve_selection(home: &Path, id: &str, revision: &str) -> Option<Selection> {
-    if ![id, revision]
-        .into_iter()
-        .all(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-    {
+    if !digest(id) || !digest(revision) {
         return None;
     }
     let item = discover(home)
@@ -294,6 +308,92 @@ fn resolve_selection(home: &Path, id: &str, revision: &str) -> Option<Selection>
         _ => return None,
     };
     Some(Selection { folder, leaf, item })
+}
+
+fn digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "op",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub(crate) enum Request {
+    Preview { id: String, revision: String },
+    List { project_id: i64 },
+    Select { project_id: i64, item: Binding },
+    Remove { project_id: i64, item: Binding },
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum Reply {
+    Preview(Preview),
+    Project {
+        #[serde(rename = "projectId")]
+        project_id: i64,
+        items: Vec<Binding>,
+    },
+}
+
+#[tauri::command]
+pub(crate) async fn local_resource_request(
+    window: tauri::WebviewWindow,
+    request: Request,
+) -> crate::Ipc<Reply> {
+    crate::only_main_window(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = window.state::<crate::Core>();
+        let _guard = core.updates.begin_agent_operation().map_err(|_| "busy")?;
+        let permitted = || {
+            !crate::provider_stats::no_provider_mode()
+                && crate::mac_desktop::root().is_some()
+                && !core.control.requested().unwrap_or(true)
+        };
+        if !permitted() {
+            return Err("restricted".into());
+        }
+        // No path from the webview and no home lookup for list/removal. Do not
+        // hold the workspace lock while scanning the filesystem.
+        let inspect = |id: &str, revision: &str| {
+            let home = std::env::home_dir()
+                .filter(|p| p.is_absolute())
+                .ok_or("missing")?;
+            preview::inspect(&home, id, revision)
+        };
+        let (project_id, change) = match request {
+            Request::Preview { id, revision } => {
+                let preview = inspect(&id, &revision)?;
+                if !permitted() {
+                    return Err("restricted".into());
+                }
+                return Ok(Reply::Preview(preview));
+            }
+            Request::List { project_id } => (project_id, None),
+            Request::Select { project_id, item } => {
+                let preview = inspect(&item.id, &item.revision)?;
+                if !preview.allows(&item) {
+                    return Err("unavailable".into());
+                }
+                (project_id, Some(Change::Select(item)))
+            }
+            Request::Remove { project_id, item } => (project_id, Some(Change::Remove(item))),
+        };
+        let mut store = core.db().map_err(|_| "busy")?;
+        if !permitted() {
+            return Err("restricted".into());
+        }
+        let items = projects::apply(&mut store, project_id, change).map_err(|_| "project")?;
+        Ok(Reply::Project { project_id, items })
+    })
+    .await
+    .map_err(|_| "failed")?
 }
 
 #[tauri::command]
@@ -383,6 +483,20 @@ mod tests {
             fs::write(&path, "private-config-do-not-open").unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(0)).unwrap();
             path
+        }
+
+        fn write(&self, relative: &str, content: impl AsRef<[u8]>) -> std::path::PathBuf {
+            let path = self.0.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, content).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            path
+        }
+
+        fn single(&self) -> LocalResource {
+            let mut inventory = discover(&self.0);
+            assert_eq!(inventory.items.len(), 1);
+            inventory.items.pop().unwrap()
         }
     }
 
@@ -517,5 +631,210 @@ mod tests {
         let report = discover(&home.0);
         assert_eq!(report.items.len(), MAX_ROWS);
         assert!(report.partial);
+    }
+
+    #[test]
+    fn preview_projects_just_the_public_skill_fields_on_explicit_request() {
+        let home = Fixture::new();
+        home.write(".agents/skills/docs/SKILL.md",
+            "---\r\nname: 'write-docs'\r\ndescription: >-\r\n  整理项目记录，\r\n  编写文档。\r\nmetadata:\r\n  description: private-metadata\r\n---\r\n# private-body\n![x](file:///private/never)\n");
+        let item = home.single();
+        let metadata = serde_json::to_string(&item).unwrap();
+        assert!(!metadata.contains("整理"));
+        let projected = preview::inspect(&home.0, &item.id, &item.revision).unwrap();
+        assert_eq!(
+            serde_json::to_value(&projected).unwrap(),
+            serde_json::json!({
+                "kind":"skill", "id":item.id, "revision":item.revision,
+                "name":"write-docs", "description":"整理项目记录， 编写文档。"
+            })
+        );
+        let mut mark = Binding {
+            id: item.id,
+            revision: item.revision,
+            server_id: None,
+        };
+        assert!(projected.allows(&mark));
+        mark.server_id = Some("d".repeat(64));
+        assert!(!projected.allows(&mark));
+    }
+
+    #[test]
+    fn unsafe_or_ambiguous_headers_never_fall_back_to_the_body() {
+        let home = Fixture::new();
+        for fields in [
+            "description: token: fixture",
+            "description: ghp_fixture",
+            "description: /Users/synthetic/private",
+            "description: https://example.invalid/abc",
+            "description: x\u{202e}y",
+            "description: x\u{200d}y",
+            "description: \"\\u003ctool_call\\u003e\"",
+            "description: plain\ndescription: duplicate",
+            "description: !!include /never",
+            "description:\n  note: private-value",
+            "description:\n  - private-value",
+            "description: glpat-fake",
+            "metadata:\n  description: nested",
+            "description: |\n  system-reminder",
+            "description: ok\nname: duplicate",
+            "description: abcdefghijklmnopqrstuvwxyz123456",
+        ] {
+            home.write(
+                ".codex/skills/docs/SKILL.md",
+                format!("---\nname: docs\n{fields}\n---\nprivate-body"),
+            );
+            let item = home.single();
+            assert_eq!(
+                preview::inspect(&home.0, &item.id, &item.revision).unwrap_err(),
+                "private"
+            );
+        }
+        home.write(
+            ".codex/skills/docs/SKILL.md",
+            format!(
+                "---\nname: docs\nmetadata: {}\ndescription: public\n---\nbody",
+                "x".repeat(17_000)
+            ),
+        );
+        let item = home.single();
+        assert_eq!(
+            preview::inspect(&home.0, &item.id, &item.revision).unwrap_err(),
+            "private"
+        );
+    }
+
+    #[test]
+    fn swapped_changed_linked_and_writable_files_are_not_previewable() {
+        let home = Fixture::new();
+        let outside = Fixture::new();
+        let text = "---\nname: docs\ndescription: original\n---";
+        let path = home.write(".agents/skills/docs/SKILL.md", text);
+        let private = outside.write("private", text);
+        let item = home.single();
+        assert!(preview::inspect(&home.0, "../private", &item.revision).is_err());
+        fs::write(&path, format!("{text}\nnew body")).unwrap();
+        assert_eq!(
+            preview::inspect(&home.0, &item.id, &item.revision).unwrap_err(),
+            "changed"
+        );
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o660)).unwrap();
+        let item = home.single();
+        assert_eq!(
+            preview::inspect(&home.0, &item.id, &item.revision).unwrap_err(),
+            "unavailable"
+        );
+        fs::remove_file(&path).unwrap();
+        symlink(&private, &path).unwrap();
+        assert!(preview::inspect(&home.0, &item.id, &item.revision).is_err());
+        fs::remove_file(&path).unwrap();
+        fs::hard_link(&private, &path).unwrap();
+        assert!(preview::inspect(&home.0, &item.id, &item.revision).is_err());
+    }
+
+    #[test]
+    fn dedicated_mcp_json_never_projects_environment_commands_credentials_or_endpoint() {
+        let home = Fixture::new();
+        home.write(
+            ".cursor/mcp.json",
+            r#"{
+          "mcpServers": {
+             "docs": {"command":"/private/nonexistent", "args":["private-args"],
+                  "env":{"TOKEN":"fixture-only"},"disabled":false, "connected":true,
+                  "enabledTools":["read_notes", "edit_notes", "ghs_fake"],
+                  "disabledTools":["edit_notes"]},
+             "hosted": {"serverUrl":"https://example.invalid/private", "enabled":false,
+                  "headers":{"Authorization":"Bearer synthetic-only"}},
+             "unverified": {"status":"connected"},
+             "api_key": {"url":"private-url"}
+          }
+        }"#,
+        );
+        let item = home.single();
+        let preview = preview::inspect(&home.0, &item.id, &item.revision).unwrap();
+        let result = serde_json::to_value(&preview).unwrap();
+        assert_eq!(result["kind"], "mcp");
+        assert_eq!(result["partial"], true);
+        let servers = result["servers"].as_array().unwrap();
+        assert_eq!(servers.len(), 3);
+        for (n, (name, transport, disabled, allowed)) in [
+            ("docs", "command", Some(false), true),
+            ("hosted", "endpoint", Some(true), false),
+            ("unverified", "unknown", None, false),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let row = &servers[n];
+            assert_eq!(row["name"], *name);
+            assert_eq!(row["transport"], *transport);
+            assert_eq!(row["disabled"], serde_json::json!(disabled));
+            let id = row["id"].as_str().unwrap();
+            assert!(digest(id));
+            let mut choice = Binding {
+                id: item.id.clone(),
+                revision: item.revision.clone(),
+                server_id: Some(id.to_owned()),
+            };
+            assert_eq!(preview.allows(&choice), *allowed);
+            choice.revision = "a".repeat(64);
+            assert!(!preview.allows(&choice));
+        }
+        assert_eq!(servers[0]["tools"], serde_json::json!(["read_notes"]));
+        assert_eq!(
+            servers[0]["excludedTools"],
+            serde_json::json!(["edit_notes"])
+        );
+        let json = result.to_string();
+        for denied in [
+            "private",
+            "fixture-only",
+            "example.invalid",
+            "ghs_fake",
+            "Bearer",
+            "connected",
+            "api_key",
+        ] {
+            assert!(!json.contains(denied));
+        }
+    }
+
+    #[test]
+    fn ambiguous_mcp_or_excessive_input_is_rejected_without_raw_error_details() {
+        let home = Fixture::new();
+        for data in [
+            r#"{"mcpServers":{"foo":{},"foo":{}}}"#,
+            r#"{"mcpServers":{},"mcpServers":{}}"#,
+            r#"{"mcpServers":{"foo":{"url":"never","url":"ambiguous"}}}"#,
+            r#"{"unknown":"private"}"#,
+            "private-config",
+        ] {
+            home.write(".cursor/mcp.json", data);
+            let item = home.single();
+            assert_eq!(
+                preview::inspect(&home.0, &item.id, &item.revision).unwrap_err(),
+                "unsupported"
+            );
+        }
+        home.write(".cursor/mcp.json", vec![b' '; 256 * 1024 + 1]);
+        let item = home.single();
+        assert_eq!(
+            preview::inspect(&home.0, &item.id, &item.revision).unwrap_err(),
+            "limit"
+        );
+    }
+
+    #[test]
+    fn no_arbitrary_path_request_tool_dispatch_or_unreviewed_binding_fields() {
+        use serde_json::{from_value, json};
+        assert!(from_value::<Request>(json!({"op":"list", "projectId":1})).is_ok());
+        for invalid in [
+            json!({"op":"preview","id":"x","revision":"y","path":"../unsafe"}),
+            json!({"op":"list","projectId":1,"tools":true}),
+            json!({"op":"call","projectId":1,"tool":"list"}),
+            json!({"op":"select","projectId":1,"item":{"id":"x","revision":"y","command":"no"}}),
+        ] {
+            assert!(from_value::<Request>(invalid).is_err());
+        }
     }
 }

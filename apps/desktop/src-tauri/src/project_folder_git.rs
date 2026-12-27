@@ -1,4 +1,6 @@
-use std::{fs::File, io::Read, path::Path};
+use std::{fs::File, io::Read};
+#[cfg(any(test, not(target_os = "macos")))]
+use std::path::Path;
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct GitMetadata {
@@ -9,6 +11,9 @@ pub struct GitMetadata {
     #[cfg(target_os = "macos")]
     #[serde(skip_serializing_if = "Option::is_none")]
     local: Option<mac::LocalStatus>,
+    #[cfg(target_os = "macos")]
+    #[serde(rename = "canInspect")]
+    can_inspect: bool,
 }
 impl GitMetadata {
     fn new(state: &'static str) -> Self {
@@ -16,6 +21,8 @@ impl GitMetadata {
             state, branch: None, head: None, remote: None,
             #[cfg(target_os = "macos")]
             local: None,
+            #[cfg(target_os = "macos")]
+            can_inspect: state == "unsupported_gitdir",
         }
     }
 }
@@ -122,8 +129,16 @@ mod win {
 
 #[cfg(target_os = "macos")]
 #[path = "project_folder_git_mac.rs"]
-mod mac;
+pub(crate) mod mac;
 
+#[cfg(target_os = "macos")]
+pub(crate) fn inspect_bound(db: &crate::Store, folder: &crate::project_folder::ProjectFolder) -> GitMetadata {
+    crate::project_folder::pinned_directory(db, folder)
+        .and_then(|root| Ok(mac::inspect_open(&root)?))
+        .unwrap_or_else(|_| GitMetadata::new("inaccessible"))
+}
+
+#[cfg(any(test, not(target_os = "macos")))]
 pub fn inspect(path: &Path) -> GitMetadata {
     #[cfg(windows)]
     { win::inspect(path).unwrap_or_else(|_| GitMetadata::new("inaccessible")) }
@@ -133,7 +148,7 @@ pub fn inspect(path: &Path) -> GitMetadata {
     { let _ = path; GitMetadata::new("inaccessible") }
 }
 
-fn packed_ref(source: &str, expected: &str) -> Option<String> {
+pub(crate) fn packed_ref(source: &str, expected: &str) -> Option<String> {
     source.lines().filter_map(|line| line.split_once(' ')).find_map(|(id, name)| {
         (name == expected && is_oid(id)).then(|| id.to_ascii_lowercase())
     })
@@ -170,17 +185,18 @@ pub fn parse_head(input: &str) -> Option<String> {
         return Some(line.to_ascii_lowercase());
     }
     let branch = line.strip_prefix("ref: refs/heads/")?;
-    if branch.len() > 768 || !branch.split('/').all(safe_component) {
+    if branch.len() > 768 || !branch.split('/').all(safe_component)
+        || crate::project_context::safe_text(branch, 768).is_err() {
         return None;
     }
     Some(format!("refs/heads/{branch}"))
 }
 
-fn is_oid(s: &str) -> bool {
+pub(crate) fn is_oid(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit()) && s.bytes().any(|b| b != b'0')
 }
 
-fn safe_component(c: &str) -> bool {
+pub(crate) fn safe_component(c: &str) -> bool {
     if c.is_empty() || c.len() > 255 || c.starts_with('.') || c.ends_with('.') || c.to_ascii_lowercase().ends_with(".lock")
         || c.contains("..") || !c.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
     {
@@ -204,7 +220,9 @@ pub fn redact_remote(value: &str) -> Option<String> {
     let host = authority.rsplit('@').next()?;
     if !host.contains('.') || host.len() > 253 || !host.split('.').all(|part| !part.is_empty() && !part.starts_with('-') && !part.ends_with('-') && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) { return None; }
     if !path.split('/').all(safe_component) || !path.contains('/') { return None; }
-    Some(format!("{}/{path}", host.to_ascii_lowercase()))
+    let label = format!("{}/{path}", host.to_ascii_lowercase());
+    crate::project_context::safe_text(&label, 1024).ok()?;
+    Some(label)
 }
 
 #[cfg(test)]

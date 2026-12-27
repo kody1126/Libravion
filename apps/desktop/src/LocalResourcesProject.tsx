@@ -1,0 +1,132 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import { invoke } from '@tauri-apps/api/core'
+import { ProjectGithubMcpCard } from './ProjectGithubMcpCard'
+import {
+  parseProjectResources, sources,
+  type LocalResource, type ProjectResource, type ResourcePreferences, type ResourcePreview,
+} from './localResourcesModel'
+
+export type Project = { id: number; name: string }
+type Mutation = { op: 'select' | 'remove'; item: ProjectResource }
+
+function matches(a: ProjectResource, b: ProjectResource) {
+  return a.id === b.id && a.serverId === b.serverId
+}
+
+// The caller keys this subtree by project and scan. Never reuse project A's
+// controls, cached names or an outstanding write response in project B.
+export function useProjectChoices(project: Project | null) {
+  const [items, setItems] = useState<ProjectResource[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [unknown, setUnknown] = useState(false)
+  const active = useRef(false)
+  const epoch = useRef(0)
+  const pending = useRef(false)
+
+  async function refresh(change?: Mutation) {
+    if (!active.current || pending.current || !project || (change && !items)) return
+    const projectId = project.id
+    const call = ++epoch.current
+    pending.current = true
+    setBusy(true)
+    setUnknown(false)
+    let result: ProjectResource[] | null = null
+    try {
+      const raw = await invoke<unknown>('local_resource_request', {
+        request: { projectId, ...(change ?? { op: 'list' }) },
+      })
+      result = parseProjectResources(raw, projectId)
+      if (result && change) {
+        const same = result.find(row => matches(row, change.item))
+        if (change.op === 'select' ? same?.revision !== change.item.revision : same !== undefined) result = null
+      }
+    } catch { /* Save acknowledgement may have been lost. Re-read, never retry a write. */ }
+    if (!active.current || call !== epoch.current) return
+    pending.current = false
+    setBusy(false)
+    setItems(result)
+    setUnknown(!result)
+  }
+
+  useLayoutEffect(() => {
+    active.current = true
+    if (project) void refresh()
+    return () => {
+      active.current = false
+      pending.current = false
+      epoch.current++
+    }
+  }, [project?.id])
+
+  return { project, items, busy, unknown, refresh }
+}
+
+type Choices = ReturnType<typeof useProjectChoices>
+
+export function ProjectChoice({ choices, item, label, removeOnly = false }: {
+  choices: Choices; item: ProjectResource; label: string; removeOnly?: boolean
+}) {
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+  if (!choices.project || !choices.items) return null
+  const existing = choices.items.find(row => matches(row, item))
+  if (!existing && removeOnly) return null
+  const text = !existing ? '选入项目' : existing.revision === item.revision ? '移出项目' : '移除旧选择'
+  const projectName = choices.project.name
+  return <button type="button" className="control-chip" disabled={choices.busy}
+    title={text + ' · ' + projectName}
+    aria-label={text + ' ' + label} onClick={() => {
+      if (!mounted.current) return
+      return choices.refresh(existing ? { op: 'remove', item: existing } : { op: 'select', item })
+    }}>{text}{!removeOnly && <span className="local-target-name">{projectName}</span>}</button>
+}
+
+export function ProjectChoices({ choices, inventory, previews, preferences }: {
+  choices: Choices
+  inventory: LocalResource[]
+  previews: ReadonlyMap<string, ResourcePreview>
+  preferences: ResourcePreferences
+}) {
+  const [github, setGithub] = useState(false)
+  const { items, busy, unknown, project } = choices
+  if (!project) return null
+  const available = new Map(inventory.map(item => [item.id, item]))
+  const stale = items?.filter(mark => available.get(mark.id)?.revision !== mark.revision).length ?? 0
+  return <div className="local-project-choices">
+    <div className="local-project-header">
+      {busy && <span role="status">{items ? '正在保存选择…' : '正在读取选择…'}</span>}
+      {unknown && <p role="status">未能确认项目选择，请重新读取。如文件有变更，请重新扫描。
+        <button type="button" className="control-link" onClick={() => choices.refresh()}>重新读取</button>
+      </p>}
+      {items && !busy && <span role="status">本项目已选 {items.length - stale} 项
+        {!!stale && ' · ' + stale + ' 项已变更或无法核对'}</span>}
+      <button type="button" className="control-chip" aria-expanded={github}
+        onClick={() => setGithub(!github)}>GitHub 只读工具</button>
+    </div>
+    {items && items.length > 0 && <details className="local-selected-rows">
+      <summary>管理项目选择</summary>
+      {items.map((mark, i) => {
+        const item = available.get(mark.id)
+        const fresh = item?.revision === mark.revision
+        const hidden = preferences.get(mark.id) === 'hidden'
+        const preview = fresh && !hidden ? previews.get(mark.id) : undefined
+        const server = preview?.kind === 'mcp' && preview.servers.find(s => s.id === mark.serverId)
+        const kind = mark.serverId ? 'MCP 服务器' : 'Skill'
+        const label = hidden ? '已隐藏的 ' + kind : item
+          ? sources[item.source] + ' · ' + (mark.serverId ? (server ? server.name : kind) : item.name)
+          : kind
+        return <div className="local-selected-choice" key={mark.id + mark.serverId}>
+          <span>{i + 1}. {label}
+            {!fresh ? <small>原版本无法核对，移除后可重新选择。</small>
+              : mark.serverId && !server && !hidden && <small>预览该配置可核对服务器名称。</small>}
+          </span>
+          <ProjectChoice choices={choices} item={mark} label={'第 ' + (i + 1) + ' 项 ' + label} removeOnly />
+        </div>
+      })}
+    </details>}
+    {github && <ProjectGithubMcpCard projectId={project.id} />}
+  </div>
+}

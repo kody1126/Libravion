@@ -165,7 +165,7 @@ test('repository version fields, schema constant and local preflight agree', () 
   const schema = parseWorkspaceSchemaVersion(
     readFileSync(join(repoRoot, 'apps/desktop/src-tauri/src/store.rs'), 'utf8'),
   )
-  assert.equal(schema, 11)
+  assert.equal(schema, 12)
   assert.equal(tauri.bundle.createUpdaterArtifacts, true)
   assert.equal(tauri.plugins.updater.requireSignedVersion, true)
   const channel = version.includes('-preview.') ? 'preview' : 'stable'

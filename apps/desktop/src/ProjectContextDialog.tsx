@@ -4,8 +4,11 @@ import { AGENT_DISPLAY_NAMES } from './agentCapability'
 import {
   categories, contextRequest, discardApproval, reference,
   type Category, type ContextPreview, type ContextRef, type Destination, type Entry,
-  type ProjectHandoff, type ProjectRecords, type Source, type Sources,
+  type ContextFolder, type ProjectHandoff, type ProjectRecords, type Source, type Sources, type TransferPreview,
 } from './projectContextModel'
+import {
+  confirmTransfer, FileConfirmation, FileReview, noTransferChoice, ProjectFiles, reviewTransfer,
+} from './ProjectContextTransfer'
 
 type Props = {
   projectId: number
@@ -24,12 +27,14 @@ type Page =
   | { type: 'history'; versions: Entry[] }
   | { type: 'origins'; versions: Entry[]; sources: Entry[] }
   | { type: 'source'; choices: Sources }
+  | { type: 'transfer'; folder: ContextFolder; preview: TransferPreview }
   | { type: 'summary' | 'preview'; data: ContextPreview; items: ContextRef[] }
 
 const titles = {
   list: '项目上下文', edit: '项目记录', delete: '删除记录', history: '版本历史', origins: '生成摘要时的记录',
-  source: '从会话摘录', summary: '确认交接摘要', preview: '交接预览', attached: '本次交接',
+  source: '从会话摘录', summary: '确认交接摘要', preview: '交接预览', attached: '本次交接', transfer: '文件预览',
 }
+const transferTitles = { import: '导入 Markdown', export: '导出 Markdown', git: '预览 Git 引用' }
 
 function originText(row: Entry) {
   const origin = row.origin
@@ -40,6 +45,8 @@ function originText(row: Entry) {
         (side === 'human' ? ' · 我的提问' : ' · Agent 回复')
     }
     case 'summary': return '从 ' + origin.items.length + ' 条记录生成并确认'
+    case 'markdown': return '导入自 .libravion/CONTEXT.md · SHA-256 ' + origin.digest.slice(0, 12)
+    case 'git': return '已确认的 Git 工作树快照'
     case 'edited': return '手动修订'
     case 'deleted': return '已删除'
     default: return '手动添加'
@@ -69,6 +76,8 @@ export function ProjectContextDialog({ projectId, destination, attached, onClose
   const running = useRef(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [transferChoice, setTransferChoice] = useState(noTransferChoice)
   const [records, setRecords] = useState<ProjectRecords | null>(null)
   const [page, setPage] = useState<Page>({ type: attached ? 'attached' : 'list' })
   const [selected, setSelected] = useState<ContextRef[]>([])
@@ -93,6 +102,7 @@ export function ProjectContextDialog({ projectId, destination, attached, onClose
     running.current = true
     setBusy(true)
     setError('')
+    setNotice('')
     try {
       const response = await work()
       if (generation.current === current) apply(response)
@@ -152,6 +162,7 @@ export function ProjectContextDialog({ projectId, destination, attached, onClose
 
   useLayoutEffect(() => {
     if (pane.current) pane.current.scrollTop = 0
+    if (page.type === 'transfer') return () => discardApproval(projectId, page.preview.data.review.ticket)
     if (page.type !== 'preview' && page.type !== 'summary') return
     return () => discardApproval(projectId, page.data.ticket)
   }, [page, projectId])
@@ -191,6 +202,15 @@ export function ProjectContextDialog({ projectId, destination, attached, onClose
     const show = (data: ContextPreview) => setPage({ type, data, items })
     if (type === 'summary') void run(() => contextRequest(projectId, 'summary', { items }), show)
     else if (destination) void run(() => contextRequest(projectId, 'preview', { items, destination }), show)
+  }
+
+  function reviewFile(kind: TransferPreview['kind']) {
+    const folder = records?.folder
+    if (!folder || !records.transfers) return
+    void run(() => reviewTransfer(projectId, folder, kind, selected), preview => {
+      setTransferChoice(noTransferChoice)
+      setPage({ type: 'transfer', folder, preview })
+    })
   }
 
   function form(excerpt: boolean) {
@@ -234,6 +254,8 @@ export function ProjectContextDialog({ projectId, destination, attached, onClose
             <button type="button" disabled={busy || !records} onClick={selectSource}><Quote size={14} />从会话摘录</button>
             <button type="button" disabled={busy} onClick={() => load()}>刷新</button>
           </div>
+          {notice && <p role="status" className="pc-notice">{notice}</p>}
+          {records?.transfers && <ProjectFiles folder={records.folder} busy={busy} count={selected.length} onReview={reviewFile} />}
           {!busy && records && active.length === 0 && (
             <div className="pc-empty">
               <strong>留下目标、成果或下一步</strong>
@@ -295,6 +317,23 @@ export function ProjectContextDialog({ projectId, destination, attached, onClose
           </div>
         </>
       )
+      break
+    case 'transfer':
+      content = <FileReview folder={page.folder} preview={page.preview} choice={transferChoice}
+        onChoice={setTransferChoice} busy={busy} />
+      actions = <FileConfirmation preview={page.preview} choice={transferChoice} busy={busy}
+        onConfirm={() => load(async () => {
+          const current = generation.current
+          try {
+            const completed = await confirmTransfer(projectId, page.folder, page.preview, transferChoice)
+            if (current === generation.current) setNotice(completed)
+          } catch (reason) {
+            // The native ticket is one-use even on a conflict or lost reply.
+            // Never retry a write against this preview.
+            if (current === generation.current) setPage({ type: 'list' })
+            throw typeof reason === 'string' ? reason : '无法确认操作结果，请刷新列表并核对文件后再试。'
+          }
+        })} />
       break
     case 'edit': {
       const previous = page.entry && reference(page.entry)
@@ -434,7 +473,7 @@ export function ProjectContextDialog({ projectId, destination, attached, onClose
         <div className="pc-head">
           {page.type !== 'list' && page.type !== 'attached' &&
             <button type="button" disabled={busy} onClick={back} aria-label={page.type === 'origins' ? '返回版本历史' : '返回项目记录'}><ArrowLeft size={17} /></button>}
-          <h2>{titles[page.type]}</h2>
+          <h2>{page.type === 'transfer' ? transferTitles[page.preview.kind] : titles[page.type]}</h2>
           <bdi>{records?.name}</bdi>
           <button type="button" disabled={busy} aria-label="关闭项目上下文" onClick={onClose}><X size={17} /></button>
         </div>

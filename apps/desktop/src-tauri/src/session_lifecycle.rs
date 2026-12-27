@@ -449,7 +449,7 @@ mod tests {
         let dir = crate::app_data::fixture_dir("backup-sync");
         let path = dir.join("workspace.sqlite3");
         let db = seed(&path)?;
-        db.0.execute_batch("DROP TABLE google_desktop_client; DROP TABLE project_context_revisions; DROP TABLE session_lifecycle; PRAGMA user_version=9;")?;
+        crate::store::prior_fixture(&db.0, 9)?;
         drop(db);
         let original = std::fs::read(&path)?;
         let result = Store::open_with_backup_sync(&path, |backup| {
@@ -483,7 +483,7 @@ mod tests {
                 "old.sqlite3"
             });
             let db = seed(&path)?;
-            db.0.execute_batch("DROP TABLE google_desktop_client; DROP TABLE project_context_revisions; DROP TABLE session_lifecycle; PRAGMA user_version=9;")?;
+            crate::store::prior_fixture(&db.0, 9)?;
             if broken {
                 db.0.execute_batch("CREATE TABLE session_lifecycle(sentinel);")?;
             }

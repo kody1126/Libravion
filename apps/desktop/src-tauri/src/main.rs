@@ -43,6 +43,7 @@ mod store;
 mod tier1a_ipc;
 mod session_lifecycle;
 mod project_folder;
+mod project_git;
 mod project_folder_git;
 mod github_mcp;
 mod google_identity;
@@ -133,8 +134,8 @@ fn read_project_folder(
     project_id: i64,
 ) -> Ipc<Option<project_folder::ProjectFolder>> {
     only_main_window(&window)?;
-    let binding = core.db()?.project_folder(project_id).map_err(|e| e.to_string())?;
-    Ok(binding.map(project_folder::ProjectFolder::inspect_git))
+    let db = core.db()?;
+    project_folder::read_binding(&db, project_id)
 }
 
 #[tauri::command]
@@ -144,6 +145,8 @@ fn unbind_project_folder(window: tauri::WebviewWindow, core: State<'_, Core>, pr
     let _binding = bench.binding_guard(project_id)?;
     let mut db = core.db()?;
     engineering::check_rebind(&db, project_id)?;
+    project_context::revoke_for_binding(&db, &window.state::<native_preview::Host>(), project_id)
+        .map_err(|e| e.to_string())?;
     db.unbind_project_folder(project_id).map_err(|e| e.to_string())
 }
 
@@ -195,12 +198,12 @@ async fn pick_project_folder(
         let core = window.state::<Core>();
         let bench = window.state::<engineering::Workbench>();
         let _binding = bench.binding_guard(project_id)?;
-        let binding = {
-            let mut db = core.db()?;
-            engineering::check_rebind(&db, project_id)?;
-            db.bind_project_folder(project_id, &path).map_err(|e| e.to_string())?
-        };
-        Ok(Some(binding.inspect_git()))
+        let mut db = core.db()?;
+        engineering::check_rebind(&db, project_id)?;
+        project_context::revoke_for_binding(&db, &window.state::<native_preview::Host>(), project_id)
+            .map_err(|e| e.to_string())?;
+        db.bind_project_folder(project_id, &path).map_err(|e| e.to_string())?;
+        project_folder::read_binding(&db, project_id)
     }
     #[cfg(windows)]
     {
@@ -229,12 +232,12 @@ async fn pick_project_folder(
         let core = window.state::<Core>();
         let bench = window.state::<engineering::Workbench>();
         let _binding = bench.binding_guard(project_id)?;
-        let binding = {
-            let mut db = core.db()?;
-            engineering::check_rebind(&db, project_id)?;
-            db.bind_project_folder(project_id, &path).map_err(|e| e.to_string())?
-        };
-        Ok(Some(binding.inspect_git()))
+        let mut db = core.db()?;
+        engineering::check_rebind(&db, project_id)?;
+        project_context::revoke_for_binding(&db, &window.state::<native_preview::Host>(), project_id)
+            .map_err(|e| e.to_string())?;
+        db.bind_project_folder(project_id, &path).map_err(|e| e.to_string())?;
+        project_folder::read_binding(&db, project_id)
     }
 }
 
@@ -926,8 +929,11 @@ fn main() {
             #[cfg(target_os = "macos")]
             local_resources::local_resources_snapshot,
             #[cfg(target_os = "macos")]
+            local_resources::local_resource_request,
+            #[cfg(target_os = "macos")]
             local_resources::reveal_local_resource,
             project_context::project_context_request,
+            project_git::project_git_request,
             workspace,
             pick_project_folder,
             read_project_folder,

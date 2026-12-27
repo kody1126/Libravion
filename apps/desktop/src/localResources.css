@@ -160,3 +160,105 @@
 .local-resource-filters button:hover,
 .local-resource-list .local-mark:hover { background: var(--hover); color: var(--ink); }
 .local-resource-scope p { margin-top: 6px; }
+
+.local-resource-project,
+.local-project-choices,
+.local-mcp-preview,
+.local-public-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.local-resource-project {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+}
+
+.local-resource-project > label,
+.local-project-header,
+.local-selected-choice,
+.local-resource-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 8px;
+}
+
+.local-resource-project > label {
+  font-weight: 600;
+}
+
+.local-resource-project select {
+  font: inherit;
+  flex: 1 1 180px;
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  color: var(--ink);
+  background: var(--inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  min-height: 32px;
+  padding-inline: 8px;
+}
+
+.local-resources :is(summary, button, select):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.local-project-header,
+.local-selected-choice {
+  justify-content: space-between;
+}
+
+.local-project-header,
+.local-resource-project > p,
+.local-project-header p,
+.local-selected-choice small {
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 0;
+  color: var(--sub);
+}
+
+.local-selected-rows summary { cursor: pointer; }
+.local-selected-choice { padding-top: 8px; }
+.local-selected-choice span { flex: 1 1 160px; }
+.local-selected-choice small { display: block; }
+.local-resource-actions { margin-top: 8px; }
+.local-resource-actions > :is(p, div) { flex: 1 1 100%; }
+.local-resources .alpha2-github-card :is(.alpha2-card-row, .alpha2-activity-actions) { flex-wrap: wrap; }
+.local-resources .alpha2-github-form input { min-width: 0; }
+.local-resources .control-chip { white-space: normal; max-width: 100%; }
+
+.local-public-preview {
+  justify-items: start;
+  gap: 4px;
+  min-width: 0;
+  background: var(--inset);
+  border-left: 2px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  color: var(--ink);
+  user-select: text;
+}
+
+.local-public-preview .control-chip {
+  margin-top: 4px;
+  color: var(--lr-text-link);
+  background: var(--panel);
+}
+
+.local-target-name {
+  color: var(--ink);
+  max-width: 22ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}

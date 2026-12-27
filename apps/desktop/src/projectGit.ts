@@ -1,0 +1,151 @@
+import { invoke } from '@tauri-apps/api/core'
+
+type Tree = {
+  name: string
+  branch: string | null
+  commit: string | null
+  current: boolean
+  locked: boolean
+}
+
+type Change = { path: string; status: string }
+type Branch = { name: string; commit: string }
+
+export type GitReport = {
+  snapshot: string
+  trees: Tree[]
+  branches: Branch[]
+  branchesPartial: boolean
+  changes: Change[]
+  hidden: number
+  truncated: boolean
+  partial: boolean
+  operation: boolean
+}
+
+type Scope = { projectId: number; boundAtMs: number }
+type Mutation = { op: 'switch'; worktree: number } | { op: 'create'; branch: string }
+
+const failures = {
+  Busy: '工作区正在处理其他任务，或上一次任务结果尚待核对。请稍后重试。',
+  Stale: '绑定、分支或文件已变动。请刷新目录信息后重新查看。',
+  Untrusted: '无法安全读取目录。请检查目录权限、链接和本地磁盘状态。',
+  Tools: '未找到可信的 Git。请在这台 Mac 上安装 Apple 命令行工具后重试。',
+  Layout: '无法核对仓库结构。请绑定普通 Git 仓库或同级工作树。暂不支持子模块、链接文件和稀疏检出。',
+  Limit: '文件数量、大小、差异或检查时间超过本地限制。请在 Git 客户端查看。',
+  Protected: '为保护本地数据，无法显示此内容。请用本地编辑器核对敏感、二进制或超长文本。',
+  Dirty: '当前或目标工作树有未提交改动、操作锁或未核对的文件。请先在 Git 客户端处理，再刷新状态。',
+  Unborn: '尚无可用提交。请先在 Git 客户端完成首次提交。',
+  Collision: '分支、工作树、目录或锁已存在。请刷新后选择其他名称。',
+  Name: '请使用 1 至 48 个英文字母、数字、连字符、下划线或点，以字母或数字开头。',
+  Volume: '新工作树需要位于本机启动磁盘上的同级目录。',
+  Partial: '创建可能只完成了部分步骤。请先核对分支、工作树登记、目录和锁，确认结果前请勿重复创建。',
+} as const
+
+export function gitFailure(reason: unknown) {
+  return typeof reason === 'string' && Object.hasOwn(failures, reason)
+    ? failures[reason as keyof typeof failures]
+    : '未能确认 Git 操作结果。请先刷新目录信息，核对后再试。'
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+const control = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/u
+
+function validPath(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 1024 &&
+    !control.test(value) && !/[\\:]/.test(value) && value.split('/').every(part =>
+      !!part && part.trim() === part && part !== '.' && part !== '..' && part.length <= 255 &&
+      !/^(?:\.git|\.env(?:\.(?!example$|template$|sample$).*)?|\.ssh|\.aws|\.netrc|\.npmrc|auth\.json|\.git-credentials)$/i.test(part))
+}
+
+function validTree(value: unknown): value is Tree {
+  return record(value) && validPath(value.name) && !value.name.includes('/') &&
+    (value.branch === null || (validPath(value.branch) && /^[A-Za-z0-9_.\/-]{1,768}$/.test(value.branch))) &&
+    (value.commit === null || (typeof value.commit === 'string' && /^[a-f0-9]{40}$/.test(value.commit) && !/^0+$/.test(value.commit))) &&
+    (value.branch !== null || value.commit !== null) && typeof value.current === 'boolean' && typeof value.locked === 'boolean'
+}
+
+function validChange(value: unknown): value is Change {
+  return record(value) && validPath(value.path) && typeof value.status === 'string' &&
+    /^(?:\?\?|[ AMTDU]{2})$/.test(value.status) && value.status !== '  '
+}
+
+function validLocalBranch(value: unknown): value is Branch {
+  return record(value) && validPath(value.name) && /^[A-Za-z0-9_.\/-]{1,768}$/.test(value.name) &&
+    typeof value.commit === 'string' && /^[a-f0-9]{40}$/.test(value.commit) && !/^0+$/.test(value.commit)
+}
+
+function parseReport(value: unknown): GitReport {
+  if (!record(value) || typeof value.snapshot !== 'string' || !/^[0-9a-f]{64}$/.test(value.snapshot) ||
+    !Array.isArray(value.trees) || value.trees.length > 64 || !value.trees.every(validTree) ||
+    !Array.isArray(value.branches) || value.branches.length > 128 || !value.branches.every(validLocalBranch) ||
+    typeof value.branchesPartial !== 'boolean' ||
+    value.trees.filter(tree => tree.current).length !== 1 || new Set(value.trees.map(tree => tree.name)).size !== value.trees.length ||
+    !Array.isArray(value.changes) || value.changes.length > 256 || !value.changes.every(validChange) ||
+    typeof value.hidden !== 'number' || !Number.isSafeInteger(value.hidden) || value.hidden < 0 ||
+    typeof value.truncated !== 'boolean' || typeof value.partial !== 'boolean' || typeof value.operation !== 'boolean') {
+    throw Error('Invalid Git status')
+  }
+  return {
+    snapshot: value.snapshot, trees: value.trees, changes: value.changes,
+    branches: value.branches, branchesPartial: value.branchesPartial,
+    hidden: value.hidden, truncated: value.truncated, partial: value.partial, operation: value.operation,
+  }
+}
+
+function request({ projectId, boundAtMs }: Scope, action: object) {
+  if (!Number.isSafeInteger(projectId) || projectId <= 0 || !Number.isSafeInteger(boundAtMs) || boundAtMs < 0) {
+    throw Error('Invalid project binding')
+  }
+  return invoke<unknown>('project_git_request', { projectId, request: { boundAtMs, action } })
+}
+
+export async function gitStatus(scope: Scope): Promise<GitReport> {
+  return parseReport(await request(scope, { op: 'status' }))
+}
+
+export async function gitDiff(scope: Scope, report: GitReport, change: number): Promise<string> {
+  if (!Number.isSafeInteger(change) || !report.changes[change]) throw Error('Invalid file selection')
+  const value = await request(scope, { op: 'diff', snapshot: report.snapshot, change })
+  if (!record(value) || value.snapshot !== report.snapshot || value.change !== change ||
+    typeof value.patch !== 'string' || !value.patch || value.patch.length > 96 * 1024 ||
+    control.test(value.patch.replace(/[\r\n\t]/g, ''))) throw Error('Invalid Git diff')
+  return value.patch
+}
+
+export function canChangeWorktree(report: GitReport) {
+  return !report.truncated && !report.partial && !report.operation && !report.hidden && !report.changes.length
+}
+
+export function validBranch(branch: string) {
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$/.test(branch) && !branch.includes('..') &&
+    !branch.endsWith('.') && !branch.toLowerCase().endsWith('.lock') && branch.toUpperCase() !== 'HEAD'
+}
+
+export async function changeWorktree(scope: Scope, report: GitReport, mutation: Mutation) {
+  if (!canChangeWorktree(report)) throw Error('Unsafe selection')
+  if (mutation.op === 'create') {
+    if (!validBranch(mutation.branch) || !report.trees.some(tree => tree.current && tree.commit)) {
+      throw Error('Invalid branch')
+    }
+  } else {
+    const tree = report.trees[mutation.worktree]
+    if (!tree || tree.current || tree.locked || !tree.commit) throw Error('Invalid worktree')
+  }
+  const result = await request(scope, { ...mutation, snapshot: report.snapshot })
+  if (!record(result) || typeof result.changed !== 'boolean') throw Error('Unknown result')
+  return result.changed
+}
+
+const statusNames: Record<string, string> = { M: '修改', A: '新增', T: '类型更改', D: '删除', U: '冲突' }
+
+export function changeLabel(status: string) {
+  if (status === '??') return '未跟踪'
+  if (status.includes('U') || status === 'AA' || status === 'DD') return '冲突'
+  const [index, working] = status
+  return [index && index !== ' ' ? '已暂存' + statusNames[index] : null,
+    working && working !== ' ' ? '已' + statusNames[working] : null].filter(Boolean).join(' · ')
+}

@@ -846,7 +846,7 @@ export function Alpha2App(props: Alpha2AppProps) {
             )}
             {view === 'project' && !props.navigationError && <div className="alpha2-project">{projectSelectionMatches ? props.projectPanel : <p>正在切换项目…</p>}</div>}
             {view === 'agents' && <section className="workbench-page workbench-agents">{props.agentAccountPanel}</section>}
-            {view === 'resources' && <LocalResources macHost={props.googleIdentity?.macHost === true} noProviderMode={props.noProviderMode ?? null} />}
+            {view === 'resources' && <LocalResources projects={projects} activeProjectId={props.activeProjectId} macHost={props.googleIdentity?.macHost === true} noProviderMode={props.noProviderMode ?? null} />}
             {view === 'updates' && <section className="workbench-page software-update-settings-card">{props.updatePanel}</section>}
             {view === 'identity' && <IdentityPage controls={props.googleIdentity} offline={props.noProviderMode !== false} />}
             {view === 'diagnostics' && <section className="workbench-page">

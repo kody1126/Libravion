@@ -3,11 +3,10 @@
 use super::*;
 use std::{
     ffi::CString,
-    fs::OpenOptions,
     io::{self, ErrorKind},
     os::{
         fd::{AsRawFd, FromRawFd},
-        unix::fs::{MetadataExt, OpenOptionsExt},
+        unix::fs::MetadataExt,
     },
 };
 
@@ -17,7 +16,7 @@ fn denied() -> io::Error {
 
 // Each open is relative to an already pinned directory. O_NONBLOCK avoids
 // hanging on a substituted FIFO. Reject cross-volume or multiply linked files.
-fn entry(parent: &File, name: &str, dir: bool) -> io::Result<Option<File>> {
+pub(crate) fn entry(parent: &File, name: &str, dir: bool) -> io::Result<Option<File>> {
     if name.is_empty() || name == "." || name == ".." || name.contains('/') {
         return Err(denied());
     }
@@ -51,7 +50,7 @@ fn entry(parent: &File, name: &str, dir: bool) -> io::Result<Option<File>> {
     Ok(Some(file))
 }
 
-fn read(parent: &File, name: &str, limit: u64) -> io::Result<Option<String>> {
+pub(crate) fn read(parent: &File, name: &str, limit: u64) -> io::Result<Option<String>> {
     let Some(file) = entry(parent, name, false)? else {
         return Ok(None);
     };
@@ -66,7 +65,7 @@ fn read(parent: &File, name: &str, limit: u64) -> io::Result<Option<String>> {
     Ok(Some(value))
 }
 
-fn lookup(git: &File, reference: &str) -> io::Result<Option<String>> {
+pub(crate) fn lookup(git: &File, reference: &str) -> io::Result<Option<String>> {
     let (path, leaf) = reference.rsplit_once('/').ok_or_else(denied)?;
     let mut parent = git.try_clone()?;
     for part in path.split('/') {
@@ -169,7 +168,9 @@ fn local_status(git: &File) -> LocalStatus {
     status
 }
 
+#[cfg(test)]
 pub(super) fn inspect(path: &Path) -> io::Result<GitMetadata> {
+    use std::{fs::OpenOptions, os::unix::fs::OpenOptionsExt};
     if !path.is_absolute()
         || path
             .components()
@@ -180,17 +181,18 @@ pub(super) fn inspect(path: &Path) -> io::Result<GitMetadata> {
     // O_NOFOLLOW_ANY on Darwin rejects symlinks in every component.
     let root = OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NONBLOCK | 0x20000000)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NONBLOCK | libc::O_NOFOLLOW_ANY)
         .open(path)?;
-    let git = match entry(&root, ".git", true) {
+    inspect_open(&root)
+}
+
+pub(super) fn inspect_open(root: &File) -> io::Result<GitMetadata> {
+    let git = match entry(root, ".git", true) {
         Ok(Some(file)) => file,
         Ok(None) => return Ok(GitMetadata::new("not_git")),
         Err(e)
             if e.raw_os_error() == Some(libc::ENOTDIR)
-                && path
-                    .join(".git")
-                    .symlink_metadata()
-                    .is_ok_and(|m| m.is_file()) =>
+                && entry(root, ".git", false)?.is_some() =>
         {
             return Ok(GitMetadata::new("unsupported_gitdir"))
         }
@@ -206,6 +208,7 @@ pub(super) fn inspect(path: &Path) -> io::Result<GitMetadata> {
     let local = Some(local_status(&git));
     if is_oid(&head) {
         return Ok(GitMetadata {
+            can_inspect: true,
             local,
             state: "detached",
             branch: None,
@@ -218,6 +221,7 @@ pub(super) fn inspect(path: &Path) -> io::Result<GitMetadata> {
         None => read(&git, "packed-refs", 1024 * 1024)?.and_then(|s| packed_ref(&s, &head)),
     };
     Ok(GitMetadata {
+        can_inspect: true,
         local,
         state: if oid.is_some() {
             "branch"

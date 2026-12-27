@@ -9,11 +9,28 @@ pub struct ProjectFolder {
     pub git: Option<crate::project_folder_git::GitMetadata>,
 }
 
+// macOS production previews must use read_binding and its stored identity.
+#[cfg(any(test, not(target_os = "macos")))]
 impl ProjectFolder {
     pub fn inspect_git(mut self) -> Self {
         self.git = Some(crate::project_folder_git::inspect(Path::new(&self.canonical_path)));
         self
     }
+}
+
+/// Auto previews are limited to the directory the user actually picked.
+/// Keep stale bindings visible so the user can repair or remove them.
+pub(crate) fn read_binding(db: &crate::Store, project_id: i64) -> crate::Ipc<Option<ProjectFolder>> {
+    let folder = db.project_folder(project_id).map_err(|_| "未能读取本地文件夹绑定")?;
+    #[cfg(target_os = "macos")]
+    {
+        Ok(folder.map(|mut folder| {
+            folder.git = Some(crate::project_folder_git::inspect_bound(db, &folder));
+            folder
+        }))
+    }
+    #[cfg(not(target_os = "macos"))]
+    Ok(folder.map(ProjectFolder::inspect_git))
 }
 
 pub fn validated_folder(path: &Path) -> Result<String, String> {
@@ -174,7 +191,7 @@ mod macos {
         Ok(uuid)
     }
 
-    fn volume_uuid_from_file(file: &File) -> Result<String, String> {
+    pub(crate) fn volume_uuid_from_file(file: &File) -> Result<String, String> {
         let mut list = AttrList {
             bitmapcount: ATTR_BIT_MAP_COUNT,
             reserved: 0,
@@ -229,7 +246,46 @@ mod macos {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use macos::DarwinDirectoryIdentity;
+pub(crate) use macos::{volume_uuid_from_file, DarwinDirectoryIdentity};
+
+#[cfg(target_os = "macos")]
+pub(crate) fn pinned_path_is(file: &std::fs::File, expected: &Path) -> bool {
+    use std::os::{fd::AsRawFd, unix::ffi::OsStrExt};
+    let mut path = [0u8; libc::PATH_MAX as usize];
+    // SAFETY: Darwin's F_GETPATH accepts a PATH_MAX byte buffer, filled on success.
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, path.as_mut_ptr()) } != 0 {
+        return false;
+    }
+    std::ffi::CStr::from_bytes_until_nul(&path)
+        .is_ok_and(|actual| actual.to_bytes() == expected.as_os_str().as_bytes())
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn pinned_directory(
+    db: &crate::Store,
+    folder: &ProjectFolder,
+) -> crate::Result<std::fs::File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let path = Path::new(&folder.canonical_path);
+    if !path.is_absolute() || path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return Err("无效目录".into());
+    }
+    // Darwin O_NOFOLLOW_ANY applies to every component, not just the leaf.
+    let file = std::fs::OpenOptions::new().read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NONBLOCK | libc::O_NOFOLLOW_ANY)
+        .open(path)?;
+    let matched: bool = db.0.query_row(
+        "SELECT EXISTS(SELECT 1 FROM project_folders WHERE project_id=?1 AND bound_at_ms=?2
+         AND canonical_path=?3 AND volume_id=?4 AND directory_id=?5)",
+        rusqlite::params![folder.project_id, folder.bound_at_ms, folder.canonical_path,
+            volume_uuid_from_file(&file)?, file.metadata()?.ino().to_string()],
+        |row| row.get(0),
+    )?;
+    if !matched || !pinned_path_is(&file, path) {
+        return Err("项目目录身份已改变，请重新绑定".into());
+    }
+    Ok(file)
+}
 
 #[cfg(target_os = "macos")]
 pub(crate) fn darwin_directory_identity(
