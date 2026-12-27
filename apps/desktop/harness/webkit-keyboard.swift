@@ -228,6 +228,11 @@ final class Run: NSObject, WKNavigationDelegate {
         self.url = url
         self.outPath = outPath
         let config = WKWebViewConfiguration()
+        // A command line tool has no bundle identifier, so the default data
+        // store resolves to a folder named 'undefined' in the working
+        // directory and pollutes the tree. The probes measure a page, they
+        // do not need a store that survives the run.
+        config.websiteDataStore = WKWebsiteDataStore.nonPersistent()
         // The harness boots through two animation frames. A window that the
         // user cannot see does not get them, so the frame signal is a timer.
         let frames = WKUserScript(source: """
