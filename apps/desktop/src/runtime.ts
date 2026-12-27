@@ -407,13 +407,12 @@ export function describeRuntimeEvent(event: RuntimeEvent): {
       return { label: '协议握手并发现模型目录', tone: 'blue', isUnknownKind: false }
     case 'initialization.failed':
       return { label: '协议握手或模型发现失败', tone: 'warning', isUnknownKind: false }
-    case 'runtime.accountChanged':
-      return { label: '账号状态已变化，请重新核对', tone: 'warning', isUnknownKind: false }
     case 'runtime.ready':
       return { label: '持久连接就绪', tone: 'teal', isUnknownKind: false }
     case 'session.checking':
       return { label: '正在检查会话状态', tone: 'blue', isUnknownKind: false }
     case 'account.checked':
+      if (d?.reason === 'accountChanged') return { label: '账号状态已变化，请重新核对', tone: 'warning', isUnknownKind: false }
       return { label: '已核验 ChatGPT 登录状态', tone: 'blue', isUnknownKind: false }
     case 'resource.checked':
       return { label: '已核验普通订阅额度', tone: 'blue', isUnknownKind: false }
@@ -847,6 +846,8 @@ export function reduceRuntimeEvent(
     case 'account.checked':
     case 'resource.checked':
     case 'models.checked':
+      // A passive revocation is not a new turn, successful login, or stop.
+      if (event.kind === 'account.checked' && event.data?.reason === 'accountChanged') break
       phase = phase === 'reconciling' ? 'reconciling' : 'running'
       activeSessionId = sid ?? activeSessionId
       activeRequestId = event.requestId ?? activeRequestId

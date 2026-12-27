@@ -438,7 +438,8 @@ impl Server {
         }
         if !self.account_revoked {
             self.account_revoked = true;
-            self.events.emit("runtime.accountChanged");
+            // WS02 v1 already carries a bounded check outcome in data.reason.
+            self.events.data("account.checked", json!({"reason":"accountChanged"}));
         }
     }
 
@@ -2531,9 +2532,10 @@ mod tests {
         }
         registry.maintain(Instant::now())?;
         let event = rx.try_recv()?;
-        assert_eq!(event["kind"], "runtime.accountChanged");
+        assert_eq!(event["kind"], "account.checked");
         assert_eq!(event["runtimeId"], "idle");
-        assert!(event["data"].is_null() && !event.to_string().contains("private-fixture-marker"));
+        assert_eq!(event["data"], json!({"reason":"accountChanged"}));
+        assert!(!event.to_string().contains("private-fixture-marker"));
         assert!(rx.try_recv().is_err());
         assert!(registry.connection(4).is_err());
         let before = registry.connection.as_ref().unwrap().seq;

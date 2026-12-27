@@ -93,7 +93,6 @@ export const RUNTIME_EVENT_CLASS: Readonly<Record<string, RuntimeEventClass>> = 
   'connection.initialized': 'runtime',
   'initialization.failed': 'runtime',
   'runtime.ready': 'runtime',
-  'runtime.accountChanged': 'runtime',
   'session.checking': 'session',
   'account.checked': 'session',
   'resource.checked': 'session',

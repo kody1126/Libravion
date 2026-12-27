@@ -1229,8 +1229,9 @@ export function Desktop() {
       // Process exit and stop proof can arrive after the turn's terminal event.
       const owner = codexRequest.current
       const lifecycle = /^(runtime|process|stop|connection|initialization)\./.test(event.kind)
-      if (!lifecycle && !owner?.accept(event)) return
-      if (event.kind === 'runtime.accountChanged') {
+      const changed = event.kind === 'account.checked' && event.data?.reason === 'accountChanged'
+      if (!changed && !lifecycle && !owner?.accept(event)) return
+      if (changed) {
         catalogRevoked = true
         invalidateCodexAccount()
         clearConnection(true)
@@ -1268,7 +1269,7 @@ export function Desktop() {
         setError('子进程退出待确认，已禁止发起新连接')
         return
       }
-      if (lifecycle || owner?.settled) return
+      if (changed || lifecycle || owner?.settled) return
       const part = publicReplyDelta(event)
       if (part) setDelta(prev => prev + part)
     }
