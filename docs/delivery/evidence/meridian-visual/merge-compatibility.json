@@ -1,0 +1,53 @@
+{
+  "schema": "libravion.merge-compatibility.v1",
+  "generatedAt": "2026-12-27T17:45:00Z",
+  "purpose": "Verify that this branch and Kody's branch work together, in an independent worktree, without touching either branch.",
+  "inputs": {
+    "mine": "minimax/meridian-visual-adaptation-001",
+    "mineHead": "0ff71d64441fa72905cd6934ca1e823941c2fab7",
+    "kody": "kody1126/Libravion:collab/macos-personal-delivery-001",
+    "kodyHead": "1f0def67a4bcb18a814612e4665c9c057e0e041d",
+    "mergeBase": "a96aa91b6ac25ba6c38860958d84385b6aa65582"
+  },
+  "merge": {
+    "tool": "git merge-tree --write-tree FETCH_HEAD HEAD",
+    "mergeTree": "0df66593295720dc36522ddb5350c7153d87d023",
+    "mergeCommit": "0c01421c8487373fad5ecbf1a42c710292bc58dc",
+    "conflicts": 0,
+    "overlappingFiles": [
+      "apps/desktop/src/Desktop.tsx",
+      "apps/desktop/src/projectGit.css"
+    ]
+  },
+  "verification": {
+    "method": "Two detached worktrees outside the working tree. Each gets the repository's own node_modules by symlink. Neither branch is checked out or rewritten in place.",
+    "mineAlone": {
+      "tests": 546,
+      "pass": 546,
+      "fail": 0,
+      "typecheck": "pass",
+      "build": "pass"
+    },
+    "kodyAlone": {
+      "tests": 541,
+      "pass": 541,
+      "fail": 0,
+      "typecheck": "pass"
+    },
+    "merged": {
+      "tests": 584,
+      "pass": 584,
+      "fail": 0,
+      "typecheck": "pass",
+      "build": "pass"
+    },
+    "reading": "584 = this branch's 546 plus the 38 tests Kody added on his branch. Every test on both sides passes on the merged tree; no test was skipped, removed or weakened."
+  },
+  "reproduce": [
+    "git fetch --quiet https://github.com/kody1126/Libravion.git collab/macos-personal-delivery-001",
+    "git merge-tree --write-tree FETCH_HEAD HEAD",
+    "git worktree add --detach /tmp/lv-merge-check <merge-commit>",
+    "ln -s <repo>/node_modules /tmp/lv-merge-check/node_modules",
+    "cd /tmp/lv-merge-check && npm test"
+  ]
+}

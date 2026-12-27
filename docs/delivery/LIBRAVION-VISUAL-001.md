@@ -349,7 +349,21 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 - 重叠文件 2 个：`apps/desktop/src/Desktop.tsx`（Kody 新增 `workflowDestinations` / `dispatchWorkflow`，读取 `unifiedSessions`；本轮把它改为记忆化派生，取值语义不变，合并无冲突）与 `apps/desktop/src/projectGit.css`（上一轮已记录）。
 - Kody 的工作流派发读到的 `unifiedSessions` 现在是记忆化数组，元素内容与顺序不变。
 
-### 10.8 像素不变
+### 10.8 合并结果上跑通测试（独立工作树）
+
+此前只做了 `merge-tree` 的**冲突**检查，从未在合并结果上跑过测试。本轮补上：在两个**独立工作树**里各跑一次（工作树在本仓库之外，`node_modules` 用符号链接指回本仓库，不检出也不改写任何一侧分支）。
+
+| 侧 | 测试 | 通过 | 失败 | typecheck | build |
+| --- | --- | --- | --- | --- | --- |
+| 本分支单独 | 546 | 546 | 0 | 通过 | 通过 |
+| Kody 单独（`1f0def6`） | 541 | 541 | 0 | 通过 | — |
+| **合并结果** | **584** | **584** | **0** | 通过 | 通过 |
+
+584 = 本分支的 546 + Kody 在他分支上新增的 38 条。两侧的测试在合并结果上全部通过，没有跳过、删除或削弱任何一条。
+
+合并提交：`0c01421c8487373fad5ecbf1a42c710292bc58dc`（merge tree `0df66593295720dc36522ddb5350c7153d87d023`）。证据：`docs/delivery/evidence/meridian-visual/merge-compatibility.json`。
+
+### 10.9 像素不变
 
 本轮改了 React 的渲染路径，因此重新跑了视觉矩阵与窄窗口矩阵：视觉矩阵 6 张全部无横向溢出、无底栏遮挡、无术语泄漏；窄窗口矩阵 **0 / 87** 失败。
 
