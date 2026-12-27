@@ -102,6 +102,55 @@ let seq = 0
 let turnId = 100
 let lastChannel = null
 
+// Dev-only: the workflow library of a project asks the host for the saved
+// workflows. Without an answer the panel can only show its error state, so
+// the harness answers with a fixture: a few saved workflows of the project.
+// The fixture runs nothing and stands for no real work.
+const workflowFixtures = projectId => ([
+  { id: 101, projectId, revision: 3, name: '通用交付', state: 'done', updatedAt: 1767225600000 },
+  { id: 102, projectId, revision: 1, name: '研究核查', state: 'active', updatedAt: 1767312000000 },
+])
+
+// Dev-only: the run view of one saved workflow, with its nodes and its
+// event log. The fixture stands for no real work: nothing ran, no agent
+// turned and no session was opened.
+const workflowFlowFixture = (projectId, id) => {
+  if (id !== 101) return null
+  const definition = {
+    name: '通用交付',
+    goal: '把交付物整理好，交给人工验收。',
+    policy: { parallel: 2, maxAgentTurns: 8, maxRetries: 1, ttlMinutes: 120, maxDepth: 4 },
+    nodes: [
+      { id: 'prepare', title: '整理交付物', kind: 'agent', agent: 'codex', dependsOn: [],
+        goal: '整理本次交付的产物', context: '本次交付的上下文与约束', acceptance: '产物齐全且可读', priority: 5, links: [] },
+      { id: 'review', title: '独立复核', kind: 'approval', agent: null, dependsOn: ['prepare'],
+        goal: '复核交付物是否达标', context: '复核的范围与标准', acceptance: '复核意见明确', priority: 3, links: [] },
+      { id: 'deliver', title: '验收交付物', kind: 'human', agent: null, dependsOn: ['review'],
+        goal: '人工验收并回传结论', context: '验收清单', acceptance: '验收通过', priority: 1, links: [] },
+    ],
+  }
+  const nodes = [
+    { id: 'prepare', state: 'done', detail: '产物已整理', attempt: 1, result: '已交付 3 个文件',
+      evidence: ['产物清单'], requestId: null, sessionId: null, allowed: [] },
+    { id: 'review', state: 'waiting', detail: '等待人工复核', attempt: 0, result: '',
+      evidence: [], requestId: null, sessionId: null, allowed: ['complete', 'reject', 'retry'] },
+    { id: 'deliver', state: 'pending', detail: '尚未开始', attempt: 0, result: '',
+      evidence: [], requestId: null, sessionId: null, allowed: [] },
+  ]
+  const events = [
+    { seq: 1, time: 1767225600000, nodeId: null, label: '工作流已创建', state: 'draft', attempt: 0, agent: null, evidence: [] },
+    { seq: 2, time: 1767225660000, nodeId: 'prepare', label: '开始整理交付物', state: 'running', attempt: 1, agent: 'codex', evidence: [] },
+    { seq: 3, time: 1767225720000, nodeId: 'prepare', label: '交付物已整理', state: 'done', attempt: 1, agent: 'codex',
+      evidence: ['产物清单'], result: '已交付 3 个文件' },
+    { seq: 4, time: 1767225780000, nodeId: 'review', label: '等待人工复核', state: 'waiting', attempt: 0, agent: null, evidence: [] },
+  ]
+  return {
+    id, projectId, revision: 3, name: '通用交付', state: 'active', updatedAt: 1767225780000,
+    definition, nodes, events, usedAgentTurns: 1, expiresAt: 1767234180000,
+    controls: ['pause', 'stop', 'delete'],
+  }
+}
+
 const workspace = {
   project: 1,
   projects: [
@@ -510,6 +559,19 @@ window.__TAURI_INTERNALS__ = {
       return JSON.parse(JSON.stringify(workspace))
     }
     if (cmd === 'harness_capabilities') return capabilities
+    if (cmd === 'workflow_request') {
+      const request = options.request || {}
+      const projectId = Number(options.projectId)
+      if (request.op === 'list') return JSON.parse(JSON.stringify(workflowFixtures(projectId)))
+      if (request.op === 'read') {
+        const flow = workflowFlowFixture(projectId, Number(request.id))
+        if (flow) return JSON.parse(JSON.stringify(flow))
+      }
+      // The harness has no workflow engine. The answers are the short
+      // messages the panel shows, not a transport error.
+      if (request.op === 'propose') throw '暂时无法生成建议，可直接手动创建。'
+      throw '暂时无法读取工作流，请刷新列表。'
+    }
     if (cmd === 'adapter') return adapter
     if (cmd === 'gui_test_mode') return { noProvider: false }
     if (cmd === 'connect') {
