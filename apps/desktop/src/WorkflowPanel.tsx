@@ -63,6 +63,9 @@ function Library({ projectId, visible, navigate }: {
     } })
   }
 
+  // Preserve the local goal across collapse without mounting an inactive
+  // editor into a project that may have no connected chat session.
+  if (!visible) return null
   return <div className="wf-stack">
     <div className="wf-stack">
       <TextField label="想完成什么？" rows={2} limit={limits.goal}

@@ -165,7 +165,14 @@ test('repository version fields, schema constant and local preflight agree', () 
   const schema = parseWorkspaceSchemaVersion(
     readFileSync(join(repoRoot, 'apps/desktop/src-tauri/src/store.rs'), 'utf8'),
   )
-  assert.equal(schema, 12)
+  assert.equal(schema, 13)
+  const migration = readFileSync(join(repoRoot, 'apps/desktop/src-tauri/src/workflow_v13.sql'), 'utf8')
+  assert.match(migration, /PRAGMA user_version=13;\s*$/)
+  for (const name of ['workflows', 'workflow_events', 'workflow_attempts', 'workflow_previews']) {
+    assert.ok(migration.includes('CREATE TABLE ' + name + '('), name)
+  }
+  const terminal = readFileSync(join(repoRoot, 'apps/desktop/src-tauri/src/human_terminal_v13.sql'), 'utf8')
+  assert.match(terminal, /CREATE TABLE human_terminal_runs\s*\(/)
   assert.equal(tauri.bundle.createUpdaterArtifacts, true)
   assert.equal(tauri.plugins.updater.requireSignedVersion, true)
   const channel = version.includes('-preview.') ? 'preview' : 'stable'
