@@ -141,6 +141,26 @@ let openScript = """
 })()
 """
 
+// Where the focus is while a disclosure is open.
+let panelFocusScript = """
+(() => {
+  const panel = document.querySelector('__PANEL__')
+  const trigger = document.querySelector('__TRIGGER__')
+  const active = document.activeElement
+  const cls = active && typeof active.className === 'string' ? active.className : ''
+  return JSON.stringify({
+    panelPresent: !!panel,
+    focusInsidePanel: !!(panel && active && panel.contains(active)),
+    focusIsTrigger: !!(trigger && active === trigger),
+    focusTag: active ? active.tagName.toLowerCase() : null,
+    focusCls: cls.split(/\\s+/).slice(0, 3).join('.'),
+    focusLabel: active ? String(active.getAttribute('aria-label') || '') : null,
+    focusSelected: active ? active.getAttribute('aria-selected') : null,
+    focusOnBody: active === document.body,
+  })
+})()
+"""
+
 func argument(_ name: String, _ fallback: String) -> String {
     guard let index = CommandLine.arguments.firstIndex(of: "--" + name) else { return fallback }
     let next = index + 1
@@ -189,6 +209,12 @@ let scriptExpression = argument("script", "")
 let expectSelector = argument("expect", "")
 let ruleMode = argument("rule", "false") == "true"
 let arrowPresses = ruleMode ? 0 : (Int(argument("arrows", "5")) ?? 5)
+// The disclosure under test: a panel that is opened with the keyboard and
+// measured while it is open.
+let panelMode = argument("panel", "false") == "true"
+let panelTrigger = argument("panel-trigger", ".alpha2-agent-chip")
+let panelPanel = argument("panel-panel", ".alpha2-agent-popover")
+let panelWalkLimit = Int(argument("panel-walk", "40")) ?? 40
 
 // A selector has to reach the page as a quoted string, or the script that
 // uses it throws and the run reports a surface that never mounted.
@@ -372,6 +398,93 @@ let auditFocusScript = """
   })
 })()
 """
+    // Where the focus is while the disclosure is open.
+    func panelReading(_ then: @escaping ([String: Any]) -> Void) {
+        let prepared = panelFocusScript
+            .replacingOccurrences(of: "__PANEL__", with: panelPanel)
+            .replacingOccurrences(of: "__TRIGGER__", with: panelTrigger)
+        webView.evaluateJavaScript(prepared) { [weak self] value, _ in
+            guard let self else { return }
+            then(self.decode(value))
+        }
+    }
+
+    // The disclosure is opened the way a person without a mouse would open
+    // it, and then it is measured: the focus has to be inside the panel,
+    // the Tab key has to stay inside it, and Escape has to close it and
+    // give the focus back to the control that opened it.
+    func openDisclosure() {
+        let triggerScript = "(() => { const el = document.querySelector(" + jsonLiteral(panelTrigger) + "); if (!el) return 'no trigger'; el.focus({ preventScroll: true }); el.click(); return 'clicked' })()"
+        webView.evaluateJavaScript(triggerScript) { [weak self] _, _ in
+            guard let self else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(700)) {
+                self.panelReading { opened in
+                    self.result["panelOpened"] = opened
+                    self.sendKey(character: "\t", keyCode: 48)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) {
+                        self.panelReading { afterTab in
+                            self.result["panelAfterTab"] = afterTab
+                            self.sendKey(character: "\u{1B}", keyCode: 53)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(450)) {
+                                self.panelReading { afterEscape in
+                                    self.result["panelAfterEscape"] = afterEscape
+                                    self.beginPanelWalk()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // The walk: the panel is rendered at the end of the document, so a
+    // panel that does not take the focus is only reached after the page
+    // has been walked. The number of presses is the cost of that.
+    func beginPanelWalk() {
+        // The disclosure is opened again, because the walk starts from a
+        // panel that is open.
+        let triggerScript = "(() => { const el = document.querySelector(" + jsonLiteral(panelTrigger) + "); if (!el) return 'no trigger'; el.focus({ preventScroll: true }); el.click(); return 'clicked' })()"
+        webView.evaluateJavaScript(triggerScript) { [weak self] _, _ in
+            guard let self else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(700)) {
+                self.panelReading { reading in
+                    if (reading["focusInsidePanel"] as? Bool) == true {
+                        // The panel took the focus when it opened: there is
+                        // nothing to walk.
+                        self.result["panelWalk"] = ["presses": 0, "reached": true, "tookTheFocus": true]
+                        self.finish()
+                        return
+                    }
+                    // The focus stayed on the control that opened the panel,
+                    // so the panel is only reached by walking the page.
+                    self.panelWalk(presses: 0) { walk in
+                        self.result["panelWalk"] = walk
+                        self.finish()
+                    }
+                }
+            }
+        }
+    }
+
+    func panelWalk(presses: Int, _ then: @escaping ([String: Any]) -> Void) {
+        if presses >= panelWalkLimit {
+            then(["presses": presses, "reached": false, "tookTheFocus": false])
+            return
+        }
+        sendKey(character: "\t", keyCode: 48)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(130)) { [weak self] in
+            guard let self else { return }
+            self.panelReading { reading in
+                if (reading["focusInsidePanel"] as? Bool) == true {
+                    then(["presses": presses + 1, "reached": true, "tookTheFocus": false])
+                    return
+                }
+                self.panelWalk(presses: presses + 1, then)
+            }
+        }
+    }
+
     func start() {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(60000)) {
             FileHandle.standardError.write("the run did not finish in time\n".data(using: .utf8)!)
@@ -417,6 +530,11 @@ let auditFocusScript = """
     // The surface under test is opened first, and the run refuses to go on
     // when it did not mount: a walk on the wrong surface is not evidence.
     func openSurface() {
+        // The disclosure under test is opened and measured by the run.
+        if panelMode {
+            self.openDisclosure()
+            return
+        }
         // A state can need a click before its surface is on the page.
         if !scriptExpression.isEmpty {
             evaluate(scriptExpression) { [weak self] _ in
@@ -804,6 +922,15 @@ let auditFocusScript = """
                 "afterWiden": self.result["afterWiden"] as? [String: Any] ?? [:],
                 "arrowMoved": self.result["arrowMoved"] as? Bool ?? false,
                 "arrowKeys": self.arrowReadings,
+                "panel": [
+                    "mode": panelMode,
+                    "trigger": panelTrigger,
+                    "panel": panelPanel,
+                    "opened": self.result["panelOpened"] as? [String: Any] ?? [:],
+                    "afterTab": self.result["panelAfterTab"] as? [String: Any] ?? [:],
+                    "afterEscape": self.result["panelAfterEscape"] as? [String: Any] ?? [:],
+                    "walk": self.result["panelWalk"] as? [String: Any] ?? [:],
+                ],
                 "tabPresses": self.tabStops.count,
                 "tabStops": self.tabStops,
                 "panesReached": Array(Set(self.tabStops.compactMap { stop in

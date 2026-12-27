@@ -193,6 +193,7 @@ export function AgentPicker({
           role="listbox"
           id={listId}
           ariaLabel="选择 Agent"
+          initialFocusSelector='[aria-selected="true"]'
         >
             <p className="agent-picker-group">选择 Agent</p>
             {usable.map(manifest => (
