@@ -446,13 +446,16 @@
   "finding": "The arrow keys move the result list in both engines, by the same amount at every reading: scrollTop 0 to 382 with twelve presses of ArrowDown, and back to 0 with ArrowUp. The first press of ArrowUp pulls the list back to the highlighted row (325) before it walks up to the top. The list is not in the Tab order of the native engine, and it is in the Tab order of the browser engine only because the engine puts a scroll container without focusable descendants into the order on its own. Neither engine needs it there: the combobox owns the focus."
  },
  "regression": {
-  "tests": "575 / 575 (568 before this round, 7 new)",
+  "tests": "577 / 577 (568 before the round of this file, 9 contract tests)",
   "typecheck": "passed",
   "build": "passed",
   "browserMatrix": "12 / 12 byte-identical (session page and long conversation)",
   "nativeMatrix": "21 / 21 byte-identical",
   "narrowWindow": "0 / 87 failing checks",
-  "sessionTabStops": "42, the same as before this round (the workspace page does not scroll in the conversation, so it adds no stop there)",
+  "sessionTabStops": "42, the same as before (the workspace page does not scroll in the conversation, so it adds no stop there)",
+  "browserScrollAudit": "14 / 14 states mounted, 0 unreachable",
+  "nativeScrollAudit": "14 / 14 states mounted, 0 unreachable",
+  "contract": "test/scroll-surface-workspace.test.mjs, 9 tests; 3 of them fail against the code of the previous round, all 9 pass against the code of this round",
   "nativeProbeDefaultPath": {
    "now": [
     "summary.execution-visibility__heading",
@@ -481,25 +484,141 @@
    "the browser audit over 14 states of the shell",
    "the native Tab walk and the arrow keys over five surfaces of the shell",
    "the native engine rule on a synthetic page",
-   "the three scroll surfaces of this round, before and after"
+   "the three scroll surfaces of this round, before and after",
+   "the native scroll surface inventory over the same 14 states"
   ],
   "notMeasured": [
-   "the native engine was not walked over the whole inventory of the audit; the audit runs in the browser engine only",
    "the state of the shell with the system setting for full keyboard access on was not measured",
-   "the task log of the engineering panel does not overflow in the harness, so its overflow contract was not exercised",
+   "the engineering panel under a real engineering task: the harness has no real task, only the admission card",
    "the window level acceptance of the native shell (title bar, traffic lights, shadow, the link to the system theme) still needs a human with the screen recording permission"
   ]
  },
  "merge": {
   "kodyHead": "1f0def67a4bcb18a814612e4665c9c057e0e041d",
   "kodyMovedThisRound": false,
-  "verifiedOn": "1cfdb59575b9c02593bb902a08be8afdccbbab3b",
-  "mergeTree": "85bd43f51ede57cdd7698efa06fb560e1aeab140",
-  "mergeCommit": "e7b48aabe4b15e4dcc25fe3033e6d70cb2940a54",
+  "verifiedOn": "820344b",
+  "mergeTree": "8e66905c6155c0e162cf6cc8b82dd5ea5e80ae02",
+  "mergeCommit": "8554d6801207004dffb13eefe025361d325855be",
   "conflicts": 0,
-  "tests": "613 / 613",
+  "tests": "615 / 615",
   "typecheck": "passed",
   "build": "passed",
   "how": "A detached worktree at the merge commit, with node_modules linked to the worktree of this branch, ran the whole suite. The branch itself is not merged with the branch of Kody: the merge is only tested for compatibility, so nothing of his work is overwritten."
+ },
+ "nativeAudit": {
+  "purpose": "The scroll surface inventory in the engine the macOS app ships with. The browser audit could not see the gaps of that engine; this one walks the same states and measures what the keyboard really reaches.",
+  "probe": "apps/desktop/harness/webkit-keyboard.swift --audit true, run by apps/desktop/harness/native-scroll-audit.mjs",
+  "engine": "WKWebView (the engine the macOS app ships with)",
+  "mechanism": "The reachability is judged by the stops of the Tab key, not by a count of focusable descendants: the engine of this app leaves the buttons out of the Tab order, so a count of focusable descendants is not a promise.",
+  "states": 14,
+  "mounted": 14,
+  "unreachable": 0,
+  "firstRound": {
+   "unreachable": 1,
+   "found": "div.eng-scroll (the task log of the engineering panel)",
+   "why": "In the native engine the flex row of the Tier 1A card keeps its widest line and grows out of the panel: .alpha2-card-row was 422 wide with 476 of content, and .eng-scroll was 488 wide with 509 of content. The contract of that round only looked at the vertical axis, so the panel had no focus at all and the overflowing text could not be read with the keyboard.",
+   "fix": "A card row may shrink its text block, the text may break, and a scroll surface counts as overflowing in either direction.",
+   "after": "The task log no longer overflows in the native engine: the state went from two scrollable surfaces to one."
+  },
+  "statesCovered": [
+   {
+    "name": "shell-home",
+    "mounted": true,
+    "containers": 3,
+    "scrollable": 1,
+    "problems": 0
+   },
+   {
+    "name": "shell-session",
+    "mounted": true,
+    "containers": 6,
+    "scrollable": 2,
+    "problems": 0
+   },
+   {
+    "name": "shell-session-wide",
+    "mounted": true,
+    "containers": 8,
+    "scrollable": 2,
+    "problems": 0
+   },
+   {
+    "name": "shell-resources",
+    "mounted": true,
+    "containers": 3,
+    "scrollable": 1,
+    "problems": 0
+   },
+   {
+    "name": "shell-identity",
+    "mounted": true,
+    "containers": 3,
+    "scrollable": 1,
+    "problems": 0
+   },
+   {
+    "name": "shell-diagnostics",
+    "mounted": true,
+    "containers": 14,
+    "scrollable": 2,
+    "problems": 0
+   },
+   {
+    "name": "shell-updates",
+    "mounted": true,
+    "containers": 3,
+    "scrollable": 1,
+    "problems": 0
+   },
+   {
+    "name": "shell-agents",
+    "mounted": true,
+    "containers": 3,
+    "scrollable": 2,
+    "problems": 0
+   },
+   {
+    "name": "shell-search",
+    "mounted": true,
+    "containers": 1,
+    "scrollable": 1,
+    "problems": 0
+   },
+   {
+    "name": "shell-quota",
+    "mounted": true,
+    "containers": 1,
+    "scrollable": 0,
+    "problems": 0
+   },
+   {
+    "name": "shell-engineering",
+    "mounted": true,
+    "containers": 8,
+    "scrollable": 1,
+    "problems": 0
+   },
+   {
+    "name": "shell-activity",
+    "mounted": true,
+    "containers": 7,
+    "scrollable": 2,
+    "problems": 0
+   },
+   {
+    "name": "fixture-session",
+    "mounted": true,
+    "containers": 9,
+    "scrollable": 3,
+    "problems": 0
+   },
+   {
+    "name": "fixture-project",
+    "mounted": true,
+    "containers": 5,
+    "scrollable": 2,
+    "problems": 0
+   }
+  ]
  }
 }
