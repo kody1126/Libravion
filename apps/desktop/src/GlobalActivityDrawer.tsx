@@ -100,7 +100,9 @@ export function GlobalActivityDrawer({
         </button>
       </div>
 
-      <div className="alpha2-drawer-body">
+      {/* The activity list scrolls on its own. It takes the focus so the
+          keyboard can read it, in every engine. */}
+      <div className="alpha2-drawer-body" tabIndex={0} role="group" aria-label="活动记录">
         <section>
           <h3 className="alpha2-drawer-label">运行中 · {running.length}</h3>
           {running.length === 0 && <p className="alpha2-drawer-empty">尚未观察到运行中的任务。</p>}

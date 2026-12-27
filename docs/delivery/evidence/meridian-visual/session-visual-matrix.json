@@ -1,9 +1,10 @@
 {
-  "generatedAt": "2026-12-27T19:16:31.871Z",
+  "generatedAt": "2026-12-27T19:29:39.136Z",
   "engine": "Chromium headless over CDP (NOT the native macOS WKWebView)",
   "browser": "Chrome/159.0.8154.113",
   "platform": "darwin",
   "view": "session",
+  "turns": 40,
   "sizes": [
     [
       1440,
@@ -25,6 +26,7 @@
       "height": 900,
       "theme": "dark",
       "view": "session",
+      "turns": 40,
       "probe": {
         "theme": "dark",
         "overflowX": false,
@@ -40,9 +42,26 @@
         "entryTitle": null,
         "composer": false,
         "sessionOpen": true,
-        "messageCount": 2
+        "messageCount": 82,
+        "panes": {
+          "conversation": {
+            "tabIndex": 0,
+            "role": "region",
+            "label": "会话记录",
+            "scrollable": true,
+            "takesFocus": true
+          },
+          "rail": {
+            "tabIndex": 0,
+            "role": "group",
+            "label": "会话与项目列表",
+            "scrollable": false,
+            "takesFocus": true
+          },
+          "activity": null
+        }
       },
-      "sha256": "3754fa4fa90acc158500d6fe8f8c513057930bf03a9f7cb12aacf21eee442d1a"
+      "sha256": "65f0369dd483c86e989bc748b19b2b3c36d32f23b47117de46ac1c6bb66bb13f"
     },
     {
       "file": "1440x900-light-session.png",
@@ -50,6 +69,7 @@
       "height": 900,
       "theme": "light",
       "view": "session",
+      "turns": 40,
       "probe": {
         "theme": "light",
         "overflowX": false,
@@ -65,9 +85,26 @@
         "entryTitle": null,
         "composer": false,
         "sessionOpen": true,
-        "messageCount": 2
+        "messageCount": 82,
+        "panes": {
+          "conversation": {
+            "tabIndex": 0,
+            "role": "region",
+            "label": "会话记录",
+            "scrollable": true,
+            "takesFocus": true
+          },
+          "rail": {
+            "tabIndex": 0,
+            "role": "group",
+            "label": "会话与项目列表",
+            "scrollable": false,
+            "takesFocus": true
+          },
+          "activity": null
+        }
       },
-      "sha256": "47895c050dbff4797b703bf152168b090a9b6e0b71978acb3b07e6ad25ba4e1c"
+      "sha256": "a93d10b973f18fb6645f7b887f4303a3580df81c2cefea1a8ac3413fb0ede243"
     },
     {
       "file": "1280x800-dark-session.png",
@@ -75,6 +112,7 @@
       "height": 800,
       "theme": "dark",
       "view": "session",
+      "turns": 40,
       "probe": {
         "theme": "dark",
         "overflowX": false,
@@ -90,9 +128,26 @@
         "entryTitle": null,
         "composer": false,
         "sessionOpen": true,
-        "messageCount": 2
+        "messageCount": 82,
+        "panes": {
+          "conversation": {
+            "tabIndex": 0,
+            "role": "region",
+            "label": "会话记录",
+            "scrollable": true,
+            "takesFocus": true
+          },
+          "rail": {
+            "tabIndex": 0,
+            "role": "group",
+            "label": "会话与项目列表",
+            "scrollable": false,
+            "takesFocus": true
+          },
+          "activity": null
+        }
       },
-      "sha256": "c969b7859c0d93ca609a24d7be10616839ebda45d4b460de8141b51d51580d68"
+      "sha256": "ccfbd7e8a511e1bce2e917330c48875f4233c4cc009e356ed572409a711c1ba1"
     },
     {
       "file": "1280x800-light-session.png",
@@ -100,6 +155,7 @@
       "height": 800,
       "theme": "light",
       "view": "session",
+      "turns": 40,
       "probe": {
         "theme": "light",
         "overflowX": false,
@@ -115,9 +171,26 @@
         "entryTitle": null,
         "composer": false,
         "sessionOpen": true,
-        "messageCount": 2
+        "messageCount": 82,
+        "panes": {
+          "conversation": {
+            "tabIndex": 0,
+            "role": "region",
+            "label": "会话记录",
+            "scrollable": true,
+            "takesFocus": true
+          },
+          "rail": {
+            "tabIndex": 0,
+            "role": "group",
+            "label": "会话与项目列表",
+            "scrollable": false,
+            "takesFocus": true
+          },
+          "activity": null
+        }
       },
-      "sha256": "f4bb62a0f11046cb7ad7493da52de5a10b5e5c44e2dfc0edccc7a16767f04bc9"
+      "sha256": "e2233af947dd9b97176ec9bb588e40220eb724041eca3b9ee781a65292d25bd6"
     },
     {
       "file": "900x700-dark-session.png",
@@ -125,6 +198,7 @@
       "height": 700,
       "theme": "dark",
       "view": "session",
+      "turns": 40,
       "probe": {
         "theme": "dark",
         "overflowX": false,
@@ -140,9 +214,26 @@
         "entryTitle": null,
         "composer": false,
         "sessionOpen": true,
-        "messageCount": 2
+        "messageCount": 82,
+        "panes": {
+          "conversation": {
+            "tabIndex": 0,
+            "role": "region",
+            "label": "会话记录",
+            "scrollable": true,
+            "takesFocus": true
+          },
+          "rail": {
+            "tabIndex": 0,
+            "role": "group",
+            "label": "会话与项目列表",
+            "scrollable": false,
+            "takesFocus": true
+          },
+          "activity": null
+        }
       },
-      "sha256": "10145b852a43532677e62b8d1d6141e43a802fe5b3ec7e9a4a6354d6756b95fc"
+      "sha256": "1cf50517639d4ee1e775c1509165fb52f5e66eb7505e25175947e13b7ab655d2"
     },
     {
       "file": "900x700-light-session.png",
@@ -150,6 +241,7 @@
       "height": 700,
       "theme": "light",
       "view": "session",
+      "turns": 40,
       "probe": {
         "theme": "light",
         "overflowX": false,
@@ -165,11 +257,27 @@
         "entryTitle": null,
         "composer": false,
         "sessionOpen": true,
-        "messageCount": 2
+        "messageCount": 82,
+        "panes": {
+          "conversation": {
+            "tabIndex": 0,
+            "role": "region",
+            "label": "会话记录",
+            "scrollable": true,
+            "takesFocus": true
+          },
+          "rail": {
+            "tabIndex": 0,
+            "role": "group",
+            "label": "会话与项目列表",
+            "scrollable": false,
+            "takesFocus": true
+          },
+          "activity": null
+        }
       },
-      "sha256": "be69d8c0a9e77e11db8a96116502e8d95e9cc83eb1123c53811df0196cc91cc1"
+      "sha256": "80e008b1ea3ab96603ec798a11fce21730dcc44b35da52552fd5cfccb7f136a6"
     }
   ],
-  "consoleErrors": [],
-  "note": "The conversation surface: the conversation view is opened through the host session directory. The send control is closed because the dev harness has no agent authorisation to read; the conversation itself is real. A long conversation is in session-long-visual-matrix.json."
+  "consoleErrors": []
 }

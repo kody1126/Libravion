@@ -134,7 +134,10 @@ export function Alpha2Sidebar({
           </div>
 
           {onWorkbench && <WorkspaceNavigation active={activeView ?? ''} onOpen={onWorkbench} compact={false} />}
-          <div className="alpha2-side-scroll">
+          {/* The session list is a scroll container of its own. A long list
+              has to be scrollable with the keyboard, so the container takes
+              the focus instead of waiting for an engine default. */}
+          <div className="alpha2-side-scroll" tabIndex={0} role="group" aria-label="会话与项目列表">
             <section className="alpha2-side-section">
               <h2 className="alpha2-side-label">
                 会话与项目

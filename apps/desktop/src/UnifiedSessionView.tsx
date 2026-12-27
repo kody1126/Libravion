@@ -191,9 +191,20 @@ export function UnifiedSessionView({
   return (
     <div className="alpha2-session" aria-label={title}>
       <p className="sr-only" role="status" aria-live="polite">{liveStatus}</p>
-      <div className="alpha2-stream" onScroll={({ currentTarget }) => {
-        follow.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 64
-      }}>
+      {/* The conversation is the reading surface, and it is a scroll
+          container of its own. Whether such a container can take the focus is
+          an engine decision, so it is decided here: the keyboard can reach
+          the transcript and scroll it, in every engine. It is not a live
+          region: an answer is never read out. */}
+      <div
+        className="alpha2-stream"
+        tabIndex={0}
+        role="region"
+        aria-label="会话记录"
+        onScroll={({ currentTarget }) => {
+          follow.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 64
+        }}
+      >
         <div className="alpha2-stream-inner">
           {messages.length === 0 && !streaming && !execution && (
             <p className="alpha2-stream-empty">这段会话还没有消息。</p>

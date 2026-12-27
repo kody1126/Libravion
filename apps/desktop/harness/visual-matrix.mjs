@@ -155,6 +155,41 @@ const probeCode = `(() => {
     composer: !!document.querySelector('#home-agent'),
     sessionOpen: !!document.querySelector('.alpha2-session'),
     messageCount: document.querySelectorAll('.alpha2-message').length,
+    // The scroll panes have to be reachable by the keyboard in every engine.
+    // Whether a scroll container can take the focus is an engine decision, so
+    // the fact is measured here and compared with the native matrix. The
+    // focus is restored right away, so the screenshot is not taken from a
+    // focused pane.
+    panes: (() => {
+      const out = {}
+      for (const [name, selector] of [['conversation', '.alpha2-stream'], ['rail', '.alpha2-side-scroll'], ['activity', '.alpha2-drawer-body']]) {
+        const el = document.querySelector(selector)
+        if (!el) { out[name] = null; continue }
+        const restore = document.activeElement
+        let takesFocus = false
+        try {
+          el.focus({ preventScroll: true })
+          takesFocus = document.activeElement === el
+        } catch (error) {
+          takesFocus = false
+        }
+        if (document.activeElement === el) {
+          if (restore && restore !== el && restore !== document.body && typeof restore.focus === 'function') {
+            restore.focus({ preventScroll: true })
+          } else {
+            el.blur()
+          }
+        }
+        out[name] = {
+          tabIndex: el.tabIndex,
+          role: el.getAttribute('role'),
+          label: el.getAttribute('aria-label'),
+          scrollable: el.scrollHeight > el.clientHeight + 1,
+          takesFocus: takesFocus,
+        }
+      }
+      return out
+    })(),
   }
 })()`
 

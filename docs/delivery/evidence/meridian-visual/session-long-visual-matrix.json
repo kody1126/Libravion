@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-27T19:22:45.462Z",
+  "generatedAt": "2026-12-27T19:29:51.057Z",
   "engine": "Chromium headless over CDP (NOT the native macOS WKWebView)",
   "browser": "Chrome/159.0.8154.113",
   "platform": "darwin",
@@ -42,7 +42,24 @@
         "entryTitle": null,
         "composer": false,
         "sessionOpen": true,
-        "messageCount": 82
+        "messageCount": 82,
+        "panes": {
+          "conversation": {
+            "tabIndex": 0,
+            "role": "region",
+            "label": "会话记录",
+            "scrollable": true,
+            "takesFocus": true
+          },
+          "rail": {
+            "tabIndex": 0,
+            "role": "group",
+            "label": "会话与项目列表",
+            "scrollable": false,
+            "takesFocus": true
+          },
+          "activity": null
+        }
       },
       "sha256": "65f0369dd483c86e989bc748b19b2b3c36d32f23b47117de46ac1c6bb66bb13f"
     },
@@ -68,7 +85,24 @@
         "entryTitle": null,
         "composer": false,
         "sessionOpen": true,
-        "messageCount": 82
+        "messageCount": 82,
+        "panes": {
+          "conversation": {
+            "tabIndex": 0,
+            "role": "region",
+            "label": "会话记录",
+            "scrollable": true,
+            "takesFocus": true
+          },
+          "rail": {
+            "tabIndex": 0,
+            "role": "group",
+            "label": "会话与项目列表",
+            "scrollable": false,
+            "takesFocus": true
+          },
+          "activity": null
+        }
       },
       "sha256": "a93d10b973f18fb6645f7b887f4303a3580df81c2cefea1a8ac3413fb0ede243"
     },
@@ -94,7 +128,24 @@
         "entryTitle": null,
         "composer": false,
         "sessionOpen": true,
-        "messageCount": 82
+        "messageCount": 82,
+        "panes": {
+          "conversation": {
+            "tabIndex": 0,
+            "role": "region",
+            "label": "会话记录",
+            "scrollable": true,
+            "takesFocus": true
+          },
+          "rail": {
+            "tabIndex": 0,
+            "role": "group",
+            "label": "会话与项目列表",
+            "scrollable": false,
+            "takesFocus": true
+          },
+          "activity": null
+        }
       },
       "sha256": "ccfbd7e8a511e1bce2e917330c48875f4233c4cc009e356ed572409a711c1ba1"
     },
@@ -120,7 +171,24 @@
         "entryTitle": null,
         "composer": false,
         "sessionOpen": true,
-        "messageCount": 82
+        "messageCount": 82,
+        "panes": {
+          "conversation": {
+            "tabIndex": 0,
+            "role": "region",
+            "label": "会话记录",
+            "scrollable": true,
+            "takesFocus": true
+          },
+          "rail": {
+            "tabIndex": 0,
+            "role": "group",
+            "label": "会话与项目列表",
+            "scrollable": false,
+            "takesFocus": true
+          },
+          "activity": null
+        }
       },
       "sha256": "e2233af947dd9b97176ec9bb588e40220eb724041eca3b9ee781a65292d25bd6"
     },
@@ -146,7 +214,24 @@
         "entryTitle": null,
         "composer": false,
         "sessionOpen": true,
-        "messageCount": 82
+        "messageCount": 82,
+        "panes": {
+          "conversation": {
+            "tabIndex": 0,
+            "role": "region",
+            "label": "会话记录",
+            "scrollable": true,
+            "takesFocus": true
+          },
+          "rail": {
+            "tabIndex": 0,
+            "role": "group",
+            "label": "会话与项目列表",
+            "scrollable": false,
+            "takesFocus": true
+          },
+          "activity": null
+        }
       },
       "sha256": "1cf50517639d4ee1e775c1509165fb52f5e66eb7505e25175947e13b7ab655d2"
     },
@@ -172,11 +257,27 @@
         "entryTitle": null,
         "composer": false,
         "sessionOpen": true,
-        "messageCount": 82
+        "messageCount": 82,
+        "panes": {
+          "conversation": {
+            "tabIndex": 0,
+            "role": "region",
+            "label": "会话记录",
+            "scrollable": true,
+            "takesFocus": true
+          },
+          "rail": {
+            "tabIndex": 0,
+            "role": "group",
+            "label": "会话与项目列表",
+            "scrollable": false,
+            "takesFocus": true
+          },
+          "activity": null
+        }
       },
       "sha256": "80e008b1ea3ab96603ec798a11fce21730dcc44b35da52552fd5cfccb7f136a6"
     }
   ],
-  "consoleErrors": [],
-  "note": "The conversation surface with a long conversation: 41 turns in the selected session, so 82 messages. The send control is closed because the dev harness has no agent authorisation to read; the conversation itself is real."
+  "consoleErrors": []
 }

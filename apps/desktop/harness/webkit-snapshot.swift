@@ -58,7 +58,41 @@ let measureScript = """
       w: Math.round(r.width), h: Math.round(r.height),
     }
   })
+  // The scroll panes have to be reachable by the keyboard on their own: a
+  // long conversation cannot be read with the keyboard otherwise. Whether a
+  // scroll container is focusable is an engine decision, so the fact is
+  // measured here instead of assumed. The focus is restored right away, so
+  // the snapshot is not taken from a focused pane.
+  const keyboardPanes = {}
+  for (const [name, selector] of [['conversation', '.alpha2-stream'], ['rail', '.alpha2-side-scroll'], ['activity', '.alpha2-drawer-body']]) {
+    const el = document.querySelector(selector)
+    if (!el) { keyboardPanes[name] = null; continue }
+    const restore = document.activeElement
+    let takesFocus = false
+    try {
+      el.focus({ preventScroll: true })
+      takesFocus = document.activeElement === el
+    } catch (error) {
+      takesFocus = false
+    }
+    if (document.activeElement === el) {
+      if (restore && restore !== el && restore !== document.body && typeof restore.focus === 'function') {
+        restore.focus({ preventScroll: true })
+      } else {
+        el.blur()
+      }
+    }
+    keyboardPanes[name] = {
+      tabIndex: el.tabIndex,
+      tabIndexAttr: el.getAttribute('tabindex'),
+      role: el.getAttribute('role'),
+      label: el.getAttribute('aria-label'),
+      scrollable: el.scrollHeight > el.clientHeight + 1,
+      takesFocus: takesFocus,
+    }
+  }
   return JSON.stringify({
+    keyboardPanes: keyboardPanes,
     dragRegions: drag.length,
     drag: drag.slice(0, 6),
     title: document.title,

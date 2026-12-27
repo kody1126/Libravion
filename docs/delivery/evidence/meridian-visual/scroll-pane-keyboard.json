@@ -1,0 +1,83 @@
+{
+  "schema": "libravion.scroll-pane-keyboard.v1",
+  "purpose": "Prove that the scroll panes of the shell can be reached and scrolled with the keyboard, in the engine the app ships with and in the browser engine.",
+  "engines": {
+    "native": "WKWebView (the macOS engine the app uses) - measured by harness/webkit-snapshot.swift",
+    "browser": "Chromium headless - measured by harness/visual-matrix.mjs"
+  },
+  "before": {
+    "native": {
+      "conversation": {
+        "tabIndex": -1,
+        "role": null,
+        "label": null,
+        "scrollable": true,
+        "takesFocus": false
+      },
+      "rail": {
+        "tabIndex": -1,
+        "role": null,
+        "label": null,
+        "scrollable": true,
+        "takesFocus": false
+      },
+      "activity": {
+        "tabIndex": -1,
+        "role": null,
+        "label": null,
+        "scrollable": true,
+        "takesFocus": false
+      }
+    },
+    "reading": "A long conversation could not be scrolled with the keyboard in the shipped macOS app, and the focus rules the stylesheet already carried for these panes could never apply.",
+    "engineDifference": "Chromium makes a scroll container focusable while it holds no focusable child; WebKit does not. The panes therefore carry the focus themselves."
+  },
+  "after": {
+    "native": {
+      "conversation": null,
+      "rail": {
+        "tabIndex": 0,
+        "tabIndexAttr": "0",
+        "role": "group",
+        "label": "会话与项目列表",
+        "scrollable": true,
+        "takesFocus": true
+      },
+      "activity": {
+        "tabIndex": 0,
+        "tabIndexAttr": "0",
+        "role": "group",
+        "label": "活动记录",
+        "scrollable": true,
+        "takesFocus": true
+      }
+    },
+    "browser": {
+      "conversation": {
+        "tabIndex": 0,
+        "role": "region",
+        "label": "会话记录",
+        "scrollable": true,
+        "takesFocus": true
+      },
+      "rail": {
+        "tabIndex": 0,
+        "role": "group",
+        "label": "会话与项目列表",
+        "scrollable": false,
+        "takesFocus": true
+      },
+      "activity": null
+    }
+  },
+  "nativeMatrix": {
+    "states": 21,
+    "failed": 0,
+    "screenshotsUnchanged": "All 21 native screenshots are byte-identical to the run before this change."
+  },
+  "reproduce": [
+    "cd apps/desktop && swiftc -O harness/webkit-snapshot.swift -o /tmp/webkit-snapshot",
+    "node harness/webkit-matrix.mjs --label panes --out <dir> --sizes 1440x900,1040x700,900x700,820x560",
+    "LIBRAVION_CHECK_BROWSER=<chrome> node harness/visual-matrix.mjs --out <dir> --view session --turns 40 --sizes 1440x900,1280x800,900x700"
+  ]
+}
