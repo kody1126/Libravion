@@ -489,5 +489,17 @@
    "the task log of the engineering panel does not overflow in the harness, so its overflow contract was not exercised",
    "the window level acceptance of the native shell (title bar, traffic lights, shadow, the link to the system theme) still needs a human with the screen recording permission"
   ]
+ },
+ "merge": {
+  "kodyHead": "1f0def67a4bcb18a814612e4665c9c057e0e041d",
+  "kodyMovedThisRound": false,
+  "verifiedOn": "1cfdb59575b9c02593bb902a08be8afdccbbab3b",
+  "mergeTree": "85bd43f51ede57cdd7698efa06fb560e1aeab140",
+  "mergeCommit": "e7b48aabe4b15e4dcc25fe3033e6d70cb2940a54",
+  "conflicts": 0,
+  "tests": "613 / 613",
+  "typecheck": "passed",
+  "build": "passed",
+  "how": "A detached worktree at the merge commit, with node_modules linked to the worktree of this branch, ran the whole suite. The branch itself is not merged with the branch of Kody: the merge is only tested for compatibility, so nothing of his work is overwritten."
  }
 }

@@ -746,7 +746,7 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 
 ### 10.15.9 与 Kody 分支
 
-Kody 的远端仍是 `1f0def67a4bcb18a814612e4665c9c057e0e041d`（本轮没有新提交）。**合并验证**：merge tree `ae8c72d80abab9ef79a34980d264da1ef0b03801`，测试用合并提交 `e3374e6f7e447341336304730647712df54ea590`，冲突 0，独立工作树里 `npm test` **612 / 612**、typecheck 与 build 均通过（在 `8b3d6dc` 上验证，其后只改文档与证据）。
+Kody 的远端仍是 `1f0def67a4bcb18a814612e4665c9c057e0e041d`（本轮没有新提交）。**合并验证**：merge tree `85bd43f51ede57cdd7698efa06fb560e1aeab140`，测试用合并提交 `e7b48aabe4b15e4dcc25fe3033e6d70cb2940a54`，冲突 0，独立工作树里 `npm test` **613 / 613**、typecheck 与 build 均通过（在 `1cfdb59` 上验证，其后只改文档与证据）。
 
 本轮改动的文件与他的重叠面仍是 0：上轮点名的是 `Desktop.tsx` 与 `projectGit.css`，本轮改的是 `Alpha2App.tsx`、`QuotaCenter.tsx`、`EngineeringWorkbench.tsx`、`useOverflowFocus.ts`、`alpha2.css`、`quota.css`、`engineering.css`，其中样式表与他的那一轮没有交集。
 
