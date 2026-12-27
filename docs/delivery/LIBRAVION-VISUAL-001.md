@@ -219,7 +219,7 @@ LIBRAVION_CHECK_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google C
 - 解析全部出厂样式表（清单从 `src/` 目录派生，新增样式表无法绕过），列出「**同一文件 + 同一 at-rule 上下文 + 同一选择器**」的全部重复，并逐条判定胜出规则。
 - 合并原则：**只保留胜出值**。互补声明并入同一条规则；被覆盖的属性从较早的规则里删掉；被拆散的组件写回它自己的规则。
 - 选择器列表按**顶层逗号**拆分（`:is(...)` 括号内不拆），引号统一，避免 `:root[data-theme="light"]` 与 `:root[data-theme='light']` 被当成两条。
-- 两个独立检测器交叉核对，结论一致。
+- 两个脚本交叉核对，结论一致（检测逻辑同源，交叉的是统计口径：一个按选择器组计，一个按属性对计）。
 
 ### 9.3 结果
 
@@ -261,7 +261,14 @@ LIBRAVION_CHECK_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google C
 
 ### 9.6 保留的分层（不是重复）
 
-跨文件仍有 3 组同名选择器（`.alpha2 .alpha2-drawer`、`.alpha2 .alpha2-side-scroll`、`.alpha2 .alpha2-topbar-right`），属于**窄屏收容层按特异性覆盖**的设计——`alpha2-narrow-window.css` 文件头已写明它靠特异性而不是源码顺序取胜。两层属性互不重叠，因此保留，不做跨文件搬运。
+跨文件仍有 **5 组**同名选择器：
+
+- 4 组是**窄屏收容层与工作台层**的同名选择器：`.alpha2 .alpha2-drawer`、`.alpha2 .alpha2-drawer-head`、`.alpha2 .alpha2-side-scroll`、`.alpha2 .alpha2-topbar-right`。`alpha2-narrow-window.css` 文件头已写明它靠**特异性**而不是源码顺序取胜，两层各管各的属性。
+- 1 组是 `:root` 的**三层令牌分层**：`design-tokens.css`（原始令牌）、`component-tokens.css`（组件令牌）、`styles.css`（旧别名层）。
+
+5 组的属性**全部互不重叠**，因此保留，不做跨文件搬运。
+
+> 更正：本节初稿写的是「3 组」，且当时用了一个**朴素逗号拆分**的跨文件检测脚本——它会在 `:is(...)` 内部拆开，于是把 `.primary`、`.alpha2-drawer-empty`、`.alpha2-drawer-foot`、`.alpha2-activity-risk` 误报成跨文件同名选择器。改用括号感知拆分后，真实情况是上表的 5 组，且不存在属性重叠。
 
 ### 9.7 与 Kody 分支
 
