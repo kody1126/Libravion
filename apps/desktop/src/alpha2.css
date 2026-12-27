@@ -2237,6 +2237,12 @@
   outline-offset: 2px;
 }
 
+/* A fixed-size chip draws its ring inside, so the strip never cuts it. */
+.alpha2 .alpha2-agent-chip:focus-visible {
+  outline: 2px solid var(--lr-border-focus);
+  outline-offset: -2px;
+}
+
 /* Long identifiers wrap instead of pushing the layout apart. */
 .alpha2-dock-profile-email,
 .alpha2-context-preview pre,
