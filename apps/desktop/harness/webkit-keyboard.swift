@@ -211,6 +211,10 @@ final class Run: NSObject, WKNavigationDelegate {
     var auditStops: [[String: Any]] = []
     var auditReached: [String] = []
     var auditEntered: [String] = []
+    // The walk has to finish a full cycle of the focus order. A walk that
+    // runs into the press limit did not, and a state it did not finish says
+    // nothing about what it could reach.
+    var auditTruncated = false
     weak var window: NSWindow?
 
     // Every key is tried on its own and its own trace, so the result says
@@ -567,6 +571,7 @@ let auditFocusScript = """
 
     func runAuditWalk(index: Int, firstKey: String?) {
         guard index < tabPresses else {
+            self.auditTruncated = true
             self.finishAudit()
             return
         }
@@ -623,6 +628,7 @@ let auditFocusScript = """
             "containers": rows,
             "problems": problems,
             "stops": auditStops,
+            "walkTruncated": auditTruncated,
         ]
         evaluate("(() => { document.querySelectorAll('[data-lv-scroll-audit]').forEach(el => el.removeAttribute('data-lv-scroll-audit')); return true })()") { [weak self] _ in
             self?.finish()

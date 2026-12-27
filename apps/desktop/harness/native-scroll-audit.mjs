@@ -128,6 +128,9 @@ try {
         inTabOrder: row.inTabOrder === true,
       })),
       problems: problems.map(row => row.tag + '.' + row.cls),
+      // A walk that ran into the press limit did not finish a cycle of the
+      // focus order, so the state says nothing about what it could reach.
+      walkTruncated: audit.walkTruncated === true,
       tabStops: (audit.stops || []).map(stop => stop.cls || stop.key),
       tabStopDetail: (audit.stops || []).map(stop => ({
         tag: stop.tag || null,
@@ -160,13 +163,27 @@ try {
       mounted: results.filter(state => state.mounted).length,
       unmounted: results.filter(state => !state.mounted).length,
       unreachable,
+      // A walk that ran into the press limit did not finish a cycle of the
+      // focus order. Such a state says nothing about what it could reach.
+      truncated: results.filter(state => state.walkTruncated).length,
       engine: '原生 WKWebView。本审计只量原生引擎；浏览器引擎的同名审计是 harness/scroll-container-audit.mjs。',
     },
     states: results,
   }, null, 1) + '\n')
+  const truncated = results.filter(state => state.walkTruncated).length
   console.log('NATIVE_SCROLL_AUDIT states=' + results.length +
     ' unmounted=' + results.filter(state => !state.mounted).length +
-    ' unreachable=' + unreachable + ' out=' + outDir)
+    ' unreachable=' + unreachable +
+    ' truncated=' + truncated +
+    ' out=' + outDir)
+  if (truncated > 0) {
+    // The walk of these states did not finish a cycle, so "no unreachable
+    // surface" is not a fact about them. The run says so instead of
+    // reporting a clean number it cannot stand behind.
+    console.error('the focus walk was truncated in ' + truncated + ' states: ' +
+      results.filter(state => state.walkTruncated).map(state => state.name).join(', '))
+    process.exitCode = 5
+  }
 } finally {
   await server.close()
 }

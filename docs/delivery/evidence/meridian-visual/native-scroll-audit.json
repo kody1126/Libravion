@@ -13,12 +13,14 @@
   "mounted": 14,
   "unmounted": 0,
   "unreachable": 0,
+  "truncated": 0,
   "note": "原生 WKWebView。本审计只量原生引擎；浏览器引擎的同名审计是 harness/scroll-container-audit.mjs。"
  },
  "focusOrder": {
   "reading": [
    "这一轮的改动只有一个：每个交互控件都显式声明自己在 Tab 顺序里的位置。",
    "原生引擎的 Tab 走查因此从每个状态 3 到 13 个停靠点涨到 44 到 172 个，14 个状态都挂载、0 个滚动面到不了。",
+   "走查有按键次数上限，所以「走完一整圈」和「撞到上限」必须分得开：被截断的状态单独标出，脚本以非零退出码结束。",
    "每个状态只留停靠点数量、按标签的分布和前 8 个样本；完整清单由上面那条命令重新生成。"
   ],
   "states": [
@@ -64,6 +66,7 @@
      }
     ],
     "problems": [],
+    "walkTruncated": false,
     "tabStopsBefore": 4,
     "tabStopsAfter": 159,
     "tabStopsAfterByTag": {
@@ -158,6 +161,7 @@
      }
     ],
     "problems": [],
+    "walkTruncated": false,
     "tabStopsBefore": 7,
     "tabStopsAfter": 162,
     "tabStopsAfterByTag": {
@@ -276,6 +280,7 @@
      }
     ],
     "problems": [],
+    "walkTruncated": false,
     "tabStopsBefore": 8,
     "tabStopsAfter": 44,
     "tabStopsAfterByTag": {
@@ -340,6 +345,7 @@
      }
     ],
     "problems": [],
+    "walkTruncated": false,
     "tabStopsBefore": 4,
     "tabStopsAfter": 154,
     "tabStopsAfterByTag": {
@@ -401,6 +407,7 @@
      }
     ],
     "problems": [],
+    "walkTruncated": false,
     "tabStopsBefore": 4,
     "tabStopsAfter": 155,
     "tabStopsAfterByTag": {
@@ -583,6 +590,7 @@
      }
     ],
     "problems": [],
+    "walkTruncated": false,
     "tabStopsBefore": 13,
     "tabStopsAfter": 172,
     "tabStopsAfterByTag": {
@@ -646,6 +654,7 @@
      }
     ],
     "problems": [],
+    "walkTruncated": false,
     "tabStopsBefore": 4,
     "tabStopsAfter": 154,
     "tabStopsAfterByTag": {
@@ -707,6 +716,7 @@
      }
     ],
     "problems": [],
+    "walkTruncated": false,
     "tabStopsBefore": 5,
     "tabStopsAfter": 163,
     "tabStopsAfterByTag": {
@@ -747,6 +757,7 @@
      }
     ],
     "problems": [],
+    "walkTruncated": false,
     "tabStopsBefore": 4,
     "tabStopsAfter": 5,
     "tabStopsAfterByTag": {
@@ -783,6 +794,7 @@
      }
     ],
     "problems": [],
+    "walkTruncated": false,
     "tabStopsBefore": 3,
     "tabStopsAfter": 11,
     "tabStopsAfterByTag": {
@@ -898,6 +910,7 @@
      }
     ],
     "problems": [],
+    "walkTruncated": false,
     "tabStopsBefore": 7,
     "tabStopsAfter": 165,
     "tabStopsAfterByTag": {
@@ -1005,6 +1018,7 @@
      }
     ],
     "problems": [],
+    "walkTruncated": false,
     "tabStopsBefore": 8,
     "tabStopsAfter": 165,
     "tabStopsAfterByTag": {
@@ -1134,6 +1148,7 @@
      }
     ],
     "problems": [],
+    "walkTruncated": false,
     "tabStopsBefore": 6,
     "tabStopsAfter": 157,
     "tabStopsAfterByTag": {
@@ -1218,6 +1233,7 @@
      }
     ],
     "problems": [],
+    "walkTruncated": false,
     "tabStopsBefore": 7,
     "tabStopsAfter": 158,
     "tabStopsAfterByTag": {

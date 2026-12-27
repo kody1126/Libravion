@@ -93,6 +93,48 @@ const ARROW_KEYS = {
   ArrowLeft: { windows: 37, native: 123 },
 }
 const ruleOnly = process.argv.includes('--rule')
+// The inventory of the controls of the page: how many there are, which of
+// them declare a place in the focus order, and which of them the user
+// cannot see. The native walk says where the Tab key stops; this says what
+// it had to stop at.
+const controlsOnly = process.argv.includes('--controls')
+const CONTROL_PROBE = `(() => {
+  const selector = 'button, a[href], input, select, textarea, summary, [role="button"], [tabindex]'
+  const rows = []
+  for (const el of document.querySelectorAll(selector)) {
+    if (el.hasAttribute('disabled')) continue
+    if (el.getAttribute('aria-hidden') === 'true') continue
+    if (el.closest('[inert]')) continue
+    const style = getComputedStyle(el)
+    const rects = el.getClientRects()
+    const cls = typeof el.className === 'string' ? el.className : ''
+    rows.push({
+      tag: el.tagName.toLowerCase(),
+      cls: cls.split(/\\s+/).slice(0, 3).join('.'),
+      label: el.getAttribute('aria-label') || '',
+      tabIndexAttr: el.getAttribute('tabindex'),
+      visible: rects.length > 0 && style.display !== 'none' && style.visibility !== 'hidden',
+      painted: Number(style.opacity) > 0.05,
+      size: rects.length > 0 ? [Math.round(rects[0].width), Math.round(rects[0].height)] : [0, 0],
+    })
+  }
+  const byTag = {}
+  for (const row of rows) byTag[row.tag] = (byTag[row.tag] || 0) + 1
+  const withoutIndex = rows.filter(row => row.tabIndexAttr === null)
+  const invisible = rows.filter(row => !row.visible || !row.painted)
+  const zeroSized = rows.filter(row => row.visible && row.size[0] === 0 && row.size[1] === 0)
+  return {
+    total: rows.length,
+    rows: rows.map(row => ({ tag: row.tag, cls: row.cls, label: row.label, tabIndexAttr: row.tabIndexAttr, visible: row.visible, painted: row.painted })),
+    byTag,
+    withoutExplicitIndex: withoutIndex.length,
+    withoutExplicitIndexSample: withoutIndex.slice(0, 10).map(row => row.tag + '.' + row.cls),
+    invisible: invisible.length,
+    invisibleSample: invisible.slice(0, 6).map(row => row.tag + '.' + row.cls + ' visible=' + row.visible + ' painted=' + row.painted),
+    zeroSized: zeroSized.length,
+    zeroSizedSample: zeroSized.slice(0, 6).map(row => row.tag + '.' + row.cls),
+  }
+})()`
 const browsers = [
   process.env.LIBRAVION_CHECK_BROWSER,
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -323,6 +365,9 @@ try {
     if (outPath) writeFileSync(outPath, JSON.stringify(result, null, 1) + '\n')
     console.log(JSON.stringify({ mode: 'engine-rule', rule, tabOrder: order }))
   } else {
+    // The app branch is a function of its own, so a measurement that is
+    // done here can stop here without leaving the browser behind.
+    await (async () => {
     await call('Page.navigate', { url: origin + url })
     // The page announces its own readiness, or the shell has to have mounted.
     let ready = false
@@ -337,6 +382,14 @@ try {
     }
     if (!ready) throw new Error('the page did not mount in time')
     await sleep(400)
+
+    if (controlsOnly) {
+      const controls = await evaluate(CONTROL_PROBE)
+      const result = { schema: 'libravion.session-keyboard.v1', mode: 'controls', url, engine: 'Chromium headless', controls }
+      if (outPath) writeFileSync(outPath, JSON.stringify(result, null, 1) + '\n')
+      console.log(JSON.stringify({ mode: 'controls', controls }))
+      return
+    }
 
     // The surface under test is opened first, and the run refuses to go on
     // when it did not mount: a walk on the wrong surface is not evidence.
@@ -479,6 +532,7 @@ try {
       tabOrder: { presses: result.tabOrder.presses, panesReached },
       arrowScroll: { moved: arrow.moved, before: before?.scrollTop ?? null, after: arrow.after?.scrollTop ?? null },
     }))
+  })()
   }
 } catch (error) {
   // A surface that did not mount is a finding of its own: the run says so
