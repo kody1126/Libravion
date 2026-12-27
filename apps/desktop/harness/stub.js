@@ -14,6 +14,74 @@ function deliver(channel, payload) {
   return 'skipped'
 }
 
+// Dev-only: the shipped provider transport.
+//
+// The app talks to the host through 'provider_request' / 'provider_stream'
+// (see src/providers/driver.ts). This stub still implements the older
+// command names, so the provider transport is mapped onto them here.
+// It is opt-in through the page query string (?transport=provider): the
+// default harness keeps the old behaviour, so the delivered visual evidence
+// stays reproducible.
+const PROVIDER_TRANSPORT = new URLSearchParams(window.location.search).get('transport') === 'provider'
+
+// Dev-only amplification for the engine-cost probe (?perf=N). It gives the
+// shell a long session list, so the cost of the one-second clock can be
+// separated from the engine's own noise. Opt-in, and inert by default.
+const PERF = (() => {
+  const raw = Number(new URLSearchParams(window.location.search).get('perf'))
+  const sessions = Number.isFinite(raw) ? Math.max(0, Math.min(120, Math.floor(raw))) : 0
+  return { sessions, turnsPerSession: 6 }
+})()
+
+// The provider transport delivers { provider, event } frames. The older
+// command names deliver the event itself.
+function providerChannel(channel, provider) {
+  if (!channel || typeof channel.onmessage !== 'function') return channel
+  return { onmessage: payload => channel.onmessage({ provider, event: payload }) }
+}
+
+function providerCommand(cmd, options) {
+  const request = options.request || {}
+  const action = request.action || {}
+  const provider = request.provider ?? null
+  const op = action.op
+  if (cmd === 'provider_request') {
+    if (!provider && op === 'access') return { cmd: 'gui_test_mode', options: {} }
+    if (provider === 'codex') {
+      if (op === 'discover') return { cmd: 'adapter', options: {} }
+      if (op === 'disconnect') return { cmd: 'disconnect', options: {} }
+      if (op === 'cancel') return { cmd: 'cancel_turn', options: {} }
+      if (op === 'reconcile') return { cmd: 'reconcile', options: {} }
+      if (op === 'readAccount') return { cmd: 'agent_account_request', options: {} }
+      if (op === 'send') return { cmd: 'send_text', options: { ...(action.turn?.input ?? {}) } }
+    }
+    if (['authStatus', 'probe', 'startLogin', 'cancelLogin', 'clearFlow'].includes(op)) {
+      return { cmd: 'agent_auth_request', options: { request: { op, agent: provider } } }
+    }
+    return null
+  }
+  if (provider === 'codex') {
+    if (op === 'connect') {
+      return { cmd: 'connect', options: { events: providerChannel(options.events, provider) } }
+    }
+    if (op === 'send') {
+      return {
+        cmd: 'send_text',
+        options: { ...(action.turn?.input ?? {}), events: providerChannel(options.events, provider) },
+      }
+    }
+  }
+  if (op === 'windowsDsh') {
+    return { cmd: 'dsh_live_request', options: { request: action.request } }
+  }
+  const turn = op === 'send' ? action.turn : op === 'cancel' ? action.binding : op === 'reconcile' ? action.target : null
+  const payload = turn ? (({ kind, ...rest }) => rest)(turn) : { ...action }
+  return {
+    cmd: 'native_preview_request',
+    options: { request: { op, ...payload }, events: providerChannel(options.events, provider) },
+  }
+}
+
 const AGY_BLOCK_REASON =
   'Antigravity 的独立目录隔离尚未通过实机验证（无法确保外部扩展不被加载），系统已保持独立阻断且不可跳过。不影响 Codex 与 DeepSeek Harness 正常使用。'
 
@@ -207,6 +275,28 @@ let preview = {
   ],
 }
 
+// Dev-only: a long-conversation workload for the engine-cost probe.
+if (PERF.sessions > 0) {
+  for (let i = 0; i < PERF.sessions; i += 1) {
+    workspace.sessions.push({ id: 1000 + i, name: '压测会话 ' + (i + 1) })
+    for (let t = 0; t < PERF.turnsPerSession; t += 1) {
+      workspace.turns.push({
+        id: 100000 + i * 100 + t,
+        prompt: '压测提示 ' + (i + 1) + '-' + (t + 1),
+        reply: '压测回复 ' + (i + 1) + '-' + (t + 1),
+        model: 'gpt-6.3-astra',
+        requestedEffort: 'high',
+        effectiveEffort: 'high',
+        runtimeId: catalog.runtimeId,
+        requestId: 'req-perf-' + i + '-' + t,
+        threadId: 'thread-harness-1',
+        turnId: 'turn-harness-perf-' + i + '-' + t,
+        state: 'completed',
+      })
+    }
+  }
+}
+
 const capabilities = {
   version: 1,
   profiles: [
@@ -274,6 +364,9 @@ function runtimeEvent(kind, data, sessionId, requestId) {
 
 window.__harness = {
   failNewSession: false,
+  transport() {
+    return { providerTransport: PROVIDER_TRANSPORT, connected: !!lastChannel }
+  },
   markRunning() {
     if (lastChannel) {
       deliver(lastChannel, runtimeEvent('turn.started', { text: '原生轮次已开始' }, 11, 'req-harness-running'))
@@ -322,7 +415,14 @@ window.__TAURI_INTERNALS__ = {
     return path
   },
   async invoke(cmd, args) {
-    const options = args || {}
+    let options = args || {}
+    if (PROVIDER_TRANSPORT && (cmd === 'provider_request' || cmd === 'provider_stream')) {
+      const mapped = providerCommand(cmd, options)
+      if (mapped) {
+        cmd = mapped.cmd
+        options = mapped.options
+      }
+    }
     if (cmd === 'workspace') {
       applyEdit(options.edit)
       return JSON.parse(JSON.stringify(workspace))

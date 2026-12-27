@@ -106,7 +106,7 @@ LIBRAVION_CHECK_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google C
 4. **暗色底色保持无彩**：`design-tokens.test.mjs` 断言暗色 base surface 与 border 的通道差 ≤ 4，故暗色维持炭墨无彩，“暖”由羊皮白亮色面、黄铜与字族承担。若 Human 要求暗色也带明显暖偏，需要同步修改该契约测试。
 5. **`narrow-window-check.mjs` 在基线即失败**：属既有 harness 与 UI 漂移，不在本轮范围，未删除或跳过任何测试。
 6. 未改动账户凭据、原生权限、计费行为、更新签名、Runtime 与 Provider 适配；未合并 `main`、未发布、未启动真实 Provider 请求；B2 / PTY 关闭，`AUTH-B3 REJECTED`、`AUTH-B4-T1A HOLD` 维持。
-7. **浏览器 harness 的 IPC 桩落后于 provider 驱动**：`harness/stub.js` 只实现了旧版命令（`connect` / `send_text` 等），而 `providers/driver.ts` 现在走 `provider_request` / `provider_stream`，因此浏览器 harness 里的外壳**永远停在未连接态**，1 Hz 时钟不启动。第 10 节的性能测量因此走 Node 夹具而不是浏览器。修复应做成**可选开关**（例如 `?transport=provider`），否则会改变已交付的视觉矩阵取证基线；此项属 harness 工程，不在本轮范围。
+7. ~~**浏览器 harness 的 IPC 桩落后于 provider 驱动**~~ **已在本轮修复**（见第 10.11 节）：`harness/stub.js` 增加可选的 provider 传输（`?transport=provider`），浏览器 harness 现在能真正连上并跑起 1 Hz 时钟。默认行为不变，已交付的视觉矩阵取证基线仍然可复现。
 
 ## 7. 追加轮次与当前状态
 
@@ -301,6 +301,7 @@ LIBRAVION_CHECK_BROWSER='/Applications/Google Chrome.app/Contents/MacOS/Google C
 - 一次重渲染 = 用不变的证据强制更新外壳根节点，取多次更新的**中位数**。
 - 改前 / 改后用同一探针、同一夹具、同一会话规模跑；改前的 Desktop 用 `git stash` 临时回退到 `fea000a` 的状态再测。
 - 引擎口径：**Node + react-test-renderer**。它不是浏览器，也不是原生 WKWebView——它只证明 React 侧的渲染成本，原生窗口级取证仍待人工（第 6 节）。
+- 另有一套**浏览器引擎口径**的探针（`harness/perf-probe.mjs`）：真实外壳 + 真实浏览器引擎，取引擎自己的 scripting / style recalc / layout 指标。它依赖本轮修好的 provider 传输（见第 10.11 节）。
 
 ```sh
 cd apps/desktop
@@ -314,7 +315,16 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 | 60 | 360 | 2.308 ms | 1.235 ms | −46.5% |
 | 240 | 1440 | 6.332 ms | 2.190 ms | −65.4% |
 
-证据：`docs/delivery/evidence/meridian-visual/render-cost-probe.json`（含方法与口径说明）。
+同一件事在**浏览器引擎**里的口径（Chromium headless，`harness/perf-probe.mjs`，取引擎自己的 scripting 指标，每组 3 轮取中位数）：
+
+| 负载 | 改前时钟成本 | 改后时钟成本 | 读法 |
+| --- | --- | --- | --- |
+| 默认 harness（2 会话 / 301 DOM 节点） | 1.833 ms/s | 1.833 ms/s | **落在引擎噪声底以下**，中位数相同，这个负载分辨不出差异 |
+| 60 会话（1021 DOM 节点） | 3.5 ms/s | 2.167 ms/s | 两组分布不重叠（改前 3.17–3.67，改后 2.00–2.33），**−38%** |
+
+时钟确实在跑，不是空转：`?clock=off` 的那一跑会拦掉应用自己的 1 秒定时器并计数，每一轮都拦到 **2** 个。
+
+证据：`docs/delivery/evidence/meridian-visual/render-cost-probe.json`（React 口径）与 `render-cost-engine-probe.json`（引擎口径）。
 
 派生本身的**单次成本没有变**（60 会话 0.039 ms、240 会话 0.136 ms）；变的是**时钟不再调用它**——改前每个 tick 都要付这笔，改后不用了。
 
@@ -363,10 +373,28 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 
 合并提交：`0c01421c8487373fad5ecbf1a42c710292bc58dc`（merge tree `0df66593295720dc36522ddb5350c7153d87d023`）。证据：`docs/delivery/evidence/meridian-visual/merge-compatibility.json`。
 
-### 10.9 像素不变
+### 10.9 原生 WebKit 矩阵复验
+
+本轮改了 React 的渲染路径，因此**原生 WebKit 矩阵重新跑了一遍**：**21 / 21**，dpr=2，横向溢出 0。证据：`docs/delivery/evidence/meridian-visual/render-cost-webkit-matrix.json`。
+
+> 它验的是同一个 WebKit 引擎下的网页内容层；原生窗口外壳（标题栏、交通灯、阴影、与系统主题联动）仍待人工验收，原因见第 6 节第 1 条。
+
+### 10.10 像素不变
 
 本轮改了 React 的渲染路径，因此重新跑了视觉矩阵与窄窗口矩阵：视觉矩阵 6 张全部无横向溢出、无底栏遮挡、无术语泄漏；窄窗口矩阵 **0 / 87** 失败。
 
 更关键的是**像素**：6 张截图的 sha256 与第 9 节已验证的基线**逐张一致**；把本轮改动的三个组件文件回退到 `fea000a` 的状态再跑一次，**同样 6 张逐字节一致**（`docs/delivery/evidence/meridian-visual/render-cost-visual-matrix.json` 记录了两组比对）。这轮只改了「什么时候重算」，没有改「渲染成什么样」。
 
 > 仓库里另有 `before-*.png` / `after-*.png` 一组，那是更早一轮（版面与底栏改造）的取证，不是第 9 节的 cascade 对比；第 9 节的对比证据是 `cascade-visual-matrix.json`。
+
+### 10.11 浏览器 harness 的 provider 传输（此前缺口，已修）
+
+`harness/stub.js` 只实现了旧版 IPC 命令（`connect` / `send_text` 等），而 `providers/driver.ts` 现在走 `provider_request` / `provider_stream`。结果是浏览器 harness 里的外壳**永远停在未连接态**：1 Hz 时钟根本不启动，任何浏览器口径的性能测量都测不到东西。
+
+修法：把 provider 传输映射到桩已有的旧命令上，做成**可选开关** `?transport=provider`。
+
+- 默认行为**完全不变**，已交付的视觉矩阵取证基线仍然可复现（本轮复跑 6 张截图，sha256 与基线逐张一致）。
+- 打开后外壳真的连上、1 Hz 时钟真的启动（`?clock=off` 那一跑每轮拦到 2 个 1 秒定时器），浏览器口径的 A/B 才成立。
+- 顺带加了 `?perf=N`：给外壳一条长会话列表，把负载放大到引擎噪声之上。
+
+桩里仍然**没有**实现 agent 授权与账户读取命令（会抛错），这与 Node 连接测试夹具的行为一致；外壳因此显示「未核对授权」，不影响性能测量。
