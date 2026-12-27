@@ -1,29 +1,30 @@
 {
   "schema": "libravion.merge-compatibility.v1",
-  "generatedAt": "2026-12-27T18:20:00Z",
+  "generatedAt": "2026-12-27T20:10:00Z",
   "purpose": "Verify that this branch and Kody's branch work together, in an independent worktree, without touching either branch.",
   "inputs": {
     "mine": "minimax/meridian-visual-adaptation-001",
-    "mineHead": "f1b4cd11418b5ef53f234492f87d10d182f903cb",
+    "mineHead": "dac4242ffc527d51ca8b2cbef8152639ea14f55c",
     "kody": "kody1126/Libravion:collab/macos-personal-delivery-001",
     "kodyHead": "1f0def67a4bcb18a814612e4665c9c057e0e041d",
     "mergeBase": "a96aa91b6ac25ba6c38860958d84385b6aa65582"
   },
   "merge": {
     "tool": "git merge-tree --write-tree FETCH_HEAD HEAD",
-    "mergeTree": "8896ee7feb2266714a34d23c704abba850c6e4c1",
-    "mergeCommit": "fd8935cb5a7a4ecaad8331eabe984dea2a7c4837",
+    "mergeTree": "0b55d467fcf05769ccf72e8a1cea2c284adc67a6",
+    "mergeCommit": "b68ed16fa5e8f9c150e80960bad20fd78cf05258",
     "conflicts": 0,
     "overlappingFiles": [
       "apps/desktop/src/Desktop.tsx",
       "apps/desktop/src/projectGit.css"
-    ]
+    ],
+    "overlappingFilesNote": "Kody's Desktop.tsx adds workflowDestinations/dispatchWorkflow, which read the derived unified sessions. The semantics are unchanged. Kody's projectGit.css sets font-size: 12px on .project-git .pg-recovery code, which trips the type-scale contract after the merge and has to become var(--lr-type-12). It is named in the PR and the issue."
   },
   "verification": {
     "method": "Detached worktrees outside the working tree, each with the repository's own node_modules by symlink. Neither branch is checked out or rewritten in place.",
     "mineAlone": {
-      "tests": 550,
-      "pass": 550,
+      "tests": 557,
+      "pass": 557,
       "fail": 0,
       "typecheck": "pass",
       "build": "pass"
@@ -35,13 +36,13 @@
       "typecheck": "pass"
     },
     "merged": {
-      "tests": 588,
-      "pass": 588,
+      "tests": 595,
+      "pass": 595,
       "fail": 0,
       "typecheck": "pass",
       "build": "pass"
     },
-    "reading": "588 = this branch's 550 plus the 38 tests Kody added on his branch. Every test on both sides passes on the merged tree; no test was skipped, removed or weakened."
+    "reading": "595 = this branch's 557 plus the 38 tests Kody added on his branch. Every test on both sides passes on the merged tree; no test was skipped, removed or weakened."
   },
   "reproduce": [
     "git fetch --quiet https://github.com/kody1126/Libravion.git collab/macos-personal-delivery-001",
@@ -49,6 +50,6 @@
     "git commit-tree <merge-tree> -p HEAD -p FETCH_HEAD -m 'merge check'",
     "git worktree add --detach /tmp/lv-merge-check <merge-commit>",
     "ln -s <repo>/node_modules /tmp/lv-merge-check/node_modules",
-    "cd /tmp/lv-merge-check && npm test"
+    "cd /tmp/lv-merge-check && npm test && npm run typecheck && npm run build"
   ]
 }
