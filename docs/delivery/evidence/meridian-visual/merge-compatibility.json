@@ -4,15 +4,15 @@
   "purpose": "Verify that this branch and Kody's branch work together, in an independent worktree, without touching either branch.",
   "inputs": {
     "mine": "minimax/meridian-visual-adaptation-001",
-    "mineHead": "004877226bb96759d116c5193ac09e4fe81eb1ee",
+    "mineHead": "06537b28294cd8a79cf386c11b5eeebc15be8d9d",
     "kody": "kody1126/Libravion:collab/macos-personal-delivery-001",
     "kodyHead": "1f0def67a4bcb18a814612e4665c9c057e0e041d",
     "mergeBase": "a96aa91b6ac25ba6c38860958d84385b6aa65582"
   },
   "merge": {
     "tool": "git merge-tree --write-tree FETCH_HEAD HEAD",
-    "mergeTree": "668325b69ebe5b61e2708734a2c7dc34da5014ee",
-    "mergeCommit": "bc44a4dd04e6f97d70fd558db9265d41acc000e7",
+    "mergeTree": "f62e090b51255fb1094457f3d956d97b69b36367",
+    "mergeCommit": "7d77943c7b9bcbdd452d71eb55bc1af1189255d8",
     "conflicts": 0,
     "overlappingFiles": [
       "apps/desktop/src/Desktop.tsx",
@@ -23,8 +23,8 @@
   "verification": {
     "method": "Detached worktrees outside the working tree, each with the repository's own node_modules by symlink. Neither branch is checked out or rewritten in place.",
     "mineAlone": {
-      "tests": 557,
-      "pass": 557,
+      "tests": 562,
+      "pass": 562,
       "fail": 0,
       "typecheck": "pass",
       "build": "pass"
@@ -36,14 +36,14 @@
       "typecheck": "pass"
     },
     "merged": {
-      "tests": 595,
-      "pass": 595,
+      "tests": 600,
+      "pass": 600,
       "fail": 0,
       "typecheck": "pass",
       "build": "pass"
     },
-    "reading": "595 = this branch's 557 plus the 38 tests Kody added on his branch. Every test on both sides passes on the merged tree; no test was skipped, removed or weakened.",
-    "verifiedAt": "004877226bb96759d116c5193ac09e4fe81eb1ee (the commit that adds the long-conversation matrix). The commit after it changes only this document and the evidence JSON."
+    "reading": "600 = this branch's 562 plus the 38 tests Kody added on his branch. Every test on both sides passes on the merged tree; no test was skipped, removed or weakened.",
+    "verifiedAt": "06537b28294cd8a79cf386c11b5eeebc15be8d9d (the commit that makes the scroll panes reachable by the keyboard). The commit after it changes only this document and the evidence JSON."
   },
   "reproduce": [
     "git fetch --quiet https://github.com/kody1126/Libravion.git collab/macos-personal-delivery-001",

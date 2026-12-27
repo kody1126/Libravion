@@ -498,3 +498,56 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 重叠文件仍是两个：`apps/desktop/src/Desktop.tsx`（Kody 新增的 `workflowDestinations` / `dispatchWorkflow`，读取 `unifiedSessions`，语义未变）与 `apps/desktop/src/projectGit.css`（Kody 的 `.project-git .pg-recovery code { font-size: 12px }` 合并后会触发字号刻度契约，**需要改成 `var(--lr-type-12)`**，已在 PR 与 Issue 点名）。
 
 合并验证（独立工作树，两侧分支均未检出或改写）：本分支单独 557 / 557，Kody 单独 541 / 541，**合并 595 / 595**，typecheck 与 build 通过。合并提交 `bc44a4dd04e6f97d70fd558db9265d41acc000e7`（merge tree `668325b69ebe5b61e2708734a2c7dc34da5014ee`，冲突 0）。该次合并校验在 `0048772`（加入长对话矩阵的那一次提交）上跑过；其后的一次提交**只改本文件与证据 JSON**，不碰任何代码。证据：`docs/delivery/evidence/meridian-visual/merge-compatibility.json`。
+
+## 10.13 键盘到不了滚动面板（本轮新增，跨引擎取证）
+
+### 10.13.1 问题
+
+外壳里有三个各自滚动的面板：会话记录（${BT}.alpha2-stream${BT}）、侧栏的会话与项目列表（${BT}.alpha2-side-scroll${BT}）、活动抽屉的记录（${BT}.alpha2-drawer-body${BT}）。
+
+它们**都拿不到焦点**：没有 ${BT}tabindex${BT}、没有 role、没有名称。样式表里其实**已经**为这三个选择器写好了焦点环规则（${BT}alpha2-narrow-window.css${BT}：「A scroll container that takes focus fills its pane edge to edge, so its focus ring is drawn inside where the pane cannot clip it.」）——但那几条规则**永远不会生效**，因为元素根本拿不到焦点。
+
+「滚动容器能不能获得焦点」是**引擎决定**：
+
+- **Chromium**：滚动容器在没有可聚焦子元素时**会**自动进入 Tab 顺序（可聚焦滚动容器）；
+- **WebKit**（macOS App 实际使用的引擎）：**不会**。
+
+在原生 WKWebView 里量到的实测值（${BT}harness/webkit-snapshot.swift${BT}，21 个状态）：三个面板 ${BT}takesFocus: false${BT}、${BT}tabIndex: -1${BT}、${BT}role: null${BT}、${BT}label: null${BT}。**在 macOS 版里，长会话根本无法用键盘滚动。**
+
+而且即使在 Chromium 里，这种「能聚焦」也是**内容相关**的：会话里一旦出现代码块（代码块自带复制按钮），面板就有了可聚焦子元素，Chromium 的默认行为就不再把它放进 Tab 顺序。同一个界面，随着内容变化而换一套键盘行为。
+
+### 10.13.2 修法
+
+三个面板自己带上焦点与名称，不依赖任何引擎默认：
+
+| 面板 | role | 名称 |
+| --- | --- | --- |
+| 会话记录 | ${BT}region${BT} | 会话记录 |
+| 会话与项目列表 | ${BT}group${BT} | 会话与项目列表 |
+| 活动记录 | ${BT}group${BT} | 活动记录 |
+
+会话面板**不是** live region，也不是 ${BT}role="log"${BT}：答案正文仍然不会被朗读，回合变化依旧由既有的 ${BT}role="status"${BT} 区域播报。
+
+### 10.13.3 两个引擎的取证
+
+| 引擎 | 改前 | 改后 |
+| --- | --- | --- |
+| 原生 WKWebView（macOS 版实际用的引擎） | 三个面板 ${BT}takesFocus: false${BT} | 三个面板 ${BT}takesFocus: true${BT}，${BT}tabIndex: 0${BT}，各有 role 与名称 |
+| Chromium headless | 会话面板要靠引擎默认才能聚焦，且随内容变化 | 同样 ${BT}takesFocus: true${BT}，与原生一致 |
+
+**像素不变**：浏览器两个矩阵各 6 张、原生 21 张，**全部与改动前逐字节一致**。焦点探针在测量后会立刻把焦点还回去（${BT}blur()${BT}，因为 body 接不住焦点），因此截图里不会出现焦点环——这一点同样用逐字节比对确认过。
+
+### 10.13.4 新增契约
+
+${BT}test/scroll-pane-keyboard.test.mjs${BT}（5 条）：三个面板都带 ${BT}tabIndex=0${BT}、role 与名称；会话面板**不是** live region、也不是 ${BT}log${BT}（答案不会被朗读），回合播报仍由唯一的 ${BT}role="status"${BT} 区域承担；样式表里三个面板的焦点环规则存在。
+
+**在改动前的代码上，其中 3 条会失败**（面板没有 ${BT}tabIndex${BT} / role / 名称）。
+
+### 10.13.5 复验
+
+- ${BT}npm run typecheck${BT} 通过 · ${BT}npm run build${BT} 通过 · ${BT}npm test${BT} **562 / 562**
+- 窄窗口矩阵 **0 / 87** 失败：焦点走查的 ${BT}focus.reachable${BT} / ${BT}focus.ringVisible${BT} / ${BT}focus.ringNotClipped${BT} / ${BT}focus.regionsCovered${BT} 各 **15 / 15** 通过——新增的 Tab 停靠点焦点环可见且未被裁切。
+- 原生 WebKit 矩阵 **21 / 21**；视觉矩阵首页 6/6 逐字节一致、**会话页 6/6**（含长对话 6/6）。
+- 与 Kody 分支合并 **600 / 600**（合并提交 ${BT}7d77943c7b9bcbdd452d71eb55bc1af1189255d8${BT}，merge tree ${BT}f62e090b51255fb1094457f3d956d97b69b36367${BT}，冲突 0）。
+
+证据：${BT}docs/delivery/evidence/meridian-visual/scroll-pane-keyboard.json${BT}。
