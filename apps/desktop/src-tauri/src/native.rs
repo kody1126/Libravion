@@ -626,6 +626,16 @@ fn assess_access(integrity: IntegrityLevel, probe: std::io::Result<()>) -> Acces
 }
 
 #[cfg(target_os = "macos")]
+pub(crate) fn mac_package_root() -> &'static str {
+    chat::INSTALL
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn verify_mac_package() -> Result<()> {
+    chat::inspect_official_b1().map(|_| ())
+}
+
+#[cfg(target_os = "macos")]
 pub(crate) fn personal_mac_b1_chat_enabled() -> bool {
     !crate::provider_stats::no_provider_mode()
         && std::env::var_os("LIBRAVION_PERSONAL_MVP_MAC_CHAT_B1").is_some_and(|v| v == "1")
@@ -643,6 +653,16 @@ pub fn access_status() -> AccessStatus {
         return AccessStatus {
             warning: None,
             blocked: false,
+        };
+    }
+    if cfg!(target_os = "macos") {
+        return AccessStatus {
+            warning: Some(if crate::provider_stats::no_provider_mode() {
+                "离线模式已禁用连接。"
+            } else {
+                "隔离聊天未启用，请从「Agent 与账户」检查这台 Mac 的连接设置。"
+            }.into()),
+            blocked: true,
         };
     }
     let integrity = process_integrity();

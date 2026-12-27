@@ -167,6 +167,7 @@ export function ExecutionProfilePanel({
 }
 
 export function WorkspaceIdentityCard({
+  platform = 'windows',
   projectName,
   binding,
   busy,
@@ -174,6 +175,7 @@ export function WorkspaceIdentityCard({
   onClear,
 }: {
   projectName: string | undefined
+  platform?: 'windows' | 'macos'
   binding: WorkspaceBindingDraft | undefined
   busy: string
   onOpenEditor: () => void
@@ -194,7 +196,7 @@ export function WorkspaceIdentityCard({
     )
   }
 
-  const validation = binding ? validateWorkspaceBinding(binding) : null
+  const validation = binding ? validateWorkspaceBinding(binding, platform) : null
 
   return (
     <section className="workspace-binding" aria-label="工程工作区与项目身份">
@@ -244,7 +246,7 @@ export function WorkspaceIdentityCard({
             </code>
           </div>
           <div>
-            <small>本地契约校验（对齐 workspace_guard）</small>
+            <small>{platform === 'macos' ? '本地路径格式校验' : '本地契约校验（对齐 workspace_guard）'}</small>
             {validation?.valid ? (
               <span className="badge teal">格式校验通过（仅前端声明）</span>
             ) : (

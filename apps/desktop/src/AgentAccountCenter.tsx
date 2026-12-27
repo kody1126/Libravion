@@ -32,6 +32,7 @@ import { describeConnection, hostUnavailable, type AccountHost } from './account
 import type { ReconnectResult } from './accountReconnect'
 import { GoogleAccount, unsupportedNativeHost } from './GoogleAccount'
 import type { GoogleIdentityControls } from './googleIdentity'
+import { MacEnvironment, installationLabel, useMacEnvironment } from './MacEnvironment'
 import './agentAccount.css'
 
 export const READ_CODEX_LABEL = '读取 Codex 账号与额度'
@@ -55,6 +56,7 @@ function codexLoginResult(result: AgentAuthSnapshot) {
 }
 
 export type AgentAccountCenterProps = AccountHost & {
+  macHost?: boolean
   macB1Chat?: boolean
   googleIdentity?: GoogleIdentityControls
   /** Host callback invoked only when the user elects to reconnect. */
@@ -110,7 +112,9 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
 
   const offline = hostUnavailable(props, authSnapshot)
-  const unsupportedHost = unsupportedNativeHost()
+  const mac = props.macHost === true
+  const local = useMacEnvironment(mac, offline)
+  const unsupportedHost = mac || unsupportedNativeHost()
   const b1 = props.macB1Chat === true && props.codexDiscovered === true
   const unsupported = unsupportedHost && !b1
   useLayoutEffect(() => () => { reconnect.current?.abort() }, [offline, unsupported])
@@ -305,6 +309,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
 
   return (
     <section className="alpha2-settings-section agent-account" aria-label="账号、计费来源与额度">
+      {mac && !offline && <MacEnvironment {...local} />}
       <div className="alpha2-card agent-main-account">
         <GoogleAccount controls={googleIdentity} disabled={offline} />
       </div>
@@ -327,7 +332,9 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
           const authKey = authAgentKeyFor(row.id)
           const status = describeConnection(row, props, authSnapshot, snapshot, nowMs)
           const busy = busyAuth !== null || reading || reconnecting !== null || offline || unsupported
-          const disabledReason = offline ? NO_PROVIDER_REASON : unsupported ? '此版本在当前系统上不支持原生连接。' : status.reason ?? undefined
+          const disabledReason = offline ? NO_PROVIDER_REASON
+            : mac && unsupported ? row.id === 'codex' ? '请先在「这台 Mac」核对隔离聊天设置。' : '当前系统尚未开放此 Agent 的原生连接。'
+            : unsupported ? '此版本在当前系统上不支持原生连接。' : status.reason ?? undefined
           const actions: {
             key: string
             id?: string
@@ -398,7 +405,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
               onClick: () => reconnectAgent(row.id),
             })
           }
-          if (row.installCommand) {
+          if (row.installCommand && !mac) {
             const windows = /^Win/.test(globalThis.navigator?.platform ?? '')
             actions.push({
               key: 'install',
@@ -411,7 +418,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
               onClick: () => copyInstallCommand(row),
             })
           }
-          if (row.loginCommand && !isolatedCodex) {
+          if (row.loginCommand && !isolatedCodex && !mac) {
             actions.push({
               key: 'copy',
               label: COPY_COMMAND_LABEL,
@@ -447,6 +454,11 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
           const primary = actions.find(action => action.key === primaryKey)
           const secondary = actions.filter(action => action !== primary)
           const isExpanded = expanded[row.id] === true
+          const runLabel = !unsupported ? (status.run === '未知' ? '能否运行未知' : status.run)
+            : !mac ? '当前系统不支持'
+            : offline ? '离线' : row.id !== 'codex' ? '尚未准入'
+            : local.report?.package === 'rejected' ? '校验未通过'
+            : local.report?.enabled ? '当前不可连接' : '隔离聊天未启用'
           return (
             <article
               key={row.id}
@@ -461,14 +473,16 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
                   <strong>{row.displayName}</strong>
                 </div>
                 <span className={'control-chip ' + (!unsupported && status.run === '可运行' ? 'is-ready' : 'is-idle')}>
-                  {unsupported ? '当前系统不支持' : status.run === '未知' ? '能否运行未知' : status.run}
+                  {runLabel}
                 </span>
               </div>
               <div className="agent-account-summary">
-                {status.cursor && <p className="agent-account-meta">{status.cursor}</p>}
+                {mac && unsupported && row.id !== 'codex' &&
+                  <p className="agent-account-meta">当前 macOS 宿主尚未获准启动此 Agent，安装检测不代表已连接。</p>}
+                {!mac && status.cursor && <p className="agent-account-meta">{status.cursor}</p>}
                 <dl className="agent-connection-facts">
-                  <div><dt>安装</dt><dd>{status.installation}</dd></div>
-                  <div><dt>入口</dt><dd>{status.discovered}</dd></div>
+                  <div><dt>安装</dt><dd>{mac ? installationLabel(local.report, row.id) : status.installation}</dd></div>
+                  <div><dt>入口</dt><dd>{mac && unsupported ? '未开放' : status.discovered}</dd></div>
                   <div><dt>连接</dt><dd>{status.connection}</dd></div>
                   <div><dt>授权</dt><dd>{status.authorization}</dd></div>
                 </dl>
@@ -558,7 +572,10 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
  * Technical account documents and raw status details live only in the
  * developer diagnostics tab. The default account cards never render this.
  */
-export function AgentAccountDiagnostics({ previewSnapshot }: { previewSnapshot: PreviewSnapshot | null }) {
+export function AgentAccountDiagnostics({ previewSnapshot, macHost }: {
+  previewSnapshot: PreviewSnapshot | null
+  macHost?: boolean
+}) {
   const snapshot = useSyncExternalStore(subscribeCodexSnapshot, peekCodexSnapshot)
   const authSnapshot = useSyncExternalStore(subscribeAgentAuth, peekAgentAuth)
   const rows = buildAccountRows({
@@ -571,7 +588,7 @@ export function AgentAccountDiagnostics({ previewSnapshot }: { previewSnapshot: 
     <section className="alpha2-settings-section agent-account-diagnostics" aria-label="Agent 账号诊断">
       <div>
         <h2>Agent 账号诊断</h2>
-        <p className="alpha2-settings-note">仅开发者诊断显示：厂商文档、原始状态说明与官方命令。</p>
+        <p className="alpha2-settings-note">{macHost ? '安装信息与账户授权分开核对。' : '仅开发者诊断显示：厂商文档、原始状态说明与官方命令。'}</p>
       </div>
       {rows.map(row => (
         <details key={row.id} className="agent-account-diagnostic" open={row.id === 'codex'}>
@@ -581,8 +598,9 @@ export function AgentAccountDiagnostics({ previewSnapshot }: { previewSnapshot: 
             <Fact title="计费来源（原始说明）" view={row.billing} />
             <Fact title="额度（原始说明）" view={row.quota} />
           </dl>
-          {row.loginCommand && <p className="alpha2-settings-note">官方登录命令：{row.loginCommand}</p>}
-          <p className="alpha2-settings-note">{row.loginNote}</p>
+          {!macHost && row.loginCommand && <p className="alpha2-settings-note">官方登录命令：{row.loginCommand}</p>}
+          <p className="alpha2-settings-note">{macHost && row.id !== 'codex'
+            ? '此 Agent 的原生进程尚未准入。不会继承外部登录。' : row.loginNote}</p>
           <p className="alpha2-settings-note">{row.vendor}</p>
         </details>
       ))}

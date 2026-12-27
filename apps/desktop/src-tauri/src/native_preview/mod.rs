@@ -55,6 +55,9 @@ pub enum PreviewAuthState {
     Unknown,
 }
 
+#[cfg(target_os = "macos")]
+const MAC_PREVIEW_CLOSED: &str = "此 Agent 的原生进程隔离尚未在 macOS 获准。可在「Agent 与账户」查看安装状态。";
+
 pub const ALL_PREVIEW_AGENTS: [PreviewAgent; 4] = [
     PreviewAgent::Dsh,
     PreviewAgent::Antigravity,
@@ -1509,6 +1512,10 @@ impl Host {
     }
 
     fn agent_safe_to_start(&self, agent: PreviewAgent) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        if crate::mac_desktop::root().is_some() {
+            return Err(MAC_PREVIEW_CLOSED.into());
+        }
         #[cfg(test)]
         if self.test_peer.is_some() {
             return Ok(());
@@ -3218,7 +3225,29 @@ impl Host {
         }
     }
 
-    fn snapshot(&self, inner: &Inner) -> Value {
+    #[cfg(target_os = "macos")]
+    fn mac_preview_agents(&self, inner: &Inner) -> Value {
+        // Installation inventory is separate. Windows executables and Job
+        // Object probes cannot establish an ACP admission on macOS.
+        let mut agents = json!({});
+        for agent in ALL_PREVIEW_AGENTS {
+            let mut view = self.agent_view(inner, agent, json!({
+                "kind": agent.key(), "available": false, "detail": MAC_PREVIEW_CLOSED,
+                "blockedReason": MAC_PREVIEW_CLOSED
+            }));
+            view["blocked"] = json!(true);
+            view["safeToStart"] = json!(false);
+            view["reason"] = json!(MAC_PREVIEW_CLOSED);
+            agents[agent.key()] = view;
+        }
+        agents
+    }
+
+    fn preview_agents(&self, inner: &Inner) -> Value {
+        #[cfg(target_os = "macos")]
+        if crate::mac_desktop::root().is_some() {
+            return self.mac_preview_agents(inner);
+        }
         let dsh_probe = dsh_install();
         let dsh_ready = dsh_launch(&dsh_probe).is_some();
         let agy_path = agy_command_path();
@@ -3248,7 +3277,7 @@ impl Host {
                 _ => "已发现独立的 Cursor / Grok Build 命令行运行时（cursor-agent acp）。".to_string(),
             }
         });
-        let agents = json!({
+        json!({
             "dsh": self.agent_view(inner, PreviewAgent::Dsh, json!({
                 "kind": "dsh",
                 "available": dsh_ready,
@@ -3284,7 +3313,11 @@ impl Host {
                 "blockedReason": cursor_probe.blocked_reason,
                 "detail": cursor_detail,
             })),
-        });
+        })
+    }
+
+    fn snapshot(&self, inner: &Inner) -> Value {
+        let agents = self.preview_agents(inner);
         let sessions: Vec<Value> = inner.book.sessions.iter().map(|s| self.session_view(inner, s)).collect();
         json!({
             "schema": PREVIEW_SCHEMA,

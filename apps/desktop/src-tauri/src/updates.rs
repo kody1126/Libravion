@@ -1,4 +1,4 @@
-//! In-place updates for the installed Windows application.
+//! In-place updates for installed Windows and macOS applications.
 //!
 //! Distribution uses only GitHub Releases. Stable and Preview are selected by
 //! the SemVer tag and GitHub's prerelease flag; the actual manifest and
@@ -467,14 +467,51 @@ fn validate_download_url(url: &Url, tag: &str) -> Result<(), String> {
         return Err("更新包下载地址不在本仓库的 GitHub Release 内".into());
     }
     let file = &url.path()[expected_prefix.len()..];
+    #[cfg(target_os = "macos")]
+    let platform_file = file == "Libravion.app.tar.gz";
+    #[cfg(not(target_os = "macos"))]
+    let platform_file = file.ends_with(".exe");
     if file.is_empty()
-        || !file.ends_with(".exe")
+        || !platform_file
         || file.contains('/')
         || !file.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
     {
         return Err("更新包文件名无效".into());
     }
     Ok(())
+}
+
+// The static GitHub feed may publish both platforms. A top-level SHA for
+// the Windows installer cannot be used to validate the macOS archive.
+#[cfg(target_os = "macos")]
+fn mac_manifest(
+    raw: &Value, url: &Url, signature: &str,
+) -> Result<Value, String> {
+    if !cfg!(target_arch = "aarch64") || raw.get("url").is_some() || raw.get("signature").is_some() {
+        return Err("仅接受静态 macOS ARM64 更新清单。".into());
+    }
+    let target = &raw["platforms"]["darwin-aarch64"];
+    if target["url"].as_str() != Some(url.as_str())
+        || signature.trim().is_empty()
+        || target["signature"].as_str() != Some(signature)
+    {
+        return Err("缺少与当前平台匹配的 macOS ARM64 签名包。".into());
+    }
+    let mut scoped = raw.clone();
+    scoped["sha256"] = target["sha256"].clone();
+    Ok(scoped)
+}
+
+fn platform_info(update: &Update, tag: &str, channel: Channel) -> Result<UpdateInfo, String> {
+    if tag.strip_prefix('v') != Some(update.version.as_str()) {
+        return Err("更新清单版本与发布标签不一致。".into());
+    }
+    validate_download_url(&update.download_url, tag)?;
+    #[cfg(target_os = "macos")]
+    let raw = &mac_manifest(&update.raw_json, &update.download_url, &update.signature)?;
+    #[cfg(not(target_os = "macos"))]
+    let raw = &update.raw_json;
+    parse_manifest_meta(raw, &update.version, channel)
 }
 
 fn parse_manifest_meta(
@@ -573,12 +610,15 @@ fn build_updater(
     if pubkey.is_empty() {
         return Err("更新签名公钥未配置，已拒绝检查更新".into());
     }
-    let mut builder = app
+    let builder = app
         .updater_builder()
         .endpoints(vec![endpoint])
         .map_err(updater_error)?
         .timeout(UPDATE_TIMEOUT)
         .pubkey(pubkey);
+    #[cfg(target_os = "macos")]
+    let builder = builder.target("darwin-aarch64");
+    let mut builder = builder;
     if let Some(target) = rollback_to {
         builder = builder.version_comparator(move |_current, remote| remote.version == target);
     }
@@ -1036,10 +1076,7 @@ impl Service {
                 );
             }
         };
-        if let Err(message) = validate_download_url(&update.download_url, &release.tag_name) {
-            return self.check_result(channel, "error", latest, None, Some(message));
-        }
-        let mut info = match parse_manifest_meta(&update.raw_json, &update.version, channel) {
+        let mut info = match platform_info(&update, &release.tag_name, channel) {
             Ok(info) => info,
             Err(message) => return self.check_result(channel, "error", latest, None, Some(message)),
         };
@@ -1117,8 +1154,7 @@ impl Service {
             .await
             .map_err(updater_error)?
             .ok_or_else(|| "上一版本未通过官方更新器校验".to_owned())?;
-        validate_download_url(&update.download_url, &release.tag_name)?;
-        let mut info = parse_manifest_meta(&update.raw_json, &update.version, channel)?;
+        let mut info = platform_info(&update, &release.tag_name, channel)?;
         if info.version != target_version.to_string() {
             return Err("回滚清单版本与目标版本不一致".into());
         }
@@ -2554,10 +2590,15 @@ mod tests {
     #[test]
     fn download_url_must_stay_inside_this_repository_release() {
         let tag = "v1.2.3";
-        let good = Url::parse(&format!(
-            "https://github.com/{RELEASE_REPO}/releases/download/{tag}/Libravion_1.2.3_x64-setup.exe"
-        ))
-        .unwrap();
+        let prefix = format!("https://github.com/{RELEASE_REPO}/releases/download/{tag}/");
+        let windows = "Libravion_1.2.3_x64-setup.exe";
+        let mac = "Libravion.app.tar.gz";
+        let (allowed, other) = if cfg!(target_os = "macos") { (mac, windows) } else { (windows, mac) };
+        let good = Url::parse(&format!("{prefix}{allowed}")).unwrap();
+        for bad in [other, "Libravion.dmg", "Libravion.pkg", &format!("sub/{allowed}"),
+                    &format!("{allowed}#x"), &format!("{allowed}?x")] {
+            assert!(validate_download_url(&Url::parse(&format!("{prefix}{bad}")).unwrap(), tag).is_err());
+        }
         assert!(validate_download_url(&good, tag).is_ok());
         for bad in [
             "http://github.com/waynewayne893/Libravion/releases/download/v1.2.3/Libravion_1.2.3_x64-setup.exe",
@@ -2568,6 +2609,38 @@ mod tests {
         ] {
             assert!(validate_download_url(&Url::parse(bad).unwrap(), tag).is_err(), "{bad}");
         }
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn mac_update_never_uses_windows_or_unbound_digest() {
+        let url = Url::parse(&format!(
+            "https://github.com/{RELEASE_REPO}/releases/download/v1.2.3/Libravion.app.tar.gz"
+        )).unwrap();
+        let raw = serde_json::json!({
+            "version":"1.2.3", "channel":"stable", "commit":"a".repeat(40),
+            "sha256":"b".repeat(64), "schemaVersion":10, "persistenceVersion":1,
+            "platforms":{"darwin-aarch64":{
+                "url":url.as_str(),"signature":"fixture","sha256":"c".repeat(64)
+            }}
+        });
+        let check = |data: &Value| {
+            let meta = mac_manifest(data, &url, "fixture")?;
+            parse_manifest_meta(&meta, "1.2.3", Channel::Stable)
+        };
+        assert_eq!(check(&raw).unwrap().sha256, "c".repeat(64));
+        for key in ["url", "signature", "sha256"] {
+            let mut changed = raw.clone();
+            changed["platforms"]["darwin-aarch64"][key] = Value::Null;
+            assert!(check(&changed).is_err(), "{key}");
+        }
+        let mut dynamic = raw.clone();
+        dynamic["url"] = Value::String(url.to_string());
+        assert!(check(&dynamic).is_err());
+        assert!(mac_manifest(&raw, &url, "other").is_err());
+        let mut wrong = raw;
+        wrong["platforms"] = serde_json::json!({"windows-x86_64":{}});
+        assert!(check(&wrong).is_err());
     }
 
     #[test]

@@ -1,5 +1,12 @@
 # 当前交接
 
+## macOS 个人工作台 · [Issue #49](https://github.com/waynewayne893/Libravion/issues/49) · 2026-12-26 UTC
+
+- [认领](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8099938454) · Kody · attempt 1。输入 `b33f7540ec3ff43b2e1acf175319c10b58fbd375`，个人 Fork [固定源码 `5aad609520b8f08adbe77d71a8f864b40ffe62be`](https://github.com/kody1126/Libravion/commit/5aad609520b8f08adbe77d71a8f864b40ffe62be)，tree `b295a8c69926e48a7116211c123f85d26cd16415`。构建使用此 SHA，后续文档提交不参与打包。
+- **BLOCKED** · 本机 ARM64 release 与 DMG 已完成。最终 Applications 包在临时数据根和 NO_PROVIDER 下重复启停成功。Rust 624 通过、6 忽略，前端 402 通过，桌面配置 3 通过。Windows 仅交叉检查。固定 Codex 0.179.0 仅一次真实只读探针，未发起模型请求。
+- 完整对齐仍缺 macOS ACP 准入与相应真实授权、独立签名更新通道和分发公证。受限工程能力保持关闭。Asuka 历史 PASS 仅覆盖输入，本候选待独立复验与 Human 验收。无主库合并或公开发布。
+- [构建与安装证据](docs/delivery/macos-personal/BUILD-RECEIPT.md) · [37 项矩阵](docs/delivery/macos-personal/WINDOWS-MACOS-FEATURE-PARITY.md) · [限制和接续条件](docs/delivery/macos-personal/KNOWN-LIMITATIONS.md) · [DB-02](docs/delivery/macos-personal/evidence.json)
+
 ## Personal MVP · Mac B1 首条消息与隔离登录 · 2026-12-26
 
 - [Issue #49 接管记录](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8096645225) · 输入 `4d37a41c253c0d426d1b74ef16a9b6f0b38134d8` 通过前序独立复核后，Human 真实聊天验收未通过。新候选固定 SHA、启动入口与证据摘要见 #49。

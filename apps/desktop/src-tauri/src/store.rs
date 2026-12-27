@@ -34,6 +34,7 @@ pub enum Edit {
     RenameSession {
         id: i64,
         name: String,
+        expected: Option<crate::session_lifecycle::RenameGuard>,
     },
     Resource {
         project: i64,
@@ -315,10 +316,17 @@ impl Store {
                 "UPDATE projects SET name=? WHERE id=?",
                 params![valid(&name, 240)?, id],
             )?)?,
-            RenameSession { id, name } => changed(tx.execute(
-                "UPDATE sessions SET name=? WHERE id=?",
-                params![valid(&name, 240)?, id],
-            )?)?,
+            RenameSession { id, name, expected } => {
+                let name = valid(&name, 240)?;
+                if name.chars().any(char::is_control) {
+                    return Err("会话标题不能包含控制字符".into());
+                }
+                crate::session_lifecycle::guard_rename(&tx, id, expected)?;
+                changed(tx.execute(
+                    "UPDATE sessions SET name=? WHERE id=? AND name<>?",
+                    params![name, id, name],
+                )?)?;
+            }
             Resource {
                 project,
                 name,

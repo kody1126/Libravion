@@ -223,14 +223,13 @@ type Snapshot = {
     state: 'completed' | 'unknown' | 'pending' | 'note'
   }[]
 }
-type Adapter = { macB1Chat?: boolean; executable: string | null; warning: string | null; blocked: boolean }
+type Adapter = { macHost?: boolean; macB1Chat?: boolean; executable: string | null; warning: string | null; blocked: boolean }
 
 const titles = {
   project: '新建项目',
   session: '新建会话',
   resource: '添加项目资源',
   renameProject: '重命名项目',
-  renameSession: '重命名会话',
   removeResource: '移除资源',
   workspaceBinding: '绑定工程工作区身份（本地声明）',
 }
@@ -238,9 +237,11 @@ type Modal = keyof typeof titles
 const read = (edit?: object) => invoke<Snapshot>('workspace', { edit: edit ?? null })
 
 export function Desktop() {
-  const googleIdentity = useGoogleIdentity()
+  const identity = useGoogleIdentity()
   const [data, setData] = useState<Snapshot>()
   const [adapter, setAdapter] = useState<Adapter>()
+  const googleIdentity = { ...identity, macHost: adapter?.macHost === true }
+  const declarationPlatform = adapter?.macHost ? 'macos' : 'windows'
   const [capabilityState, setCapabilityState] = useState<HarnessCapabilityState>({ status: 'loading' })
   const [selectedProfile] = useState<ExecutionProfileId>('chatOnly')
   const [workspaceBindings, setWorkspaceBindings] = useState<Record<number, WorkspaceBindingDraft>>(
@@ -1278,7 +1279,7 @@ export function Desktop() {
         denyPaths: parsePathListInput(denyPathsText),
         updatedAt: Date.now(),
       }
-      const validation = validateWorkspaceBinding(candidate)
+      const validation = validateWorkspaceBinding(candidate, declarationPlatform)
       if (!validation.valid) {
         setError(validation.issues[0] ?? '工作区绑定格式未通过校验')
         return
@@ -1298,7 +1299,7 @@ export function Desktop() {
     if (kind === 'session') return save({ kind, name, project: data?.project })
     if (kind === 'resource') return save({ kind, name, text, project: data?.project })
     if (kind === 'removeResource') return save({ kind, project: data?.project, id: resource?.id })
-    return save({ kind, name, id: kind === 'renameProject' ? project?.id : session?.id })
+    if (kind === 'renameProject') return save({ kind, name, id: project?.id })
   }
 
   // ---- Alpha.2 capability manifests (driven by real adapter state) --------
@@ -1353,7 +1354,15 @@ export function Desktop() {
     catalog: cursorCatalog,
     authStatus: agentAuth?.agents?.['cursor-agent']?.auth.status ?? null,
   })
-  const manifests = orderedManifests([codexManifest, dshManifest, agyManifest, minimaxManifest, cursorManifest])
+  const previews = [dshManifest, agyManifest, minimaxManifest, cursorManifest]
+  if (adapter?.macHost) {
+    for (const manifest of previews) {
+      manifest.availability = 'blocked_by_gate'
+      manifest.blockReasonUserCopy = '此 Agent 的进程隔离尚未在 macOS 获准。可在「Agent 与账户」查看安装状态。'
+      manifest.capabilities.plainTextChat = false
+    }
+  }
+  const manifests = orderedManifests([codexManifest, ...previews])
 
   // ---- Cross-vendor unified session list ---------------------------------
   const unifiedCodex = codexSessionsToUnified({
@@ -1645,6 +1654,7 @@ export function Desktop() {
     changingSession.current = true
     try {
       if (host) {
+        if (change.action === 'rename') return false
         const next = await preview.run({ op: 'sessionLifecycle', ...host, ...change })
         const receipt = next?.sessions.find(row => row.agent === host.agent && row.id === host.id)
         if (!confirmsChange(receipt, change)) return false
@@ -1652,6 +1662,10 @@ export function Desktop() {
         const id = Number(target.sourceId)
         const next = await queueSelection(() => {
           if (version !== projectNavigationVersion.current) throw new Error('选择已更改')
+          if (change.action === 'rename') return read({
+            kind: 'renameSession', id, name: change.name,
+            expected: { projectId: change.expectedProjectId, revision: change.expectedRevision, turns: change.expectedTurns },
+          })
           return read({ kind: 'sessionLifecycle', id, ...change })
         })
         if (version !== projectNavigationVersion.current) return false
@@ -2172,7 +2186,7 @@ export function Desktop() {
           projectId: project.id,
           allowPaths: parsePathListInput(allowPathsText),
           denyPaths: parsePathListInput(denyPathsText),
-        })
+        }, declarationPlatform)
       : null
 
   // Account, billing source and quota for every Agent. The panel keeps the
@@ -2185,6 +2199,7 @@ export function Desktop() {
   }
   const agentAccountPanel = (
     <AgentAccountCenter
+      macHost={adapter?.macHost === true}
       macB1Chat={adapter?.macB1Chat === true}
       googleIdentity={googleIdentity}
       manifests={manifests}
@@ -2201,6 +2216,7 @@ export function Desktop() {
     <div className="alpha2-diagnostics">
       {project && (
         <WorkspaceIdentityCard
+          platform={declarationPlatform}
           projectName={project.name}
           binding={projectBinding}
           busy={busy}
@@ -2432,7 +2448,7 @@ export function Desktop() {
         <h3>软件更新诊断</h3>
         <SoftwareUpdateDiagnosticsConnected />
       </section>
-      <AgentAccountDiagnostics previewSnapshot={preview.snapshot} />
+      <AgentAccountDiagnostics previewSnapshot={preview.snapshot} macHost={adapter?.macHost === true} />
     </div>
   )
 
@@ -2798,10 +2814,10 @@ export function Desktop() {
                   />
                 </label>
                 <label>
-                  工作树根目录（本机盘符独立子目录）
+                  {adapter?.macHost ? '工作树根目录（本机绝对路径）' : '工作树根目录（本机盘符独立子目录）'}
                   <input
                     required
-                    placeholder="D:\\Libravion\\worktrees\\harness-ui-15\\Libravion"
+                    placeholder={adapter?.macHost ? '/Users/name/Projects/Libravion' : 'D:\\Libravion\\worktrees\\harness-ui-15\\Libravion'}
                     value={bindingForm.rootPath}
                     onChange={e =>
                       setBindingForm(prev => ({ ...prev, rootPath: e.target.value }))
@@ -2812,7 +2828,7 @@ export function Desktop() {
                   运行 cwd（必须等于根目录）
                   <input
                     required
-                    placeholder="D:\\Libravion\\worktrees\\harness-ui-15\\Libravion"
+                    placeholder={adapter?.macHost ? '/Users/name/Projects/Libravion' : 'D:\\Libravion\\worktrees\\harness-ui-15\\Libravion'}
                     value={bindingForm.cwdPath}
                     onChange={e =>
                       setBindingForm(prev => ({ ...prev, cwdPath: e.target.value }))

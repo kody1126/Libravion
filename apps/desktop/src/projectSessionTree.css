@@ -45,7 +45,8 @@ dialog.session-organization {
 .session-organization > header { font-size: var(--lr-font-size-section-title); }
 .session-organization :is(small, p) { display: block; line-height: 1.55; color: var(--lr-text-secondary); }
 .session-organization label { display: grid; gap: var(--lr-space-2); min-width: 0; }
-.session-organization select { min-width: 0; }
+.session-organization :is(select, input) { min-width: 0; }
+.session-organization > footer { flex-wrap: wrap; }
 .session-organization [role="alert"] { color: var(--lr-status-warning-fg); }
 .session-archive-list { overflow-y: auto; max-height: 55dvh; }
 .session-archive-row { padding: var(--lr-space-3) 0; border-top: 1px solid var(--lr-border-subtle); }

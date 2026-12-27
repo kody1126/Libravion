@@ -185,3 +185,27 @@
 .agent-account-diagnostic .alpha2-settings-note {
   overflow-wrap: anywhere;
 }
+
+.mac-environment {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.mac-environment p {
+  margin: 0;
+  line-height: 1.6;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+
+.mac-environment summary {
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.mac-environment details[open] > p {
+  margin-top: 6px;
+  font-size: 12px;
+}

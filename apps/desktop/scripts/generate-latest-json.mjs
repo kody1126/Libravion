@@ -3,7 +3,7 @@
 // Usage: node generate-latest-json.mjs --channel preview --version 0.2.0-preview.1
 //          --commit <40hex> --schema-version 9 --notes-file notes.md
 //          --installer path/Libravion_..._x64-setup.exe --signature path.exe.sig
-//          --output latest.json
+//          --output latest.json [--macos-archive Libravion.app.tar.gz --macos-signature path.sig]
 
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -65,6 +65,22 @@ export function generateManifestFiles({ spec }) {
     persistenceVersion,
     url: releaseDownloadUrl(version, expectedFilename),
   })
+  // Keep the historical Windows digest. A Darwin archive always has a
+  // distinct digest and signed version, never the install DMG or dependency.
+  if ('macos-archive' in spec || 'macos-signature' in spec) {
+    const archive = required(spec, 'macos-archive')
+    const sidecar = required(spec, 'macos-signature')
+    if (basename(archive) !== 'Libravion.app.tar.gz') throw new Error('预期 Libravion.app.tar.gz')
+    const macSignature = readFileSync(sidecar, 'utf8').trim()
+    if (!macSignature || macSignature === signature) throw new Error('需要独立的 macOS 更新签名')
+    const bytes = readFileSync(archive)
+    if (!bytes.length) throw new Error('macOS 更新包为空')
+    manifest.platforms['darwin-aarch64'] = {
+      url: releaseDownloadUrl(version, basename(archive)),
+      signature: macSignature,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    }
+  }
   return { manifest, sha256 }
 }
 

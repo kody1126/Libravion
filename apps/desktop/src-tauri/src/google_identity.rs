@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use subtle::ConstantTimeEq;
-use tauri::{Manager, State, WebviewWindow};
+use tauri::{State, WebviewWindow};
 
 const ISSUER: &str = "https://accounts.google.com";
 const DISCOVERY: &str = "https://accounts.google.com/.well-known/openid-configuration";
@@ -193,12 +193,12 @@ fn dpapi_unprotect(ciphertext: &[u8]) -> io::Result<Vec<u8>> {
     Ok(owned)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn dpapi_protect(_plaintext: &[u8]) -> io::Result<Vec<u8>> {
     Err(io::Error::other("DPAPI unavailable on non-Windows"))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn dpapi_unprotect(_ciphertext: &[u8]) -> io::Result<Vec<u8>> {
     Err(io::Error::other("DPAPI unavailable on non-Windows"))
 }
@@ -215,6 +215,13 @@ fn validate_identity(id: &VerifiedIdentity) -> bool {
             .is_none_or(|n| !n.is_empty() && n.chars().count() <= 120 && !n.chars().any(char::is_control))
 }
 
+#[cfg(target_os = "macos")]
+#[path = "google_identity_mac.rs"]
+mod mac_store;
+#[cfg(target_os = "macos")]
+use mac_store::{load_identity, save_identity};
+
+#[cfg(not(target_os = "macos"))]
 fn save_identity(path: &Path, identity: &VerifiedIdentity) -> io::Result<()> {
     if !validate_identity(identity) {
         return Err(io::Error::other("invalid identity"));
@@ -236,6 +243,7 @@ fn save_identity(path: &Path, identity: &VerifiedIdentity) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_os = "macos"))]
 fn load_identity(path: &Path) -> Option<VerifiedIdentity> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() == 0 || meta.len() > STORE_LIMIT {
@@ -247,13 +255,18 @@ fn load_identity(path: &Path) -> Option<VerifiedIdentity> {
     validate_identity(&identity).then_some(identity)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn remove_identity_file(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
 
 impl Default for Host {
     fn default() -> Self {
-        let blocked = crate::provider_stats::no_provider_mode() || !cfg!(windows);
+        #[cfg(target_os = "macos")]
+        let supported = crate::mac_desktop::root().is_some();
+        #[cfg(not(target_os = "macos"))]
+        let supported = cfg!(windows);
+        let blocked = crate::provider_stats::no_provider_mode() || !supported;
         let (client, secret) = if blocked {
             (None, None)
         } else {
@@ -290,11 +303,15 @@ impl Host {
         }
     }
 
-    /// Attaches the DPAPI-protected local profile store for Libravion's primary
+    /// Attaches the platform-protected local profile store for Libravion's primary
     /// Google identity (strictly isolated from Agent credentials). Loads a
     /// previously verified identity if present and valid; otherwise stays Ready
     /// or NotConfigured without failing startup.
     pub fn attach_store(&self, path: PathBuf) {
+        #[cfg(target_os = "macos")]
+        if self.client.is_none() || self.blocked || crate::provider_stats::no_provider_mode() {
+            return;
+        }
         if let Ok(mut slot) = self.store_path.lock() {
             *slot = Some(path.clone());
         }
@@ -377,6 +394,11 @@ impl Host {
         if let Some(identity) = to_persist {
             if let Ok(slot) = self.store_path.lock() {
                 if let Some(path) = slot.as_ref() {
+                    // A sign-out that won the race must not be undone by a late callback.
+                    let Ok(state) = self.state.lock() else { return };
+                    if state.ticket != ticket || !matches!(state.view, View::SignedIn { .. }) {
+                        return;
+                    }
                     let _ = save_identity(path, &identity);
                 }
             }
@@ -398,6 +420,9 @@ impl Host {
         };
         if let Ok(slot) = self.store_path.lock() {
             if let Some(path) = slot.as_ref() {
+                #[cfg(target_os = "macos")]
+                mac_store::clear_profile(path)?;
+                #[cfg(not(target_os = "macos"))]
                 remove_identity_file(path);
             }
         }
@@ -458,7 +483,7 @@ pub fn google_identity_clear(window: WebviewWindow, host: State<'_, Host>) -> cr
     host.clear().map_err(str::to_owned)
 }
 
-pub fn clear_on_close(window: &tauri::Window) {
+pub fn clear_on_close(window: &impl tauri::Manager<tauri::Wry>) {
     if let Some(host) = window.try_state::<Host>() {
         host.cancel_waiting_on_close();
     }
@@ -645,23 +670,37 @@ fn open_default_browser(url: &openidconnect::url::Url) -> Result<(), Failure> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn open_default_browser(url: &openidconnect::url::Url) -> Result<(), Failure> {
+    if crate::provider_stats::no_provider_mode() || url.fragment().is_some()
+        || url.as_str().split_once('?').map(|v| v.0) != Some(AUTHORIZE) {
+        return Err(Failure::Browser);
+    }
+    launch_authorization(url.as_str()).then_some(()).ok_or(Failure::Browser)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn open_default_browser(_: &openidconnect::url::Url) -> Result<(), Failure> {
     Err(Failure::Browser)
+}
+
+#[cfg(target_os = "macos")]
+fn launch_authorization(url: &str) -> bool {
+    use std::process::{Command, Stdio};
+    Command::new("/usr/bin/open")
+        .args(["--", url])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 pub(crate) fn open_codex_browser(url: &url::Url) -> bool {
     // Only native::login passes a validated official OAuth URL here.
     #[cfg(target_os = "macos")]
     {
-        use std::process::{Command, Stdio};
-        Command::new("/usr/bin/open")
-            .args(["--", url.as_str()])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
+        !crate::provider_stats::no_provider_mode() && launch_authorization(url.as_str())
     }
     #[cfg(not(target_os = "macos"))]
     open_default_browser(url).is_ok()

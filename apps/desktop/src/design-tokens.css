@@ -150,9 +150,9 @@
   --lr-radius-pill: 9999px;
 
   /* -------------------------------------------------------------- typography */
-  --lr-font-display: 'Inter Display', 'Inter', 'Segoe UI Variable Display', 'Microsoft YaHei UI', 'Noto Sans CJK SC', sans-serif;
-  --lr-font-sans: 'Inter', 'Segoe UI Variable Text', 'Microsoft YaHei UI', 'Noto Sans CJK SC', sans-serif;
-  --lr-font-mono: 'JetBrains Mono', 'Cascadia Mono', 'DejaVu Sans Mono', monospace;
+  --lr-font-display: 'Inter Display', 'Inter', 'Segoe UI Variable Display', 'Microsoft YaHei UI', -apple-system, 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
+  --lr-font-sans: 'Inter', 'Segoe UI Variable Text', 'Microsoft YaHei UI', -apple-system, 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
+  --lr-font-mono: 'JetBrains Mono', 'Cascadia Mono', 'SFMono-Regular', 'Menlo', 'DejaVu Sans Mono', monospace;
   --lr-weight-regular: 400;
   --lr-weight-medium: 500;
   --lr-weight-semibold: 600;

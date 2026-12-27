@@ -1051,7 +1051,23 @@ pub fn call_local_fixture_list_issues(
 }
 
 fn github_cli_token() -> Result<String, GateError> {
-    let output = std::process::Command::new("gh")
+    #[cfg(target_os = "macos")]
+    let mut gh = {
+        let exe = crate::mac_environment::github_cli().ok_or_else(|| GateError::new(
+            "github_auth_unavailable", "未找到受支持的本机 GitHub CLI，请检查 Homebrew 或官方安装。"
+        ))?;
+        let mut cmd = std::process::Command::new(exe);
+        // Only an explicitly requested GitHub MCP call may use the user's gh session.
+        // Do not inherit a repository, a custom host, or token overrides.
+        cmd.current_dir("/").env_clear().env("PATH","/usr/bin:/bin")
+            .env("HOME",std::env::home_dir().ok_or_else(|| GateError::new(
+                "github_auth_unavailable","无法定位当前用户的 GitHub CLI 会话。"))?)
+            .env("GH_PROMPT_DISABLED","1").env("GH_NO_UPDATE_NOTIFIER","1");
+        cmd
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut gh = std::process::Command::new("gh");
+    let output = gh
         .args(["auth", "token", "--hostname", "github.com"])
         .output()
         .map_err(|_| {

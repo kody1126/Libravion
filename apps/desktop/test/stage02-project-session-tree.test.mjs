@@ -90,6 +90,12 @@ globalThis.__TAURI_INTERNALS__ = {
         if (waiting) await waiting.promise
         selected = edit.session
         project = edit.project
+      } else if (edit.kind === 'renameSession') {
+        const original = directory.find(row => row.id === edit.id)
+        if (edit.expected.revision !== original.lifecycleRevision || edit.expected.projectId !== original.projectId ||
+            edit.expected.turns !== original.turnCount) throw Error('stale')
+        original.name = edit.name
+        original.lifecycleRevision++
       } else if (edit.kind === 'sessionLifecycle') {
         const original = directory.find(row => row.id === edit.id)
         if (edit.expectedRevision !== original.lifecycleRevision) throw Error('stale')
@@ -173,6 +179,76 @@ test('project selection queues in order, a late receipt never paints or sends in
   assert.equal(hostOps.some(op => op.op === 'send'), false)
 })
 
+test('only the exact idle Codex snapshot can be renamed and a receipt must confirm the new title', () => {
+  const change = prepareChange(session, session, { rename: '  新名称 ' }, 2)
+  assert.deepEqual(change, { action: 'rename', name: '新名称', projectId: 2, expectedProjectId: 2,
+    expectedRevision: 1, expectedTurns: 2 })
+  const receipt = { projectId: 2, name: '新名称', archived: false, lifecycleRevision: 2 }
+  assert.equal(confirmsChange(receipt, change), true)
+  assert.equal(confirmsChange({ ...receipt, name: '旧名称' }, change), false)
+  for (const rename of ['讨论', ' ', 'a\nb', '字'.repeat(81), 'a\0b']) {
+    assert.equal(prepareChange(session, session, { rename }, 2), null)
+  }
+  assert.ok(prepareChange(session, session, { rename: '字'.repeat(80) }, 2))
+  for (const patch of [{ status: 'running' }, { agentId: 'dsh' }, { sourceId: '01' },
+    { sourceId: '9007199254740992' }, { lifecycle: { ...session.lifecycle, archived: true } }]) {
+    const changed = { ...session, ...patch }
+    assert.equal(prepareChange(changed, changed, { rename: '更新' }, 2), null)
+  }
+  assert.equal(prepareChange({ ...session, title: '新' }, session, { rename: '更新' }, 2), null)
+  assert.equal(prepareChange(session, session, { rename: '更新' }, 1), null)
+})
+
+test('renaming a different session preserves selected draft and prevents IME submission and duplicate clicks', async () => {
+  await mount()
+  await click('个人草稿')
+  await act(async () => input().onChange({ target: { value: '不发送' } }))
+  await press('展开周报 · 1')
+  await press('管理会话 讨论 · Codex')
+  await click('重命名')
+  const field = () => root.findByType('dialog').findByType('input').props
+  const save = () => buttonByText(root.findByType('dialog'), '保存名称').props
+  assert.equal(field().value, '讨论')
+  assert.equal(save().disabled, true)
+  await act(async () => field().onChange({ target: { value: '   ' } }))
+  assert.equal(save().disabled, true)
+  await act(async () => field().onChange({ target: { value: ' 新会话标题 ' } }))
+  assert.equal(save().disabled, false)
+  const enter = props => field().onKeyDown({ key: 'Enter', nativeEvent: props, preventDefault() {} })
+  await act(async () => {
+    enter({ isComposing: true })
+    enter({ keyCode: 229 })
+    field().onCompositionStart()
+    enter({})
+    field().onCompositionEnd()
+  })
+  assert.deepEqual(edits.map(e => e.kind), ['select'])
+  await act(async () => { const clickSave = save().onClick; clickSave(); clickSave() })
+  assert.deepEqual(edits.slice(1), [{ kind: 'renameSession', id: 2, name: '新会话标题',
+    expected: { projectId: 1, revision: 0, turns: 1 } }])
+  assert.equal(selected, 1)
+  assert.equal(project, null)
+  assert.equal(input().value, '不发送')
+  assert.ok(byLabel('管理会话 新会话标题 · Codex'))
+  assert.equal(directory[2].name, '讨论')
+  assert.equal(hostOps.some(op => op.op === 'send'), false)
+})
+
+test('a stale rename reads back once and cannot overwrite another session or retry on its own', async () => {
+  await mount()
+  await press('管理会话 个人草稿 · Codex')
+  await click('重命名')
+  const field = () => root.findByType('dialog').findByType('input').props
+  await act(async () => field().onChange({ target: { value: '旧弹窗' } }))
+  directory[0].lifecycleRevision++
+  directory[0].name = '并发修改'
+  await click('保存名称')
+  assert.match(textOf(root.findByType('dialog')), /未能确认变更/)
+  assert.equal(directory[0].name, '并发修改')
+  assert.equal(edits.length, 1)
+  assert.ok(byLabel('管理会话 并发修改 · Codex'))
+})
+
 test('actual search opens the correct collapsed project, archive hides it, restore locates it after restart', async () => {
   await mount()
   await click('搜索')
@@ -213,6 +289,7 @@ test('Preview navigation and local moves keep the exact owner even when Codex sh
   await mount()
   await click('原生历史')
   await press('管理会话 原生历史 · DeepSeek Harness')
+  assert.doesNotMatch(textOf(root.findByType('dialog')), /重命名/)
   await act(async () => root.findByType('dialog').findByType('select').props.onChange({ target: { value: '1' } }))
   await click('移动')
   const change = hostOps.find(op => op.op === 'sessionLifecycle')

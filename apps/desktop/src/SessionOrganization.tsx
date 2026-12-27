@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { Archive, RotateCcw, X } from 'lucide-react'
+import { Archive, Pencil, RotateCcw, X } from 'lucide-react'
 import { AGENT_DISPLAY_NAMES } from './agentCapability'
-import { lifecycleBlock, type ChangeSession, type LifecycleAction } from './sessionLifecycle'
+import { lifecycleBlock, titleIssue, type ChangeSession, type SessionOperation } from './sessionLifecycle'
 import { createSessionSearch, type SearchProject } from './sessionSearch'
 import type { UnifiedSession } from './unifiedSession'
 
@@ -21,6 +21,9 @@ export function SessionOrganization({ target, archived, projects, onChange, onCl
   const [project, setProject] = useState(target === 'archive' ? null : target.projectId)
   const [query, setQuery] = useState('')
   const [confirming, setConfirming] = useState(false)
+  const [rename, setRename] = useState<string | null>(null)
+  const issue = rename === null ? '' : titleIssue(rename)
+  const composing = useRef(false)
   const block = target === 'archive' ? '' : lifecycleBlock(target)
   useLayoutEffect(() => {
     const node = dialog.current
@@ -28,7 +31,7 @@ export function SessionOrganization({ target, archived, projects, onChange, onCl
     return () => node?.close()
   }, [])
 
-  async function change(session: UnifiedSession, action: LifecycleAction) {
+  async function change(session: UnifiedSession, action: SessionOperation) {
     if (lock.current || !onChange || lifecycleBlock(session)) return
     lock.current = true
     setPending(true)
@@ -85,7 +88,28 @@ export function SessionOrganization({ target, archived, projects, onChange, onCl
           <small>{AGENT_DISPLAY_NAMES[target.agentId]} · {target.projectId === null ? '独立会话' :
             projects.find(p => p.id === target.projectId)?.name ?? '项目暂不可用'}</small>
         </div>
-        {block ? <p role="status">{block}</p> : confirming ? <>
+        {block ? <p role="status">{block}</p> : rename !== null ? <>
+          <label>会话名称
+            <input autoFocus value={rename} disabled={pending} aria-invalid={!!issue}
+              onChange={event => setRename(event.target.value)}
+              onCompositionStart={() => { composing.current = true }}
+              onCompositionEnd={() => { composing.current = false }}
+              onKeyDown={event => {
+                if (event.key !== 'Enter' || event.repeat || event.nativeEvent.isComposing ||
+                    composing.current || event.nativeEvent.keyCode === 229) return
+                event.preventDefault()
+                if (!issue && rename.trim() !== target.title) void change(target, { rename })
+              }} />
+          </label>
+          {issue && <small role="alert">{issue}</small>}
+          <footer>
+            <button type="button" className="control-chip" disabled={pending}
+              onClick={() => { setRename(null); setError(''); composing.current = false }}>取消</button>
+            <button type="button" className="primary"
+              disabled={pending || !onChange || !!issue || rename.trim() === target.title}
+              onClick={() => { if (!composing.current) void change(target, { rename }) }}>保存名称</button>
+          </footer>
+        </> : confirming ? <>
           <p>归档后会话将从侧栏隐藏。消息和项目归属都会保留，随时可在「已归档」中恢复。</p>
           <footer>
             <button type="button" className="control-chip" disabled={pending} onClick={() => setConfirming(false)}>取消</button>
@@ -100,6 +124,12 @@ export function SessionOrganization({ target, archived, projects, onChange, onCl
           </label>
           <small>只更改会话归属。不会迁移文件、更改运行目录或授予权限。</small>
           <footer>
+            {target.agentId === 'codex' && (
+              <button type="button" className="control-chip" disabled={pending || !onChange}
+                onClick={() => { setRename(target.title); setError('') }}>
+                <Pencil size={14} /> 重命名
+              </button>
+            )}
             <button type="button" className="control-chip" disabled={pending || !onChange} onClick={() => setConfirming(true)}>
               <Archive size={14} /> 归档
             </button>

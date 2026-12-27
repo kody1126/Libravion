@@ -17,6 +17,25 @@ fn temp_root(name: &str) -> PathBuf {
     dir
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_inventory_does_not_admit_preview_processes() {
+    let root = temp_root("mac-native-previews");
+    let host = Host::new(root.clone());
+    let agents = host.mac_preview_agents(&host.inner.lock().unwrap());
+    for agent in ALL_PREVIEW_AGENTS {
+        let view = &agents[agent.key()];
+        assert_eq!(view["safeToStart"], false);
+        assert_eq!(view["connected"], false);
+        assert_eq!(view["blocked"], true);
+        assert_eq!(view["startAttempts"], 0);
+        assert_eq!(view["install"]["available"], false);
+        assert_eq!(view["reason"], MAC_PREVIEW_CLOSED);
+    }
+    assert!(!agents.to_string().contains(".exe"));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 fn node() -> PathBuf {
     std::env::split_paths(&std::env::var_os("PATH").unwrap())
         .map(|p| p.join(if cfg!(windows) { "node.exe" } else { "node" }))

@@ -341,13 +341,31 @@ export function parsePathListInput(text: string): string[] {
     .filter(Boolean)
 }
 
-export function validateWorkspaceBinding(draft: WorkspaceBindingDraft): WorkspaceBindingValidation {
+// This is only a local declaration. It is never a filesystem capability or
+// evidence that a directory exists. A Mac path never reaches the Win32 guard.
+export type DeclarationPlatform = 'windows' | 'macos'
+
+function macRoot(path: string) {
+  return path.endsWith('/') && path !== '/' ? path.slice(0, -1) : path
+}
+
+function validMacRoot(path: string) {
+  if (!path.startsWith('/') || path.includes('\\') || hasControlChar(path)) return false
+  const parts = path.slice(1).split('/')
+  return parts.length > 1 && parts.every(isSafePathSegment)
+}
+
+export function validateWorkspaceBinding(
+  draft: WorkspaceBindingDraft, platform: DeclarationPlatform = 'windows',
+): WorkspaceBindingValidation {
   const issues: string[] = []
   const repo = draft.repository.trim()
   const sha = draft.inputSha.trim()
   const worktree = draft.worktreeId.trim()
-  const normalizedRoot = normalizeWindowsPath(draft.rootPath)
-  const normalizedCwd = normalizeWindowsPath(draft.cwdPath)
+  const mac = platform === 'macos'
+  const normalize = mac ? macRoot : normalizeWindowsPath
+  const normalizedRoot = normalize(draft.rootPath)
+  const normalizedCwd = normalize(draft.cwdPath)
 
   if (!repo) {
     issues.push('仓库声明（repository）不能为空，例如 owner/repo。')
@@ -358,7 +376,9 @@ export function validateWorkspaceBinding(draft: WorkspaceBindingDraft): Workspac
   if (!worktree) {
     issues.push('工作树标识（worktree）不能为空。')
   }
-  if (!isWindowsDriveRootPath(normalizedRoot)) {
+  if (mac && !validMacRoot(normalizedRoot)) {
+    issues.push('请填写独立工作树的绝对路径，不能含 .git、父目录跳转或控制字符。')
+  } else if (!mac && !isWindowsDriveRootPath(normalizedRoot)) {
     issues.push('工作树根目录必须是本机盘符下的独立子目录（如 D:\\Libravion\\worktrees\\...），且不含 .git / 重解析危险段或控制字符。')
   }
   if (!normalizedCwd) {
@@ -366,17 +386,18 @@ export function validateWorkspaceBinding(draft: WorkspaceBindingDraft): Workspac
   } else if (normalizedRoot && normalizedCwd !== normalizedRoot) {
     issues.push('运行 cwd 必须严格等于工作树根目录（workspace_guard.rs 约束 cwd == root）。')
   }
+  const validRelative = (p: string) => isSafeRelativePath(p) && (!mac || (!p.includes('\\') && !hasControlChar(p)))
   if (draft.allowPaths.length === 0) {
     issues.push('至少配置一条允许只读范围（allow 相对路径）。')
   } else {
     for (const p of draft.allowPaths) {
-      if (!isSafeRelativePath(p)) {
+      if (!validRelative(p)) {
         issues.push(`allow 路径不合法：${p}`)
       }
     }
   }
   for (const p of draft.denyPaths) {
-    if (!isSafeRelativePath(p)) {
+    if (!validRelative(p)) {
       issues.push(`deny 路径不合法：${p}`)
     }
   }
