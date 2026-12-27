@@ -301,7 +301,13 @@ impl Registry {
             for _ in 0..32 {
                 match server.frames.try_recv() {
                     Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                    Ok(Ok(v)) if v.get("id").is_none() => {}
+                    Ok(Ok(v)) if v.get("id").is_none() => {
+                        // Notifications have the same authority while idle as
+                        // they do inside an RPC. Never forward the raw payload.
+                        if v["method"].as_str() == Some("account/updated") {
+                            server.revoke_account();
+                        }
+                    }
                     Ok(Ok(v)) if v.get("method").is_some() => {
                         let denial = crate::harness::reject_native(&v, &mut server.events);
                         let _ = server.write(denial);
@@ -321,6 +327,7 @@ impl Registry {
             return Err("模型目录已更新，请重新确认模型与思考强度后再发送".into());
         }
         let s = self.connection.as_mut().unwrap();
+        s.require_current_account()?;
         if s.input.is_none() || s.child.try_wait()?.is_some() {
             return Err("原生进程已断开".into());
         }
@@ -338,15 +345,10 @@ impl Registry {
                 // A passive account/updated event invalidates this catalog
                 // even if consecutive identity reads look identical. Login's
                 // direct Server readback does not represent a live catalog.
-                #[cfg(target_os = "macos")]
-                let mut snapshot = {
-                    let dirty = |s: &Server| s.chat.as_ref().is_some_and(|c| c.account_dirty);
-                    (!dirty(server)).then(|| server.read_account_at(read_at))
-                        .filter(|_| !dirty(server))
-                        .unwrap_or_else(|| crate::agent_account::identity_failure(read_at, "accountMismatch"))
-                };
-                #[cfg(not(target_os = "macos"))]
-                let mut snapshot = server.read_account_at(read_at);
+                let mut snapshot = server.require_current_account().ok()
+                    .map(|_| server.read_account_at(read_at))
+                    .filter(|_| server.require_current_account().is_ok())
+                    .unwrap_or_else(|| crate::agent_account::identity_failure(read_at, "accountMismatch"));
                 snapshot["catalogEpoch"] = json!(self.catalog_epoch);
                 snapshot
             },
@@ -377,6 +379,7 @@ pub struct Server {
     diagnostics: Receiver<&'static str>,
     seq: u64,
     models: Vec<ModelSpec>,
+    account_revoked: bool,
     // Threads already admitted by this stdio runtime. A later turn on any of
     // them is read, not resumed. Policy fields come from that admission.
     loaded: HashMap<String, AdmittedThread>,
@@ -423,6 +426,33 @@ impl Drop for Server {
     }
 }
 impl Server {
+    // Invalidate an entire catalog, including already issued billing
+    // permission. Only a new connection can bind a new identity. Do not
+    // change the outcome or stop binding of an already dispatched turn.
+    fn revoke_account(&mut self) {
+        #[cfg(target_os = "macos")]
+        if let Some(evidence) = self.chat.as_mut() {
+            evidence.account_dirty = true;
+            evidence.identity = None;
+            evidence.billing_receipt = None;
+        }
+        if !self.account_revoked {
+            self.account_revoked = true;
+            self.events.emit("runtime.accountChanged");
+        }
+    }
+
+    fn require_current_account(&self) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        let dirty = self.chat.as_ref().is_some_and(|c| c.account_dirty);
+        #[cfg(not(target_os = "macos"))]
+        let dirty = false;
+        if self.account_revoked || dirty {
+            return Err("账号状态已变化，请重新连接并核对账号和额度".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn shutdown(&mut self, reason: &'static str) -> Result<()> {
         #[cfg(target_os = "macos")]
         if let Some(chat) = &self.chat {
@@ -651,7 +681,8 @@ pub(crate) fn inspect_mac_package() -> Result<(PathBuf, String)> {
 #[cfg(target_os = "macos")]
 pub(crate) fn personal_mac_b1_chat_enabled() -> bool {
     crate::mac_desktop::active().unwrap_or_else(|| {
-        !crate::provider_stats::no_provider_mode()
+        cfg!(any(test, debug_assertions))
+            && !crate::provider_stats::no_provider_mode()
             && std::env::var_os("LIBRAVION_PERSONAL_MVP_MAC_CHAT_B1").is_some_and(|v| v == "1")
     })
 }
@@ -902,6 +933,7 @@ impl Server {
             frames,
             seq: 0,
             models: vec![],
+            account_revoked: false,
             loaded: HashMap::new(),
         })
     }
@@ -998,6 +1030,9 @@ impl Server {
                 return Ok(Value::Null);
             }
             chat.observe(&v)?;
+        }
+        if v.get("id").is_none() && v["method"].as_str() == Some("account/updated") {
+            self.revoke_account();
         }
         if v.get("id").is_some() && v.get("method").is_some() {
             if self.events.turn.is_some() && !self.stop.requested
@@ -1161,10 +1196,7 @@ impl Server {
         let id1 = chat::policy::validate_account_response(&acct1, generation)?;
         if let Some(ref prev) = previous_identity {
             if !prev.matches(&id1) {
-                if let Some(chat) = self.chat.as_mut() {
-                    chat.account_dirty = true;
-                    chat.billing_receipt = None;
-                }
+                self.revoke_account();
                 return Err("检测到账户变更，当前会话许可已失效".into());
             }
         }
@@ -1185,6 +1217,7 @@ impl Server {
         let receipt = chat::policy::validate_rate_limits_response(&limits, &id1, Instant::now())?;
         if let Some(ref prev) = previous_identity {
             if !prev.matches(&receipt.identity) {
+                self.revoke_account();
                 return Err("额度账户标识与已绑定账户不一致".into());
             }
         }
@@ -1192,6 +1225,7 @@ impl Server {
         let acct2 = self.call("account/read", json!({"refreshToken": false}))?;
         let id2 = chat::policy::validate_account_response(&acct2, generation)?;
         if id2.user_id != id1.user_id || id2.account_id != id1.account_id {
+            self.revoke_account();
             return Err("账户核验期间发生变更，已拒绝发送".into());
         }
         if !receipt.is_valid_for(&receipt.identity, Instant::now(), chat::policy::BILLING_RECEIPT_MAX_AGE) {
@@ -1209,7 +1243,8 @@ impl Server {
     }
     pub(crate) fn initialize(&mut self) -> Result<()> {
         self.handshake()?;
-        self.catalog()
+        self.catalog()?;
+        self.require_current_account()
     }
     fn catalog(&mut self) -> Result<()> {
         self.models.clear();
@@ -1304,9 +1339,11 @@ impl Server {
                 return Err("未确认可用订阅额度，未发送".into());
             }
         }
+        self.require_current_account()?;
         self.events.emit("resource.checked");
         let old = self.models.clone();
         self.catalog()?;
+        self.require_current_account()?;
         if old != self.models {
             return Err("模型目录发生变化，请重新连接".into());
         }
@@ -1608,6 +1645,7 @@ impl Server {
         prompt: &str,
         acknowledge: impl FnOnce(&str) -> Result<()>,
     ) -> Result<(String, String)> {
+        self.require_current_account()?;
         #[cfg(target_os = "macos")]
         if let Some(chat) = &self.chat {
             let admitted = self.loaded.get(thread).ok_or("未准入的临时线程，禁止发送")?;
@@ -2465,6 +2503,45 @@ mod tests {
         restore("LIBRAVION_CODEX_EXE", &prev_exe);
         restore("CODEX_APP_RUNTIME_CLI_PATH", &prev_cli);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn idle_account_change_invalidates_the_catalog_and_only_notifies_once() -> Result<()> {
+        let mut cmd = Command::new("node");
+        cmd.args(["tests/account-fixture.mjs", "idleChange"]);
+        let mut server = Server::spawn(cmd)?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        server.events = Events::new("idle".into(), move |msg| {
+            let _ = tx.send(msg);
+        });
+        server.call("account/read", json!({"refreshToken": false}))?;
+        let mut registry = Registry {
+            codex: None,
+            connection: Some(server),
+            catalog_epoch: 4,
+            #[cfg(target_os = "macos")]
+            mac_pin: None,
+            #[cfg(target_os = "macos")]
+            mac_generation: 1,
+        };
+        let end = Instant::now() + Duration::from_secs(5);
+        while !registry.connection.as_ref().unwrap().account_revoked && Instant::now() < end {
+            registry.maintain(Instant::now())?;
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        registry.maintain(Instant::now())?;
+        let event = rx.try_recv()?;
+        assert_eq!(event["kind"], "runtime.accountChanged");
+        assert_eq!(event["runtimeId"], "idle");
+        assert!(event["data"].is_null() && !event.to_string().contains("private-fixture-marker"));
+        assert!(rx.try_recv().is_err());
+        assert!(registry.connection(4).is_err());
+        let before = registry.connection.as_ref().unwrap().seq;
+        let view = registry.read_account_at(1_700_000_010);
+        assert_eq!(view["account"]["failure"]["kind"], "accountMismatch");
+        assert!(view["accountRevision"].is_null());
+        assert_eq!(registry.connection.as_ref().unwrap().seq, before, "no new RPC on an invalid catalog");
+        Ok(())
     }
 
     #[cfg(target_os = "macos")]

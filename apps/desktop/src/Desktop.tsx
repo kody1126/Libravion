@@ -168,11 +168,11 @@ import { QuotaCenter } from './QuotaCenter'
 import { resolveProjectHandoff, type ProjectHandoff } from './projectContextModel'
 import { nativeMac, useAppearance } from './appearance'
 import { reconnectPreviewAccount, type ReconnectResult } from './accountReconnect'
-import { peekAgentAuth, peekCodexSnapshot, subscribeAgentAuth, subscribeCodexSnapshot } from './agentAccountStore'
+import { invalidateCodexAccount, peekAgentAuth, peekCodexSnapshot, subscribeAgentAuth, subscribeCodexSnapshot } from './agentAccountStore'
 import { agentReadiness, type AccountAgentId } from './agentAccountModel'
 import { useMacEnvironment } from './MacEnvironment'
+import { useLoginRefresh } from './accounts/useLoginRefresh'
 import { MacConnectionPrompt, useMacActivation } from './MacConnection'
-import { DshFixtureDiagnostics } from './DshNativePanel'
 import { DshLive } from './DshLive'
 import './desktop.css'
 import './alpha2.css'
@@ -916,7 +916,7 @@ export function Desktop() {
           })
         }
       })
-    invoke<{ noProvider?: boolean }>('gui_test_mode')
+    invoke<{ noProvider?: boolean }>('provider_access')
       .then(mode => {
         if (current && typeof mode?.noProvider === 'boolean') setNoProviderMode(mode.noProvider)
       })
@@ -964,7 +964,8 @@ export function Desktop() {
   // pending/unknown turn. It connects (no message resend) and never loops.
   useEffect(() => {
     if (noProviderMode !== false) return
-    if (autoReconnectUsed.current || autoReconnectInFlight.current) return
+    if (autoReconnectUsed.current || autoReconnectInFlight.current ||
+        ['waiting', 'cancelling'].includes(peekAgentAuth()?.agents.codex?.flow.state ?? '')) return
     const blocker = codexAutoReconnectBlock({
       activityState,
       adapter,
@@ -1209,6 +1210,7 @@ export function Desktop() {
     const attempt = ++connectAttempt.current
     let boundRuntime = ''
     let sawUnknownStopOrProcess = false
+    let catalogRevoked = false
     setActivityState(prev => beginConnectAttempt(prev))
     const events = new Channel<RuntimeEvent>()
     const accept = eventCursor()
@@ -1228,6 +1230,13 @@ export function Desktop() {
       const owner = codexRequest.current
       const lifecycle = /^(runtime|process|stop|connection|initialization)\./.test(event.kind)
       if (!lifecycle && !owner?.accept(event)) return
+      if (event.kind === 'runtime.accountChanged') {
+        catalogRevoked = true
+        invalidateCodexAccount()
+        clearConnection(true)
+        autoReconnectUsed.current = true
+        setError('Codex 账号已变化，已清除旧额度。请在「Agent 与账户」重新核对连接。')
+      }
       if (event.kind === 'process.exit') {
         const exitCode = typeof event.data?.code === 'number' ? event.data.code : null
         setExitAcknowledged(false)
@@ -1267,8 +1276,10 @@ export function Desktop() {
       const catalog = await invoke<Catalog>('connect', { events })
       if (attempt !== connectAttempt.current) return
       runtime.current = catalog.runtimeId
-      setCatalogEpoch(catalog.epoch)
-      setModels(catalog.models)
+      if (!catalogRevoked) {
+        setCatalogEpoch(catalog.epoch)
+        setModels(catalog.models)
+      }
       setActivityState(prev => completeConnectAttempt(prev, catalog.runtimeId))
       setAutoConnectNote('')
     } catch (e) {
@@ -2139,7 +2150,17 @@ export function Desktop() {
     accountReconnectInFlight.current = true
     try {
       if (agent === 'grok-build' || agent === 'cursor') return 'connectUnknown'
-      if (agent === 'codex') return await reconnectCodex() ? 'connected' : 'connectUnknown'
+      if (agent === 'codex') {
+        // A revoked connection still owns a process. An explicit recheck must
+        // settle it before asking the registry for another catalog.
+        if (runtime.current && isConnectedPhase(activityState.phase)) {
+          if (catalogEpoch !== null || stopBlocked || unresolved || working.current) return 'busy'
+          const prior = runtime.current
+          if (!await disconnect() || signal.aborted || runtime.current === prior) return 'disconnectUnknown'
+        }
+        if (signal.aborted) return 'disconnectUnknown'
+        return await reconnectCodex() ? 'connected' : 'connectUnknown'
+      }
       const host: PreviewAgent = agent === 'deepseek-harness' ? 'dsh' : agent
       const result = await reconnectPreviewAccount(host, preview.snapshot, preview.run, signal)
       if (result === 'connected') setPreviewNotice(null)
@@ -2260,6 +2281,11 @@ export function Desktop() {
     }).catch(() => { /* User can retry metadata discovery. */ })
     return () => { active = false }
   }, [macHost, modeHint, adapter?.macB1Chat, macLocal.report, macActivation.pending, macActivation.unconfirmed])
+  const loginRefresh = useLoginRefresh(macHost && adapter?.macB1Chat === true && !modeHint,
+    (activityState.phase === 'disconnected' ||
+      (activityState.phase === 'exited_user' && activityState.process.closeReason === 'account-change')) &&
+      !runtime.current && !busy && !unresolved && !stopBlocked,
+    agentAuth, reconnectAccountAgent)
   if (!data) return <div className="loading">{error || '正在读取本地工作区…'}</div>
   const entry = modal && !['removeResource', 'workspaceBinding'].includes(modal)
   const workspaceValidation =
@@ -2281,6 +2307,7 @@ export function Desktop() {
     : '已连接 Codex，请核对当前账号与额度。'
   const agentAccountPanel = (
     <AgentAccountCenter
+      {...(macHost ? { loginRefresh } : {})}
       macEnvironment={macLocal}
       macActivation={macActivation}
       macHost={macHost}
@@ -2537,10 +2564,6 @@ export function Desktop() {
         <details>
           <summary>DeepSeek Account 连接面板（授权额度与原生会话）</summary>
           <DshLive />
-        </details>
-        <details>
-          <summary>DSH 离线合成 fixture 诊断</summary>
-          <DshFixtureDiagnostics />
         </details>
       </section>
       <section className="alpha2-diag-section">

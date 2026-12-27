@@ -17,7 +17,7 @@ globalThis.__TAURI_INTERNALS__ = {
   },
 }
 const { AgentAccountCenter } = await loadDesktopModule('/src/AgentAccountCenter.tsx')
-const { commitAgentAuth, commitCodexSnapshot, peekCodexSnapshot } = await loadDesktopModule('/src/agentAccountStore.ts')
+const { invalidateCodexAccount, commitAgentAuth, commitCodexSnapshot, peekCodexSnapshot } = await loadDesktopModule('/src/agentAccountStore.ts')
 const { parseCodexSnapshot, parseAgentAuthSnapshot, agentReadiness } = await loadDesktopModule('/src/agentAccountModel.ts')
 
 const now = () => Math.floor(Date.now() / 1000)
@@ -179,4 +179,34 @@ test('quota and resources shortcuts only navigate to the corresponding surface',
   await click(byText('本地资源库'))
   assert.deepEqual(visits, ['quota', 'resources'])
   assert.deepEqual(calls, [])
+})
+test('invalidating an unread account rejects a late response and requires a new connection', async () => {
+  let done
+  let connects = 0
+  answer = () => new Promise(resolve => { done = resolve })
+  await mount()
+  await click(byId('agent-account-read-codex'))
+  await act(async () => invalidateCodexAccount())
+  await act(async () => done(account(1)))
+  assert.equal(peekCodexSnapshot(), null)
+  await mount(props(1, {
+    onReconnectAgent: async () => { connects++; return 'disconnectUnknown' },
+    codexRuntime: { connected: true, epoch: null, hasModels: false, blocked: false },
+  }))
+  assert.match(textOf(root()), /账号已变化/)
+  assert.equal(connects, 0)
+  await click(byText('重新核对连接'))
+  assert.equal(connects, 1)
+  assert.match(textOf(root()), /无法确认原连接已断开/)
+  assert.equal(calls.length, 1, 'no read against the revoked connection')
+})
+test('a newer status response for the revoked login attempt cannot restore its identity', () => {
+  const completed = revision => parseAgentAuthSnapshot({ ...auth('succeeded', revision), codexAttempt: 81 })
+  commitAgentAuth(completed(1))
+  assert.ok(peekCodexSnapshot())
+  invalidateCodexAccount()
+  commitAgentAuth(completed(2))
+  assert.equal(peekCodexSnapshot(), null)
+  commitAgentAuth(parseAgentAuthSnapshot({ ...auth('succeeded', 3), codexAttempt: 82 }))
+  assert.ok(peekCodexSnapshot())
 })

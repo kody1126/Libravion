@@ -5,7 +5,7 @@ import {
 import { invoke } from '@tauri-apps/api/core'
 import { Gauge, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
 import {
-  commitCodexSnapshot, peekAgentAuth, peekCodexSnapshot, subscribeAgentAuth, subscribeCodexSnapshot,
+  accountGeneration, commitCodexSnapshot, peekAgentAuth, peekCodexSnapshot, subscribeAgentAuth, subscribeCodexSnapshot,
 } from './agentAccountStore'
 import {
   codexFailureDetail, codexOrdinaryQuota, codexSpendCapped, formatClock, mergeCodexSnapshot,
@@ -164,7 +164,8 @@ export function QuotaCenter({ children, light, ...nativeHost }: Props) {
     if (automatic && !mayAutoRefresh(host, auth, snapshot, start)) return
     inFlight.current = true
     setReading(true)
-    const valid = () => request === scope.current && snapshot === peekCodexSnapshot() && auth === peekAgentAuth()
+    const accountAtStart = accountGeneration()
+    const valid = () => request === scope.current && accountAtStart === accountGeneration() && snapshot === peekCodexSnapshot() && auth === peekAgentAuth()
     const fail = (message: string) => {
       if (valid()) setFailure({ snapshot, message })
     }

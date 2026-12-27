@@ -63,6 +63,7 @@ pub fn classify_runtime_event(kind: &str) -> RuntimeEventClass {
         | "connection.initialized"
         | "initialization.failed"
         | "runtime.ready"
+        | "runtime.accountChanged"
         | "runtime.closing"
         | "runtime.disconnected" => RuntimeEventClass::Runtime,
         "session.checking"

@@ -29,8 +29,10 @@ pub const PULL_REQUEST_LIST_TOOL: &str = "list_pull_requests";
 pub const BRANCH_LIST_TOOL: &str = "list_branches";
 pub const COMMIT_LIST_TOOL: &str = "list_commits";
 pub const REPOSITORY_SEARCH_TOOL: &str = "search_repositories";
+#[cfg(test)]
 pub const LOCAL_FIXTURE_SOURCE: &str = "local_fixture";
 pub const LIVE_SOURCE: &str = "github_mcp";
+#[cfg(test)]
 const LOCAL_FIXTURE_NOTICE: &str =
     "本地合成样例，不是 GitHub 实时数据；未连接 GitHub，也未读取任何凭据。";
 const LIVE_NOTICE: &str = "已通过官方 GitHub MCP 远程只读端点读取 GitHub 数据。";
@@ -700,6 +702,7 @@ pub fn authorize_call(
     })
 }
 
+#[cfg(test)]
 fn with_authorized_call<T, F>(
     store: &Store,
     request: &ToolCallRequest,
@@ -712,6 +715,7 @@ where
     transport(&call)
 }
 
+#[cfg(test)]
 fn fixture_issues() -> Vec<Value> {
     vec![
         json!({
@@ -741,6 +745,7 @@ fn fixture_issues() -> Vec<Value> {
     ]
 }
 
+#[cfg(test)]
 fn local_fixture_response(call: &AuthorizedCall) -> Result<Value, GateError> {
     if call.payload.get("method").and_then(Value::as_str) != Some("tools/call")
         || call.payload.pointer("/params/name").and_then(Value::as_str) != Some(ISSUE_LIST_TOOL)
@@ -1031,6 +1036,7 @@ fn parse_issue_list_response(
 
 /// Local verification path: authorize first, then use only the synthetic fixture
 /// response. This function makes no network request and reads no credentials.
+#[cfg(test)]
 pub fn call_local_fixture_list_issues(
     store: &Store,
     request: &ToolCallRequest,

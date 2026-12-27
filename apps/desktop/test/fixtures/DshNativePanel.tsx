@@ -7,7 +7,7 @@ import {
   dshUsageText,
   type DshNativeSnapshot,
   type DshNativeStatus,
-} from './dshNativeModel'
+} from '../../src/dshNativeModel'
 
 type SessionUi = { draft: string; error: string; busy: number }
 const EMPTY_UI: SessionUi = { draft: '', error: '', busy: 0 }

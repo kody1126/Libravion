@@ -183,6 +183,8 @@ impl ActiveLogin {
 struct Inner {
     ticket_seq: u64,
     snapshot_seq: u64,
+    // Local attempt number only. Never expose the vendor's login identifier.
+    codex_attempt: u64,
     codex_readback: Option<Value>,
     closed: bool,
     update_holds: usize,
@@ -245,6 +247,7 @@ impl Host {
             inner: Arc::new(Mutex::new(Inner {
                 ticket_seq: 0,
                 snapshot_seq: 0,
+                codex_attempt: 0,
                 codex_readback: None,
                 closed: false,
                 update_holds: 0,
@@ -362,6 +365,7 @@ impl Host {
             "schema": SCHEMA,
             "noProviderMode": self.no_provider,
             "revision": inner.snapshot_seq,
+            "codexAttempt": inner.codex_attempt,
             "codexReadback": inner.codex_readback,
             "agents": agents,
         }))
@@ -657,6 +661,7 @@ impl Host {
             if agent == AuthAgent::Codex { inner.codex_readback = None; }
             inner.ticket_seq = inner.ticket_seq.saturating_add(1);
             let ticket = inner.ticket_seq;
+            if agent == AuthAgent::Codex { inner.codex_attempt = ticket; }
             let previous_flow = inner.flows.get(&key).cloned().unwrap_or_default();
             inner.jobs.insert(
                 key.clone(),
@@ -1347,6 +1352,7 @@ mod tests {
         let status = host.snapshot().unwrap();
         assert_eq!(status["agents"]["codex"]["flow"]["reason"], "cancelUnconfirmed");
         assert!(status["codexReadback"].is_null());
+        assert_eq!(status["codexAttempt"], first);
         let (second, _) = host.reserve_login(AuthAgent::Codex).unwrap();
         host.finish_codex(first, Ok(json!({"stale":true})));
         assert!(host.login_in_progress());
@@ -1354,6 +1360,7 @@ mod tests {
         let status = host.snapshot().unwrap();
         assert_eq!(status["agents"]["codex"]["flow"]["state"], "succeeded");
         assert_eq!(status["codexReadback"]["account"]["type"], "chatgpt");
+        assert_eq!(status["codexAttempt"], second);
         assert!(host.login_command(AuthAgent::Codex).is_err());
         let _hold = host.acquire_update_hold().unwrap();
         assert!(host.reserve_login(AuthAgent::Codex).is_err());

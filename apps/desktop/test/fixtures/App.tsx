@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Bell, Cpu, Folder, House, LayoutGrid, Moon, PanelLeft, Plus, Search, Sun, X } from 'lucide-react'
-import darkMark from '../../../docs/assets/brand/libravion-mark-dark.svg'
-import lightMark from '../../../docs/assets/brand/libravion-mark-light.svg'
-import { ControlCenter } from './ControlCenter'
-import { Sidebar } from './Sidebar'
-import { Workspace, type Panel } from './Workspace'
-import { Dialog, Compute, Mark, Environment, Mode, Sessions } from './parts'
-import type { Preset, Session, WorkbenchProvider } from './workbench'
+import darkMark from '../../../../docs/assets/brand/libravion-mark-dark.svg'
+import lightMark from '../../../../docs/assets/brand/libravion-mark-light.svg'
+import { ControlCenter } from '../../src/ControlCenter'
+import { Sidebar } from '../../src/Sidebar'
+import { Workspace, type Panel } from '../../src/Workspace'
+import { Dialog, Compute, Mark, Environment, Mode, Sessions } from '../../src/parts'
+import type { Preset, Session, WorkbenchProvider } from '../../src/workbench'
 
 const titles = {
   search: '搜索会话与项目', library: '会话库', settings: '设置', projects: '项目容器',

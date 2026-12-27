@@ -787,6 +787,7 @@ export type AgentAuthEntry = {
 }
 export type AgentAuthSnapshot = {
   revision?: number
+  codexAttempt?: number
   codexReadback?: CodexAccountSnapshot | null
   schema: number
   noProviderMode: boolean
@@ -851,10 +852,12 @@ export function parseAgentAuthSnapshot(value: unknown): AgentAuthSnapshot | null
   // The readback can identify the completed login but must never make an
   // old runtime appear ready, even if a peer echoed its catalog epoch.
   const readback = agents.codex?.flow.state === 'succeeded' ? parseCodexSnapshot(value['codexReadback']) : null
+  const attempt = unsigned(value['codexAttempt'])
   if (readback) delete readback.catalogEpoch
   return {
     schema: 1,
     ...(typeof value['revision'] === 'number' ? { revision: value['revision'] } : {}),
+    ...(attempt ? { codexAttempt: attempt } : {}),
     codexReadback: readback,
     noProviderMode: value['noProviderMode'] === true,
     agents,

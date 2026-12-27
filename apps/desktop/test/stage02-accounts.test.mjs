@@ -208,7 +208,7 @@ test('Desktop → profile → settings reaches one Google identity and six nativ
       case 'workspace': return { projects: [], sessions: [], resources: [], project: null, session: null, turns: [] }
       case 'adapter': return { executable: 'fixture', warning: null, blocked: false }
       case 'harness_capabilities': return { version: 1, profiles: [{ profile: 'chatOnly', available: true }] }
-      case 'gui_test_mode': return { noProvider: true, starts: {} }
+      case 'provider_access': return { noProvider: true, starts: {} }
       case 'google_identity_status': return { status: 'offline' }
       case 'native_preview_request': return {
         schema: 1, mode: 'persistent-preview', noProviderMode: true, autoStartDone: true, providerStarts: {},
@@ -536,7 +536,7 @@ test('real Desktop callback awaits both host phases, handles refusal and skips a
       case 'workspace': return { projects: [], sessions: [], resources: [], project: null, session: null, turns: [] }
       case 'adapter': return { executable: null, warning: null, blocked: true }
       case 'harness_capabilities': return { version: 1, profiles: [] }
-      case 'gui_test_mode': return { noProvider: false, starts: {} }
+      case 'provider_access': return { noProvider: false, starts: {} }
       case 'google_identity_status': return { status: 'offline' }
       case 'native_preview_request': {
         const { op, agent } = args.request

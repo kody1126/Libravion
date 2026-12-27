@@ -186,8 +186,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       assert.deepEqual(params, {type:'chatgpt'})
       respond({type:'chatgpt', loginId:'fixture', authUrl:'https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback'})
       emit({method:'account/login/completed',params:{loginId:'foreign',success:true}})
-      if (mode==='login-success'||mode==='login-rejected')
+      if (mode==='login-success'||mode==='login-rejected') {
+        emit({method:'account/updated',params:{authMode:'chatgpt'}})
         emit({method:'account/login/completed',params:{loginId:'fixture',success:mode==='login-success'}})
+      }
       break
     case 'account/login/cancel':
       assert.equal(params.loginId,'fixture')

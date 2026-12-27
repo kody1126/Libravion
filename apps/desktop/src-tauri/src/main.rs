@@ -18,6 +18,7 @@ mod project_context;
 mod mac_environment;
 mod agent_auth;
 pub mod continuity;
+#[cfg(test)]
 pub mod dsh_native;
 #[cfg(windows)]
 mod dsh_live;
@@ -298,17 +299,6 @@ async fn github_mcp_call(
 }
 
 #[tauri::command]
-fn github_mcp_fixture_call(
-    window: tauri::WebviewWindow,
-    core: State<'_, Core>,
-    request: github_mcp::ToolCallRequest,
-) -> Ipc<github_mcp::IssueListResult> {
-    only_main_window(&window)?;
-    let db = core.db()?;
-    github_mcp::call_local_fixture_list_issues(&db, &request).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 fn scheduler(
     core: State<'_, Core>,
     planner: State<'_, Mutex<agent_adapter::governance::Planner>>,
@@ -518,11 +508,6 @@ async fn native_preview_request(window: tauri::WebviewWindow, app: tauri::AppHan
 }
 
 #[tauri::command]
-fn dsh_native_status() -> Ipc<Value> {
-    Ok(dsh_native::status_value())
-}
-
-#[tauri::command]
 async fn desktop_environment(window: tauri::WebviewWindow) -> Ipc<Value> {
     only_main_window(&window)?;
     #[cfg(target_os = "macos")]
@@ -562,11 +547,9 @@ async fn request_mac_chat(window: tauri::WebviewWindow) -> Ipc<bool> {
 }
 
 #[tauri::command]
-fn gui_test_mode() -> Value {
-    json!({
-        "noProvider": provider_stats::no_provider_mode(),
-        "starts": provider_stats::start_counts(),
-    })
+fn provider_access(window: tauri::WebviewWindow) -> Ipc<Value> {
+    only_main_window(&window)?;
+    Ok(json!({ "noProvider": provider_stats::no_provider_mode() }))
 }
 
 // The only operation is a read over the Codex connection the workbench already
@@ -580,46 +563,6 @@ async fn agent_account_request(app: tauri::AppHandle, request: agent_account::Re
     tauri::async_runtime::spawn_blocking(move || agent_account::read(&app.state::<Core>()))
         .await
         .map_err(|_| "账号读取中断，未取得结果".to_owned())
-}
-
-#[tauri::command]
-fn dsh_native_snapshot(
-    host: State<'_, Mutex<dsh_native::DshNativeHost>>,
-) -> Ipc<Value> {
-    let host = host.lock().map_err(|_| "DSH 原生 chat 状态已锁定".to_owned())?;
-    Ok(host.snapshot())
-}
-
-#[tauri::command]
-fn dsh_native_fixture_seed(
-    host: State<'_, Mutex<dsh_native::DshNativeHost>>,
-) -> Ipc<Value> {
-    let mut host = host.lock().map_err(|_| "DSH 原生 chat 状态已锁定".to_owned())?;
-    host.seed_fixture().map_err(|e| e.to_string())?;
-    Ok(host.snapshot())
-}
-
-#[tauri::command]
-fn dsh_native_fixture_send(
-    host: State<'_, Mutex<dsh_native::DshNativeHost>>,
-    session_id: String,
-    prompt: String,
-) -> Ipc<Value> {
-    let mut host = host.lock().map_err(|_| "DSH 原生 chat 状态已锁定".to_owned())?;
-    host.fixture_send(&session_id, &prompt).map_err(|e| e.to_string())?;
-    Ok(host.snapshot())
-}
-
-#[tauri::command]
-fn dsh_native_fixture_set_config(
-    host: State<'_, Mutex<dsh_native::DshNativeHost>>,
-    session_id: String,
-    config_id: String,
-    value: String,
-) -> Ipc<Value> {
-    let mut host = host.lock().map_err(|_| "DSH 原生 chat 状态已锁定".to_owned())?;
-    host.fixture_set_config(&session_id, &config_id, &value).map_err(|e| e.to_string())?;
-    Ok(host.snapshot())
 }
 
 /// Read-only backend proof used by both the update UI and the install gate.
@@ -932,6 +875,9 @@ fn close_workspace(window: &impl tauri::Manager<tauri::Wry>) -> bool {
 #[cfg(all(target_os = "macos", test))]
 mod mac_chat;
 
+#[cfg(all(not(debug_assertions), not(test), any(b1_ui_fixture, h1_handshake_probe, b4_tier1a_probe)))]
+compile_error!("Fixture and probe builds are not release targets");
+
 fn main() {
     #[cfg(all(target_os = "macos", h1_handshake_probe))]
     {
@@ -990,7 +936,6 @@ fn main() {
             set_project_github_repository,
             set_project_github_mcp_enabled,
             github_mcp_call,
-            github_mcp_fixture_call,
             adapter,
             connect,
             send_text,
@@ -1003,7 +948,7 @@ fn main() {
             cancel_turn,
             dsh_live_request,
             native_preview_request,
-            gui_test_mode,
+            provider_access,
             desktop_environment,
             request_mac_chat,
             agent_account_request,
@@ -1013,11 +958,6 @@ fn main() {
             google_identity::google_identity_status,
             google_identity::google_identity_start,
             google_identity::google_identity_clear,
-            dsh_native_status,
-            dsh_native_snapshot,
-            dsh_native_fixture_seed,
-            dsh_native_fixture_send,
-            dsh_native_fixture_set_config,
             updater_status,
             updater_set_channel,
             updater_check,
@@ -1050,7 +990,7 @@ fn main() {
             let registry = std::sync::Arc::new(Mutex::new(Registry::discover()));
             let watcher = std::sync::Arc::downgrade(&registry);
             std::thread::spawn(move || loop {
-                std::thread::sleep(std::time::Duration::from_secs(2));
+                std::thread::sleep(std::time::Duration::from_millis(500));
                 let Some(r) = watcher.upgrade() else { break };
                 if let Ok(mut r) = r.try_lock() {
                     let _ = r.maintain(std::time::Instant::now());
@@ -1070,10 +1010,6 @@ fn main() {
                 data_root: data.data_root.clone(),
                 updates: updates.clone(),
             });
-            // DSH fixture corruption is local to the DSH panel. It must not abort
-            // setup before the main window (or the Codex workspace) is created.
-            let dsh_host = dsh_native::DshNativeHost::open_for_app(base.join("dsh-native-chat.json"));
-            app.manage(Mutex::new(dsh_host));
             #[cfg(windows)]
             app.manage(dsh_live::Host::new(base.join("dsh-live")));
             #[cfg(not(windows))]

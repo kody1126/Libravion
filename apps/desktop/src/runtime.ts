@@ -407,6 +407,8 @@ export function describeRuntimeEvent(event: RuntimeEvent): {
       return { label: '协议握手并发现模型目录', tone: 'blue', isUnknownKind: false }
     case 'initialization.failed':
       return { label: '协议握手或模型发现失败', tone: 'warning', isUnknownKind: false }
+    case 'runtime.accountChanged':
+      return { label: '账号状态已变化，请重新核对', tone: 'warning', isUnknownKind: false }
     case 'runtime.ready':
       return { label: '持久连接就绪', tone: 'teal', isUnknownKind: false }
     case 'session.checking':
@@ -622,6 +624,7 @@ function mapDisconnectedPhase(reason: string | null, currentPhase: ConnectionPha
   if (currentPhase === 'failed') return 'failed'
   switch (reason) {
     case 'user':
+    case 'account-change':
     case 'window':
       return 'exited_user'
     case 'idle':
@@ -1484,6 +1487,8 @@ export function connectionPhaseTone(phase: ConnectionPhase): EventTone {
 
 export function closeReasonLabel(reason: string | null): string {
   switch (reason) {
+    case 'account-change':
+      return '登录后释放原连接'
     case 'user':
       return '用户主动断开'
     case 'idle':

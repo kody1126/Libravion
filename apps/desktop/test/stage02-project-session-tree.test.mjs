@@ -109,7 +109,7 @@ globalThis.__TAURI_INTERNALS__ = {
       }
       return snapshot()
     }
-    if (cmd === 'gui_test_mode') return { noProvider: true }
+    if (cmd === 'provider_access') return { noProvider: true }
     if (cmd === 'google_identity_status') return { status: 'offline' }
     if (cmd === 'adapter') return { executable: null, blocked: true }
     if (cmd === 'native_preview_request') {
@@ -351,7 +351,7 @@ for (const { latest, first, previewProject, transfer } of crossHostCases) {
       agents: { dsh: { label: 'DeepSeek Harness', connected: true, blocked: false, runtime: 'rt-dsh',
         transport: 'acp', next: 'ds-1', install: {}, catalog: target.config, quota: { status: 'unknown', buckets: [] } } } }
     api.invoke = async (cmd, args) => {
-      if (cmd === 'gui_test_mode') return { noProvider: false }
+      if (cmd === 'provider_access') return { noProvider: false }
       if (cmd === 'adapter') return { executable: 'fixture', blocked: false, warning: null }
       if (cmd === 'harness_capabilities') return {
         version: 1, profiles: ['chatOnly', 'engineeringReadOnly', 'controlledWorkspaceWrite', 'controlledToolExecution']
@@ -484,7 +484,7 @@ for (const outcome of ['stream', 'login', 'lost', 'handoff', 'retyped', 'handoff
     const message = packet?.preview ?? prompt
     let channel
     api.invoke = async (cmd, args) => {
-      if (cmd === 'gui_test_mode') return { noProvider: false }
+      if (cmd === 'provider_access') return { noProvider: false }
       if (cmd === 'adapter') return { executable: 'fixture', blocked: false, macB1Chat: true }
       if (cmd === 'harness_capabilities') return {
         version: 1, profiles: ['chatOnly', 'engineeringReadOnly', 'controlledWorkspaceWrite', 'controlledToolExecution']

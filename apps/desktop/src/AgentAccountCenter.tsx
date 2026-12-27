@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { invoke } from '@tauri-apps/api/core'
 import { copyToClipboard } from './clipboard'
 import {
+  accountGeneration,
   commitAgentAuth,
   commitCodexSnapshot,
   peekAgentAuth,
@@ -31,6 +32,7 @@ import {
 } from './agentAccountModel'
 import type { PreviewSnapshot } from './nativePreviewModel'
 import { describeConnection, hostUnavailable, type AccountHost } from './accountConnection'
+import type { LoginRefresh } from './accounts/useLoginRefresh'
 import type { ReconnectResult } from './accountReconnect'
 import { GoogleAccount, unsupportedNativeHost } from './GoogleAccount'
 import type { GoogleIdentityControls } from './googleIdentity'
@@ -59,6 +61,7 @@ function codexLoginResult(result: AgentAuthSnapshot) {
 }
 
 export type AgentAccountCenterProps = AccountHost & {
+  loginRefresh?: LoginRefresh
   macHost?: boolean
   macEnvironment?: MacInspection
   macActivation?: MacActivation
@@ -135,6 +138,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
   const activation = host.macActivation
   const report = local.report
   const connected = codex && admitted && runtime?.connected === true
+  const changed = connected && runtime?.epoch === null
   const current = connected && account?.catalogEpoch != null && account.catalogEpoch === runtime?.epoch &&
     account.connection === 'connected'
   const verified = current && status.authorization === '已授权' && account.account.type === 'chatgpt'
@@ -173,6 +177,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
     : !admitted ? activation?.available && !activation.disabled ? '可连接' : '未连接'
     : !connected ? '已断开'
     : userBusy ? '使用中'
+    : changed ? '账号已变化'
     : exhausted ? '额度受限'
     : verified && status.run === '可运行' ? '可对话'
     : wrongType ? '需要 ChatGPT 账号'
@@ -192,6 +197,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
     : !connected ? status.lockConnection ? status.reason || '请先核对当前任务状态。'
       : '重新连接后将核对账号和额度，不会自动发送消息。'
     : userBusy ? '当前操作结束后可管理连接。'
+    : changed ? '重新连接后会核对新账号、模型和额度，不会自动发送消息。'
     : status.lockRead ? '请先核对活动中的任务和连接状态。'
     : needsLogin ? '请使用 ChatGPT 账号完成官方登录。'
     : wrongType ? '此连接仅使用 ChatGPT 订阅，请切换账号。'
@@ -224,6 +230,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
     : activation?.available ? action('activate', activation.pending ? '正在确认连接…' : '连接 Codex', activation.disabled, true)
     : !admitted ? null
     : !connected ? host.onReconnectAgent && action('reconnect', '重新连接并核对账号与额度', !canUse || status.lockConnection, true)
+    : changed ? host.onReconnectAgent && action('reconnect', '重新核对连接', !canUse || status.lockRead || userBusy, true)
     : needsLogin ? action('login', START_LOGIN_LABEL, !canUse || status.lockAuth, true)
     : wrongType ? change(true)
     : exhausted || (verified && status.run === '可运行') ? (
@@ -241,6 +248,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
         <span className={'agent-account-state' + (state === '可对话' || state === '可连接' ? ' ready' : '')}>{state}</span>
       </div>
       {message && <p className="agent-account-meta">{message}</p>}
+      {codex && host.loginRefresh && needsLogin && <p className="agent-account-meta">登录后将自动重新连接，刷新模型和额度。</p>}
       {notice && <p role="status" className="agent-account-notice">{notice}</p>}
       {codex && activation?.notice && !offline && <p role="status" className="agent-account-notice">{activation.notice}</p>}
       {needsInstall && <details className="mac-package-guide">
@@ -277,7 +285,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
           断开会保留本地记录与登录，不会退出官方账号。</p>
       </div>}
       {confirming && <div className="agent-account-more" role="group" aria-label="确认切换 Codex 账号">
-        <p className="agent-account-meta">将在系统浏览器重新登录。授权成功后，需重新连接并核对新账号与额度。</p>
+        <p className="agent-account-meta">将在系统浏览器重新登录。{host.loginRefresh ? '完成后将重新连接，刷新模型和额度。' : '授权成功后，需重新连接并核对新账号与额度。'}</p>
         <button type="button" className="control-link" onClick={() => setConfirmEpoch(null)}>取消</button>
         {action('login', '继续官方登录', !canSwitch, true)}
       </div>}
@@ -339,7 +347,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
     key !== 'cursor-agent' && key !== 'grok-build' && (!mac || key === 'codex') &&
       (entry.flow.state === 'waiting' || entry.flow.state === 'cancelling'))
   useEffect(() => {
-    if (!anyWaiting || offline || unsupported) return
+    if (!anyWaiting || offline || unsupported || props.loginRefresh?.active) return
     let stopped = false
     let timer: ReturnType<typeof setTimeout>
     async function poll() {
@@ -376,7 +384,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
       stopped = true
       clearTimeout(timer)
     }
-  }, [anyWaiting, offline, unsupported, mac])
+  }, [anyWaiting, offline, unsupported, mac, props.loginRefresh?.active])
 
   const connection = useRef(props.codexRuntime)
   useLayoutEffect(() => { connection.current = props.codexRuntime }, [props.codexRuntime])
@@ -385,12 +393,13 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
     setReading(true)
     const generation = permissionGeneration.current
     const epoch = connection.current?.epoch
+    const accountAtStart = accountGeneration()
     const before = peekCodexSnapshot()
     const started = Math.floor(Date.now() / 1000)
     setNotice('')
     try {
       const answer: unknown = await invoke('agent_account_request', { request: { op: 'read' } })
-      if (generation !== permissionGeneration.current) return
+      if (generation !== permissionGeneration.current || accountAtStart !== accountGeneration()) return
       const next = parseCodexSnapshot(answer)
       if (!next) {
         setNotice(UNREADABLE_ANSWER)
@@ -440,6 +449,10 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
       if (op === 'probe') {
         await refreshAfterProbe.current?.()
       } else if (op === 'startLogin' && agentId === 'codex') {
+        if (mac && props.loginRefresh?.accept(parsed)) {
+          setNotice('')
+          return
+        }
         const state = parsed.agents.codex?.flow.state
         setNotice(state === 'waiting' ? '正在请求 Codex 官方浏览器登录。'
           : state === 'succeeded' ? codexLoginResult(parsed) : codexLoginFailure(parsed))
@@ -503,6 +516,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
     inFlight.current = true
     setNotice('')
     setNoticeAgent(agent)
+    if (agent === 'codex') props.loginRefresh?.clear()
     setMacTask({ operation, agent })
     const generation = permissionGeneration.current
     try {
@@ -591,7 +605,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
         <div className="agent-account-list">
           {rows.map(row => <MacAgentCard key={row.id} row={row} host={props} local={local} admitted={b1}
             offline={offline} task={macTask} waiting={anyWaiting} account={snapshot}
-            notice={!offline && row.id === noticeAgent ? notice : ''}
+            notice={offline ? '' : row.id === 'codex' && props.loginRefresh?.notice || (row.id === noticeAgent ? notice : '')}
             status={describeConnection(row, props, authSnapshot, snapshot, nowMs)}
             onOperation={(operation, agent) => { void performMacOperation(operation, agent) }} />)}
         </div>

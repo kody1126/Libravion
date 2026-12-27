@@ -108,7 +108,7 @@ globalThis.__TAURI_INTERNALS__ = {
       emit('runtime.ready')
       return { runtimeId: activeRuntime, epoch: connectCalls, models: [modelSpec] }
     }
-    if (cmd === 'gui_test_mode') return { noProvider: false, starts: { codex: 0, dsh: 0, antigravity: 0 } }
+    if (cmd === 'provider_access') return { noProvider: false, starts: { codex: 0, dsh: 0, antigravity: 0 } }
     if (cmd === 'disconnect') { disconnectCalls += 1; return null }
     if (cmd === 'send_text') {
       sendCalls += 1
@@ -839,3 +839,24 @@ for (const outcome of ['missing', 'saved', 'pending', 'retyped']) {
     }
   })
 }
+test('only a current idle account notification revokes the catalog, without automatic recovery or send', async () => {
+  const store = await loadDesktopModule('/src/agentAccountStore.ts')
+  const old = [connectCalls, disconnectCalls, sendCalls]
+  data = sessionSnapshot(1)
+  await act(async () => {
+    mounted = TestRenderer.create(React.createElement(Desktop), {
+      createNodeMock: () => ({ showModal() {}, close() {}, scrollIntoView() {} }),
+    })
+  })
+  await waitFor(() => connectCalls === old[0] + 1, 'idle connection')
+  await tick()
+  const before = store.accountGeneration()
+  await act(async () => emit('runtime.accountChanged', { runtimeId: 'prior' }))
+  assert.equal(store.accountGeneration(), before)
+  await act(async () => emit('runtime.accountChanged'))
+  await tick(40)
+  assert.equal(store.accountGeneration(), before + 1)
+  assert.equal(store.peekCodexSnapshot(), null)
+  assert.equal(mounted.root.findAll(n => n.type === 'button' && textOf(n) === '发送' && !n.props.disabled).length, 0)
+  assert.deepEqual([connectCalls, disconnectCalls, sendCalls], [old[0] + 1, old[1], old[2]])
+})
