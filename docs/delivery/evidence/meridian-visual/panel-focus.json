@@ -124,6 +124,67 @@
     "tabPressesToReachThePanel": 0,
     "panelTookTheFocus": true
    }
+  },
+  "picker": {
+   "probe": "apps/desktop/harness/panel-keyboard-check.mjs and apps/desktop/harness/native-panel-check.mjs",
+   "page": "apps/desktop/harness/picker-probe.html (dev only: it mounts the real AgentPicker component on the offline fixture manifests)",
+   "why": "The session view locks the agent (lockAgent), so its picker cannot be opened there, and the home view of the harness has no connected agent, so the composer never appears. The probe page mounts the real component so the contract of the panel it opens can be measured.",
+   "trigger": ".agent-picker-trigger .control-chip",
+   "panel": ".agent-picker-pop",
+   "browser": {
+    "before": {
+     "focusOnOpen": "still on the control that opened it",
+     "focusAfterTab": "walked away to ",
+     "focusAfterArrow": "walked away to ",
+     "escape": "the panel stayed open",
+     "focusAfterEscape": "not on the control that opened it",
+     "tabPressesToReachThePanel": null,
+     "panelTookTheFocus": false,
+     "reading": [
+      "the focus stays on the control that opened the panel",
+      "the Tab key walks away from the panel",
+      "the panel was not reached within 120 Tab presses",
+      "Escape does not close the panel",
+      "the focus does not go back to the control that opened the panel"
+     ]
+    },
+    "after": {
+     "focusOnOpen": "inside the panel (agent-picker-item.is-selected)",
+     "focusAfterTab": "inside the panel (agent-picker-item)",
+     "focusAfterArrow": "inside the panel (agent-picker-item)",
+     "escape": "the panel closed",
+     "focusAfterEscape": "back on the control that opened it",
+     "tabPressesToReachThePanel": 0,
+     "panelTookTheFocus": true,
+     "reading": [
+      "the focus goes into the panel when it opens",
+      "the Tab key stays inside the panel",
+      "the panel takes the focus when it opens, there is nothing to walk",
+      "Escape closes the panel",
+      "the focus goes back to the control that opened the panel"
+     ]
+    }
+   },
+   "native": {
+    "before": {
+     "focusOnOpen": "still on the control that opened it",
+     "focusAfterTab": "walked away to ",
+     "escape": "the panel stayed open",
+     "focusAfterEscape": "not on the control that opened it",
+     "tabPressesToReachThePanel": 40,
+     "panelReachedInTheWalk": false,
+     "panelTookTheFocus": false
+    },
+    "after": {
+     "focusOnOpen": "inside the panel (agent-picker-item.is-selected)",
+     "focusAfterTab": "inside the panel (agent-picker-item)",
+     "escape": "the panel closed",
+     "focusAfterEscape": "back on the control that opened it",
+     "tabPressesToReachThePanel": 0,
+     "panelReachedInTheWalk": true,
+     "panelTookTheFocus": true
+    }
+   }
   }
  },
  "regression": {
@@ -139,8 +200,7 @@
   "narrowWindow": "0 / 87 失败"
  },
  "stillPending": [
-  "Agent 选择面板在 harness 里打不开：会话页把 Agent 锁死（lockAgent），chip 是静态的；首页视图里没有 Agent 选择器。所以这个面板的读数待验——规则有契约，真实面板要人在应用里按一次。",
-  "箭头键的行为变了：改前焦点在触发器上，ArrowDown 落到第一项；改后焦点开在选中的那一项，ArrowDown 落到下一项。这是列表框的常规行为，但没有在真实面板上量过。",
-  "面板打开时会出现焦点环。视觉矩阵里没有「面板打开」这个状态，所以像素没动；真实应用里打开面板会看到焦点环（这是想要的）。"
+  "The picker was measured on a dev-only page that mounts the real component on the offline fixture manifests, not inside the whole shell: the session view locks the agent and the home view of the harness has no connected agent. The component contract is measured; the whole-shell variant is still to be pressed by a person.",
+  "面板打开时会出现焦点环：视觉矩阵里没有「面板打开」这个状态，所以像素没动；真实应用里打开面板会看到焦点环（这是想要的）。"
  ]
 }
