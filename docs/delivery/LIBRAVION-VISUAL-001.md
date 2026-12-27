@@ -497,4 +497,4 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 
 重叠文件仍是两个：`apps/desktop/src/Desktop.tsx`（Kody 新增的 `workflowDestinations` / `dispatchWorkflow`，读取 `unifiedSessions`，语义未变）与 `apps/desktop/src/projectGit.css`（Kody 的 `.project-git .pg-recovery code { font-size: 12px }` 合并后会触发字号刻度契约，**需要改成 `var(--lr-type-12)`**，已在 PR 与 Issue 点名）。
 
-合并验证（独立工作树，两侧分支均未检出或改写）：本分支单独 557 / 557，Kody 单独 541 / 541，**合并 595 / 595**，typecheck 与 build 通过。合并提交 `b68ed16fa5e8f9c150e80960bad20fd78cf05258`（merge tree `0b55d467fcf05769ccf72e8a1cea2c284adc67a6`，冲突 0）。证据：`docs/delivery/evidence/meridian-visual/merge-compatibility.json`。
+合并验证（独立工作树，两侧分支均未检出或改写）：本分支单独 557 / 557，Kody 单独 541 / 541，**合并 595 / 595**，typecheck 与 build 通过。合并提交 `bc44a4dd04e6f97d70fd558db9265d41acc000e7`（merge tree `668325b69ebe5b61e2708734a2c7dc34da5014ee`，冲突 0）。该次合并校验在 `0048772`（加入长对话矩阵的那一次提交）上跑过；其后的一次提交**只改本文件与证据 JSON**，不碰任何代码。证据：`docs/delivery/evidence/meridian-visual/merge-compatibility.json`。
