@@ -108,7 +108,10 @@ function shoot(binary, target, state) {
       '--width', String(state.size.width),
       '--height', String(state.size.height),
       '--wait-ms', '12000',
-    ])
+      // The probe runs in a temporary directory: a command line tool without
+      // a bundle identifier can resolve its data container against the
+      // working directory, and that folder has no business in the tree.
+    ], { cwd: tmpdir() })
     let stderr = ''
     child.stderr.on('data', chunk => { stderr += String(chunk) })
     const timer = setTimeout(() => { child.kill('SIGKILL') }, 120_000)

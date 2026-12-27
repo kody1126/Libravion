@@ -95,7 +95,10 @@ try {
     // The child is asynchronous on purpose: the page is served by the vite
     // server of this process, and a synchronous child would block it.
     const run = await new Promise(resolve => {
-      const child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+      // The probe runs in a temporary directory: a command line tool without
+      // a bundle identifier can resolve its data container against the
+      // working directory, and that folder has no business in the tree.
+      const child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'], cwd: tmpdir() })
       let stderr = ''
       child.stderr.on('data', chunk => { stderr += String(chunk) })
       child.on('close', status => resolve({ status, stderr }))
