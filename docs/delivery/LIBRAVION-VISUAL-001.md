@@ -574,6 +574,6 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 - `npm run typecheck` 通过 · `npm run build` 通过 · `npm test` **563 / 563**
 - 视觉矩阵会话页 6/6、长对话 6/6，**与基线逐字节一致（12/12）**；原生 WebKit 矩阵 **21 / 21**，21 张截图逐字节一致
 - 窄窗口矩阵 **0 / 87** 失败：焦点走查的 `focus.reachable` / `focus.ringVisible` / `focus.ringNotClipped` / `focus.regionsCovered` 各 **15 / 15** 通过
-- 与 Kody 分支合并的复验结果见 `docs/delivery/evidence/meridian-visual/merge-compatibility.json`
+- 与 Kody 分支合并 **601 / 601**（合并提交 `c000838ad886448f1f82124dfe494d305c45e090`，merge tree `41831f4549d5c1422be07ad7f6919545ca12b509`，冲突 0；在 `1f0c7d8` 上复跑）。详见 `docs/delivery/evidence/meridian-visual/merge-compatibility.json`。
 
 证据：`docs/delivery/evidence/meridian-visual/scroll-pane-keyboard.json`、`session-keyboard-chromium.json`、`session-keyboard-webkit.json`、`native-keyboard-panes.json`。

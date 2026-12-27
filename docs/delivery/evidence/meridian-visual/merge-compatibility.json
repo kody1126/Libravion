@@ -1,30 +1,30 @@
 {
   "schema": "libravion.merge-compatibility.v1",
-  "generatedAt": "2026-12-27T20:10:00Z",
-  "purpose": "Verify that this branch and Kody's branch work together, in an independent worktree, without touching either branch.",
+  "generatedAt": "2026-12-27T19:47:33Z",
+  "purpose": "Verify that this branch and Kody branch work together, in an independent worktree, without touching either branch.",
   "inputs": {
     "mine": "minimax/meridian-visual-adaptation-001",
-    "mineHead": "06537b28294cd8a79cf386c11b5eeebc15be8d9d",
+    "mineHead": "1f0c7d83c258408a78a0bd78e9a8f988654d5fca",
     "kody": "kody1126/Libravion:collab/macos-personal-delivery-001",
     "kodyHead": "1f0def67a4bcb18a814612e4665c9c057e0e041d",
     "mergeBase": "a96aa91b6ac25ba6c38860958d84385b6aa65582"
   },
   "merge": {
     "tool": "git merge-tree --write-tree FETCH_HEAD HEAD",
-    "mergeTree": "f62e090b51255fb1094457f3d956d97b69b36367",
-    "mergeCommit": "7d77943c7b9bcbdd452d71eb55bc1af1189255d8",
+    "mergeTree": "41831f4549d5c1422be07ad7f6919545ca12b509",
+    "mergeCommit": "c000838ad886448f1f82124dfe494d305c45e090",
     "conflicts": 0,
     "overlappingFiles": [
       "apps/desktop/src/Desktop.tsx",
       "apps/desktop/src/projectGit.css"
     ],
-    "overlappingFilesNote": "Kody's Desktop.tsx adds workflowDestinations/dispatchWorkflow, which read the derived unified sessions. The semantics are unchanged. Kody's projectGit.css sets font-size: 12px on .project-git .pg-recovery code, which trips the type-scale contract after the merge and has to become var(--lr-type-12). It is named in the PR and the issue."
+    "overlappingFilesNote": "Kody Desktop.tsx adds workflowDestinations/dispatchWorkflow, which read the derived unified sessions. The semantics are unchanged. Kody projectGit.css sets font-size: 12px on .project-git .pg-recovery code, which trips the type-scale contract after the merge and has to become var(--lr-type-12). It is named in the PR and the issue."
   },
   "verification": {
-    "method": "Detached worktrees outside the working tree, each with the repository's own node_modules by symlink. Neither branch is checked out or rewritten in place.",
+    "method": "Detached worktrees outside the working tree, each with the repository own node_modules by symlink. Neither branch is checked out or rewritten in place.",
     "mineAlone": {
-      "tests": 562,
-      "pass": 562,
+      "tests": 563,
+      "pass": 563,
       "fail": 0,
       "typecheck": "pass",
       "build": "pass"
@@ -36,21 +36,21 @@
       "typecheck": "pass"
     },
     "merged": {
-      "tests": 600,
-      "pass": 600,
+      "tests": 601,
+      "pass": 601,
       "fail": 0,
       "typecheck": "pass",
       "build": "pass"
     },
-    "reading": "600 = this branch's 562 plus the 38 tests Kody added on his branch. Every test on both sides passes on the merged tree; no test was skipped, removed or weakened.",
-    "verifiedAt": "06537b28294cd8a79cf386c11b5eeebc15be8d9d (the commit that makes the scroll panes reachable by the keyboard). The commit after it changes only this document and the evidence JSON."
+    "reading": "601 = this branch 563 plus the 38 tests Kody added on his branch. Every test on both sides passes on the merged tree; no test was skipped, removed or weakened.",
+    "verifiedAt": "1f0c7d83c258408a78a0bd78e9a8f988654d5fca (the commit that adds the keyboard handling of the scroll panes). The commit after it changes only this file and the delivery document: `git diff --stat 1f0c7d83c258408a78a0bd78e9a8f988654d5fca..HEAD -- apps/desktop/src` is empty."
   },
   "reproduce": [
     "git fetch --quiet https://github.com/kody1126/Libravion.git collab/macos-personal-delivery-001",
     "git merge-tree --write-tree FETCH_HEAD HEAD",
-    "git commit-tree <merge-tree> -p HEAD -p FETCH_HEAD -m 'merge check'",
+    "git commit-tree <merge-tree> -p HEAD -p FETCH_HEAD -m merge-check",
     "git worktree add --detach /tmp/lv-merge-check <merge-commit>",
-    "ln -s <repo>/node_modules /tmp/lv-merge-check/node_modules",
+    "ln -s <repository>/node_modules /tmp/lv-merge-check/node_modules",
     "cd /tmp/lv-merge-check && npm test && npm run typecheck && npm run build"
   ]
 }
