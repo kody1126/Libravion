@@ -2,7 +2,7 @@
 // token that drifts fails here before it reaches a screenshot.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 
 const source = name => readFileSync(new URL('../src/' + name, import.meta.url), 'utf8')
 const sheet = source('design-tokens.css').replace(/\/\*[\s\S]*?\*\//g, '')
@@ -217,9 +217,11 @@ test('keyboard focus and reduced motion are supported by the sheet', () => {
   assert.match(sheet, /transition-duration:\s*1ms\s*!important/)
 })
 
-const FEATURE_SHEETS = ['alpha2.css', 'alpha2-narrow-window.css', 'styles.css', 'desktop.css',
-  'workbench.css', 'quota.css', 'agentAccount.css', 'projectGit.css', 'projectContext.css',
-  'localResources.css', 'engineering.css', 'markdown.css', 'patterns.css', 'composer.css']
+// Every sheet that ships with the app, read from the directory: a new sheet
+// must not be able to skip the scale.
+const FEATURE_SHEETS = readdirSync(new URL('../src/', import.meta.url))
+  .filter(name => name.endsWith('.css') && !['design-tokens.css', 'component-tokens.css'].includes(name))
+  .sort()
 
 test('every font size in the feature sheets comes from the type scale', () => {
   for (const name of FEATURE_SHEETS) {
