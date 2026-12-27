@@ -114,18 +114,21 @@ import {
   type HostAgentId,
 } from './agentCapability'
 import {
-  codexSessionsToUnified,
   codexTurnsToMessages,
   dshSessionMessages,
-  previewSessionsToUnified,
   previewStreamMatches,
   previewStreamTargetsSession,
   previewTurnRequiresAttention,
   verifiedNewCodexSession,
   verifiedNewPreviewSession,
-  groupUnifiedSessions,
   type UnifiedSession,
 } from './unifiedSession'
+import {
+  NO_CODEX_SESSIONS,
+  NO_CODEX_TURNS,
+  useDerivedSessions,
+  type CodexIssue,
+} from './sessionDerivation'
 import type { PendingDecision } from './GlobalActivityDrawer'
 import { matchesPreviewTurn, previewNotSentUserCopy, type PreviewAgent, type PreviewSession } from './nativePreviewModel'
 import {
@@ -180,8 +183,6 @@ import './alpha2.css'
 // A fresh object for each edit distinguishes retyped text from the submitted revision.
 type Draft = { text: string; request?: string }
 const handoffStopped = '交接未通过复核，消息未发送。草稿只保留原始问题。如需交接，请回到项目重新选择记录并预览。'
-
-type CodexIssue = { kind: 'send' | 'cancel' | 'preflight'; request: string | null; detail?: string }
 
 // Only an explicit native pre-reservation refusal can prove non-delivery.
 function notSentNotice(error: unknown): string | null {
@@ -1303,48 +1304,23 @@ export function Desktop() {
   const manifests = orderedManifests([codexManifest, ...previews])
 
   // ---- Cross-vendor unified session list ---------------------------------
-  const unifiedCodex = codexSessionsToUnified({
-    sessions: data?.sessionDirectory ?? data?.sessions ?? [],
-    turns: data?.turns ?? [],
+  // The shell keeps a one-second clock, so it re-renders every second. The
+  // session lists only change when their evidence changes, so they are
+  // derived once per change instead of once per second.
+  const { allSessions, unifiedSessions, archivedSessions, sessionGroups } = useDerivedSessions({
+    codexSessions: data?.sessionDirectory ?? data?.sessions ?? NO_CODEX_SESSIONS,
+    codexTurns: data?.turns ?? NO_CODEX_TURNS,
     selectedSessionId: session?.id ?? null,
     activityState,
-    busy: busy === '等待 Codex 回复',
+    codexBusy: busy === '等待 Codex 回复',
     submittingSessionId: streamingSessionId,
     projectId: data?.project ?? null,
+    previewSnapshot: preview.snapshot,
+    previewStream: preview.stream,
+    previewTimings: preview.timings,
+    activityOrigin: codexActivityOrigin,
+    codexIssues,
   })
-  const unifiedHost = previewSessionsToUnified(
-    preview.snapshot,
-    preview.stream,
-    preview.timings,
-  )
-  // Older workspace snapshots only list the currently selected project.
-  // Keep the last locally launched Codex turn visible by its captured origin,
-  // using the same runtime events and exact cancellation binding as the sidebar.
-  const backgroundCodex = codexActivityOrigin &&
-    !unifiedCodex.some(item => item.sourceId === String(codexActivityOrigin.id))
-    ? codexSessionsToUnified({
-        sessions: [codexActivityOrigin],
-        turns: [],
-        selectedSessionId: null,
-        activityState,
-        busy: false,
-        submittingSessionId: streamingSessionId,
-        projectId: codexActivityOrigin.projectId,
-      }).filter(item => item.activity !== undefined || codexIssues[Number(item.sourceId)]?.kind === 'send')
-    : []
-  // An invoke error with neither a matching native event nor a journal row
-  // is not proof of non-delivery. Suppress older success and stop controls
-  // until the owning session can be re-read. Do not manufacture a task ID.
-  const codexSessions = [...unifiedCodex, ...backgroundCodex].map((item): UnifiedSession => {
-    const problem = codexIssues[Number(item.sourceId)]
-    if (problem?.kind === 'preflight' && problem.request && item.status !== 'needs_human') {
-      return { ...item, activity: { stage: 'notSent', requestId: problem.request, startedAt: null, finishedAt: null } }
-    }
-    if (problem?.kind !== 'send' || item.activity?.requestId === problem.request) return item
-    return { ...item, status: 'needs_human',
-      activity: { stage: 'unknown', requestId: null, startedAt: null, finishedAt: null } }
-  })
-  const allSessions = [...codexSessions, ...unifiedHost]
   const offline = noProviderMode || agentAuth?.noProviderMode || preview.snapshot?.noProviderMode
   const modeHint = offline ? '离线模式下可查看记录和编辑草稿。'
     : noProviderMode === null ? '尚未确认本机连接权限，暂时无法发送。' : ''
@@ -1362,9 +1338,6 @@ export function Desktop() {
     if (state?.authState === 'needsLogin') return '请先在「Agent 与账户」中核对登录。'
     return state?.blocked === false && !state.connecting ? '' : '暂时无法开始新会话，请检查连接。'
   }
-  const unifiedSessions = allSessions.filter(item => !item.lifecycle?.archived)
-  const archivedSessions = allSessions.filter(item => item.lifecycle?.archived)
-  const sessionGroups = groupUnifiedSessions(unifiedSessions)
   const activeSessionKey = activePreviewSession
     ? activePreviewSession.agent + ':' + activePreviewSession.id
     : !activePreview && session
