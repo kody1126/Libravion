@@ -100,6 +100,11 @@ let measureScript = """
     harnessReady: de.getAttribute('data-harness-ready'),
     harnessError: de.getAttribute('data-harness-error'),
     devicePixelRatio: window.devicePixelRatio,
+    // The intervals the page asked the engine for, and how often they
+    // fired. The shell keeps a one-second clock of its own, and this is
+    // the proof that it ran during the measurement.
+    intervals: window.__lvIntervals || null,
+    intervalFires: window.__lvIntervalFires || null,
     // Whether the engine sees the page as visible. A page that is not
     // visible gets its timers throttled, and a timer reading taken there
     // is a reading of the throttling.
@@ -237,6 +242,7 @@ final class Shot: NSObject, WKNavigationDelegate {
     let freezeAnimations: Bool
     let watchScript: String
     var watchResult = ""
+    var visibilityAtSample = ""
     var scriptResult = ""
     var afterResult = ""
     var lagResult = ""
@@ -279,6 +285,27 @@ final class Shot: NSObject, WKNavigationDelegate {
         })()
         """, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         config.userContentController.addUserScript(frames)
+        // The intervals the page asks for are counted, so the run can say
+        // that the clock of the shell really ticked.
+        let timers = WKUserScript(source: """
+        (function () {
+          if (window.__lvTimerWatch) return;
+          window.__lvTimerWatch = true;
+          window.__lvIntervals = {};
+          window.__lvIntervalFires = {};
+          const real = window.setInterval;
+          window.setInterval = function (handler, timeout, ...rest) {
+            const key = String(timeout);
+            window.__lvIntervals[key] = (window.__lvIntervals[key] || 0) + 1;
+            const wrapped = function () {
+              window.__lvIntervalFires[key] = (window.__lvIntervalFires[key] || 0) + 1;
+              return handler.apply(this, arguments);
+            };
+            return real.call(window, wrapped, timeout, ...rest);
+          };
+        })()
+        """, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        config.userContentController.addUserScript(timers)
         self.webView = WKWebView(frame: NSRect(x: 0, y: 0, width: width, height: height), configuration: config)
         super.init()
         webView.navigationDelegate = self
@@ -387,7 +414,7 @@ final class Shot: NSObject, WKNavigationDelegate {
     func startSampling() {
         let afterWatch = { [weak self] in
             guard let self else { return }
-            self.startLagProbe()
+            self.waitForVisible(attempts: 12)
         }
         guard !watchScript.isEmpty else {
             afterWatch()
@@ -395,6 +422,25 @@ final class Shot: NSObject, WKNavigationDelegate {
         }
         webView.evaluateJavaScript(watchScript) { _, _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) { afterWatch() }
+        }
+    }
+
+    // The engine hides the page when the window is not in front, and a
+    // hidden page has its timers throttled to one tick per second. The run
+    // waits for a page the engine calls visible, so the timing reading is
+    // a reading of the page and not of the throttling.
+    func waitForVisible(attempts: Int) {
+        webView.evaluateJavaScript("document.visibilityState") { [weak self] result, _ in
+            guard let self else { return }
+            if (result as? String) == "visible" || attempts <= 0 {
+                self.visibilityAtSample = (result as? String) ?? "unknown"
+                self.startLagProbe()
+                return
+            }
+            NSApp.activate(ignoringOtherApps: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) {
+                self.waitForVisible(attempts: attempts - 1)
+            }
         }
     }
 
@@ -484,6 +530,7 @@ final class Shot: NSObject, WKNavigationDelegate {
             payload["lag"] = Shot.decodeObject(self.lagResult)
             payload["frozenAnimations"] = self.freezeAnimations
             payload["watch"] = Shot.decodeObject(self.watchResult)
+            payload["visibilityAtSample"] = self.visibilityAtSample
             let text = Shot.encode(payload)
             if !self.jsonPath.isEmpty {
                 try? text.write(toFile: self.jsonPath, atomically: true, encoding: .utf8)
