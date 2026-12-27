@@ -616,7 +616,7 @@ function ProjectGithubMcpSelection({ projectId }: { projectId: number }) {
           autoComplete="off"
           onChange={event => updateRepository(event.target.value)}
         />
-        <button type="button" className="control-chip" disabled={!canSave} onClick={() => void saveRepository()}>
+        <button tabIndex={0} type="button" className="control-chip" disabled={!canSave} onClick={() => void saveRepository()}>
           {operation === 'save' ? '正在保存…' : '保存仓库'}
         </button>
       </div>
@@ -629,7 +629,7 @@ function ProjectGithubMcpSelection({ projectId }: { projectId: number }) {
           {binding && !savedMatchesInput && <small>仓库输入已更改，先保存仓库再开启。</small>}
         </div>
         <div className="alpha2-activity-actions">
-          <button
+          <button tabIndex={0}
             type="button"
             className="control-chip"
             aria-pressed={binding?.readOnlyEnabled ?? false}
@@ -654,7 +654,7 @@ function ProjectGithubMcpSelection({ projectId }: { projectId: number }) {
       </div>
       <div className="alpha2-activity-actions" role="group" aria-label="GitHub 实时只读读取">
         {RESOURCE_ORDER.map(resource => (
-          <button
+          <button tabIndex={0}
             key={resource}
             type="button"
             className="control-chip"

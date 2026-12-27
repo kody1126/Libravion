@@ -164,7 +164,7 @@ export function AgentPicker({
             <span>{current?.displayName ?? 'Agent'}</span>
           </span>
         ) : (
-          <button
+          <button tabIndex={0}
             type="button"
             id={`${idPrefix}-agent`}
             ref={triggerRef}
@@ -196,7 +196,7 @@ export function AgentPicker({
         >
             <p className="agent-picker-group">选择 Agent</p>
             {usable.map(manifest => (
-              <button
+              <button tabIndex={0}
                 key={manifest.agentId}
                 type="button"
                 role="option"
@@ -232,7 +232,7 @@ export function AgentPicker({
                       </strong>
                       <small>{presentAgentStatus(manifest).reason}</small>
                     </span>
-                    <button
+                    <button tabIndex={0}
                       type="button"
                       className="control-link"
                       onClick={() => {

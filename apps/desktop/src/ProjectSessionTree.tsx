@@ -37,7 +37,7 @@ const SessionLeaf = memo(function SessionLeaf({
 }: LeafProps) {
   return (
     <div className="session-leaf">
-      <button type="button" ref={isActive ? selectedRef : undefined}
+      <button tabIndex={0} type="button" ref={isActive ? selectedRef : undefined}
         className={'alpha2-session-row' + (isActive ? ' is-active' : '')}
         aria-current={isActive} disabled={!available}
         onClick={() => onSelect(session)} title={label}>
@@ -49,7 +49,7 @@ const SessionLeaf = memo(function SessionLeaf({
         <span className={'status-dot ' + dot[session.status]} aria-hidden="true" title={SESSION_STATUS_LABELS[session.status]} />
         <span className="sr-only">（{SESSION_STATUS_LABELS[session.status]}）</span>
       </button>
-      <button className="icon" type="button" aria-label={'管理会话 ' + label + ' · ' + AGENT_DISPLAY_NAMES[session.agentId]}
+      <button tabIndex={0} className="icon" type="button" aria-label={'管理会话 ' + label + ' · ' + AGENT_DISPLAY_NAMES[session.agentId]}
         title={session.agentId === 'codex' ? '重命名、移动或归档' : '移动或归档'} disabled={!available} onClick={() => onManage(session)}><Ellipsis /></button>
     </div>
   )
@@ -81,7 +81,7 @@ export function ProjectSessionTree({ projects, sessions, activeKey, activeProjec
     return (
       <section key={region} className="session-branch" aria-label={name}>
         <div className="session-branch-head">
-          <button type="button" className="icon" aria-expanded={open} aria-controls={region}
+          <button tabIndex={0} type="button" className="icon" aria-expanded={open} aria-controls={region}
             aria-label={(open ? '折叠' : '展开') + name}
             onClick={() => setExpanded(prev => {
               const next = new Set(prev)
@@ -91,13 +91,13 @@ export function ProjectSessionTree({ projects, sessions, activeKey, activeProjec
             })}>
             {open ? <ChevronDown /> : <ChevronRight />}
           </button>
-          <button type="button" className={'alpha2-project-row' + (current ? ' is-active' : '')}
+          <button tabIndex={0} type="button" className={'alpha2-project-row' + (current ? ' is-active' : '')}
             disabled={!available} aria-current={current} onClick={choose} title={name}>
             {projectId === null ? <MessageSquare size={13} /> : <Folder size={13} />}
             <bdi className="alpha2-session-title">{name}</bdi>
           </button>
           {projectId !== null && available && (
-            <button type="button" className="icon" aria-label={'在' + name + '中新建会话'} title="在项目中新建会话" onClick={choose}>
+            <button tabIndex={0} type="button" className="icon" aria-label={'在' + name + '中新建会话'} title="在项目中新建会话" onClick={choose}>
               <Plus />
             </button>
           )}

@@ -23,7 +23,7 @@ function renderInline(items: Inline[], keyPrefix: string): ReactNode[] {
       case 'strike':
         return <s key={key}>{renderInline(item.children, key)}</s>
       case 'link':
-        return <a key={key} href={item.href} target="_blank" rel="noreferrer noopener">{renderInline(item.children, key)}</a>
+        return <a tabIndex={0} key={key} href={item.href} target="_blank" rel="noreferrer noopener">{renderInline(item.children, key)}</a>
     }
   })
 }
@@ -42,7 +42,7 @@ function CodeBlock({ lang, value }: { lang: string; value: string }) {
     <figure className="lr-md-codeblock">
       <figcaption className="lr-md-codebar">
         <span className="lr-md-lang">{lang || 'text'}</span>
-        <button
+        <button tabIndex={0}
           type="button"
           className="lr-md-copy"
           aria-label={copied ? '已复制代码' : '复制代码'}

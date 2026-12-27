@@ -163,7 +163,7 @@ export function ActivityPanel({
           </span>
         </div>
         {onClose && (
-          <button aria-label="收起 Agent 活动面板" className="icon" onClick={onClose}>
+          <button tabIndex={0} aria-label="收起 Agent 活动面板" className="icon" onClick={onClose}>
             <X />
           </button>
         )}
@@ -262,7 +262,7 @@ export function ActivityPanel({
 
       {canDisconnect && (
         <div className="activity-controls">
-          <button className="outline" onClick={onDisconnect}>
+          <button tabIndex={0} className="outline" onClick={onDisconnect}>
             {state.phase === 'process_unknown' ? '复核子进程退出' : '主动断开 Codex'}
           </button>
         </div>
@@ -306,21 +306,21 @@ export function ActivityPanel({
           {state.droppedEventCount > 0 ? `（已淘汰旧事件 ${state.droppedEventCount}）` : ''}
         </strong>
         <div className="switch">
-          <button
+          <button tabIndex={0}
             type="button"
             aria-pressed={scopeFilter === 'all'}
             onClick={() => setScopeFilter('all')}
           >
             全部
           </button>
-          <button
+          <button tabIndex={0}
             type="button"
             aria-pressed={scopeFilter === 'session'}
             onClick={() => setScopeFilter('session')}
           >
             当前会话
           </button>
-          <button
+          <button tabIndex={0}
             type="button"
             aria-pressed={scopeFilter === 'unassociated'}
             onClick={() => setScopeFilter('unassociated')}

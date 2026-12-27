@@ -21,7 +21,7 @@ function Diff({ patch, onClose }: { patch: Patch; onClose: () => void }) {
   useLayoutEffect(() => { ref.current?.focus() }, [patch])
   return (
     <div className="pg-diff">
-      <button type="button" onClick={onClose}><X size={14} aria-hidden="true" />关闭差异</button>
+      <button tabIndex={0} type="button" onClick={onClose}><X size={14} aria-hidden="true" />关闭差异</button>
       <pre tabIndex={0} ref={ref} aria-label="文件差异" onKeyDown={event => {
         if (event.key === 'Escape') { event.stopPropagation(); onClose() }
       }}>
@@ -120,24 +120,24 @@ export function ProjectGitPanel({ projectId, boundAtMs, disabled, onBusy, onBoun
           <bdi>{current.branch ?? '分离 HEAD'}</bdi>
           <code title={current.commit ?? undefined}>{current.commit?.slice(0, 10) ?? '暂无提交'}</code>
         </strong>}
-        <button type="button" className="pg-trigger" disabled={busy} onClick={inspect}>
+        <button tabIndex={0} type="button" className="pg-trigger" disabled={busy} onClick={inspect}>
           {report ? <RefreshCw size={14} aria-hidden="true" /> : <GitCompare size={15} aria-hidden="true" />}
           {report ? '刷新状态' : '查看改动与工作树'}
         </button>
-        {report && <button type="button" disabled={busy} onClick={() => {
+        {report && <button tabIndex={0} type="button" disabled={busy} onClick={() => {
           setReport(null); setName(''); setPatch(null); setNotice(''); setTab('changes')
         }}>收起</button>}
       </div>
       {(progress || notice) && <p role="status">{progress || notice}</p>}
       {report && current && <>
         <div className="pg-tabs">
-          <button type="button" aria-pressed={tab === 'changes'} disabled={busy} onClick={() => chooseTab('changes')}>
+          <button tabIndex={0} type="button" aria-pressed={tab === 'changes'} disabled={busy} onClick={() => chooseTab('changes')}>
             <Files size={14} aria-hidden="true" />文件改动 {report.changes.length}{report.truncated && '+'}
           </button>
-          <button type="button" aria-pressed={tab === 'branches'} disabled={busy} onClick={() => chooseTab('branches')}>
+          <button tabIndex={0} type="button" aria-pressed={tab === 'branches'} disabled={busy} onClick={() => chooseTab('branches')}>
             本地分支 {report.branches.length}{report.branchesPartial && '+'}
           </button>
-          <button type="button" aria-pressed={tab === 'trees'} disabled={busy} onClick={() => chooseTab('trees')}>
+          <button tabIndex={0} type="button" aria-pressed={tab === 'trees'} disabled={busy} onClick={() => chooseTab('trees')}>
             <GitBranch size={14} aria-hidden="true" />工作树 {report.trees.length}
           </button>
         </div>
@@ -163,7 +163,7 @@ export function ProjectGitPanel({ projectId, boundAtMs, disabled, onBusy, onBoun
           <ul className="pg-list">
             {report.changes.map((file, index) => (
               <li key={file.path}>
-                <button className="pg-file" type="button" disabled={busy}
+                <button tabIndex={0} className="pg-file" type="button" disabled={busy}
                   aria-expanded={patch?.change === index} onClick={event => {
                     if (patch?.change === index) { closePatch(); return }
                     focused.current = event.currentTarget
@@ -188,7 +188,7 @@ export function ProjectGitPanel({ projectId, boundAtMs, disabled, onBusy, onBoun
                   <bdi>{tree.name}</bdi>
                   <small><bdi>{tree.branch ?? '分离 HEAD'}</bdi> · {tree.commit?.slice(0, 10) ?? '暂无提交'}{tree.locked && ' · 已锁定'}</small>
                 </div>
-                {tree.current ? <strong>当前</strong> : <button type="button"
+                {tree.current ? <strong>当前</strong> : <button tabIndex={0} type="button"
                   disabled={busy || !canChange || tree.locked || !tree.commit}
                   aria-label={'切换到 ' + tree.name}
                   onClick={() => void run('正在核对工作树…', () => changeWorktree(scope, report,
@@ -202,7 +202,7 @@ export function ProjectGitPanel({ projectId, boundAtMs, disabled, onBusy, onBoun
                 maxLength={48} spellCheck={false} placeholder="新分支名，例如 review-1"
                 onChange={event => setName(event.currentTarget.value)} />
             </label>
-            <button type="button" disabled={busy || !validBranch(name)}
+            <button tabIndex={0} type="button" disabled={busy || !validBranch(name)}
               onClick={() => void run('正在核对新工作树…', () => changeWorktree(scope, report,
                 { op: 'create', branch: name }), changed, ['Name', 'Collision'])}>创建并切换…</button>
             <small>{name && !validBranch(name)

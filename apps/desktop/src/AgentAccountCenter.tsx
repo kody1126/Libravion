@@ -212,7 +212,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
   const action = (operation: MacOperation, label: string, blocked = false, main = false) => {
     const disabled = locked || blocked || (waiting && operation !== 'cancel')
     return (
-      <button type="button" id={`agent-account-${operation}-${row.id}`}
+      <button tabIndex={0} type="button" id={`agent-account-${operation}-${row.id}`}
         className={main ? codex ? 'primary' : 'control-chip' : 'control-link'}
         aria-label={`${label}（${row.displayName}）`} disabled={disabled}
         title={disabled ? message || '请等待当前操作结束。' : undefined}
@@ -223,7 +223,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
   }
   const select = (main = false) => action('select', codex ? '选择本机 CLI…' : '核对文件类型…',
     userBusy || checking || connected, main)
-  const change = (main = false) => <button type="button"
+  const change = (main = false) => <button tabIndex={0} type="button"
     className={main ? 'primary' : 'control-link'} disabled={!canSwitch}
     onClick={() => { if (canSwitch && latest.current === token) setConfirmEpoch(runtime?.epoch ?? null) }}>切换账号</button>
   const primary = offline || report?.offline ? null
@@ -238,7 +238,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
     : needsLogin ? action('login', START_LOGIN_LABEL, !canUse || status.lockAuth, true)
     : wrongType ? change(true)
     : exhausted || (verified && status.run === '可运行') ? (
-      <button type="button" className="primary"
+      <button tabIndex={0} type="button" className="primary"
         onClick={() => window.dispatchEvent(new Event('libravion:open-quota'))}>查看额度</button>
     ) : action('read', active === 'read' ? '正在读取…' : READ_CODEX_LABEL, !canUse || status.lockRead, true)
 
@@ -264,7 +264,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
       </details>}
       {(primary || (codex && !offline)) && <div className="agent-account-actions">
         {primary}
-        {codex && !offline && <button type="button" className="control-link"
+        {codex && !offline && <button tabIndex={0} type="button" className="control-link"
           aria-label={`${expanded ? '收起操作' : '更多操作'}（${row.displayName}）`} aria-expanded={expanded}
           onClick={() => { setExpanded(!expanded); setConfirmEpoch(null) }}>{expanded ? '收起操作' : '更多操作'}</button>}
       </div>}
@@ -291,7 +291,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
       </div>}
       {confirming && <div className="agent-account-more" role="group" aria-label="确认切换 Codex 账号">
         <p className="agent-account-meta">将在系统浏览器重新登录。{host.loginRefresh ? '完成后将重新连接，刷新模型和额度。' : '授权成功后，需重新连接并核对新账号与额度。'}</p>
-        <button type="button" className="control-link" onClick={() => setConfirmEpoch(null)}>取消</button>
+        <button tabIndex={0} type="button" className="control-link" onClick={() => setConfirmEpoch(null)}>取消</button>
         {action('login', '继续官方登录', !canSwitch, true)}
       </div>}
     </article>
@@ -829,7 +829,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
               </div>
               <div className="agent-account-actions">
                 {visible.map(action => (
-                  <button
+                  <button tabIndex={0}
                     key={action.key}
                     type="button"
                     id={action.id}
@@ -843,7 +843,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
                   </button>
                 ))}
                 {secondary.length > 0 && (
-                  <button
+                  <button tabIndex={0}
                     type="button"
                     className="control-link"
                     aria-label={`${isExpanded ? '收起操作' : '更多操作'}（${row.displayName}）`}
@@ -857,7 +857,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
               {isExpanded && secondary.length > 0 && (
                 <div className="agent-account-more" aria-label={`${row.displayName} 更多操作`}>
                   {secondary.map(action => (
-                    <button
+                    <button tabIndex={0}
                       key={action.key}
                       type="button"
                       id={action.id}

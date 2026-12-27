@@ -2459,7 +2459,7 @@ export function Desktop() {
               {' · '}{archivedSessions.filter(item => item.projectId === project.id).length} 条已归档
             </small>}
           </div>
-          <button
+          <button tabIndex={0}
             aria-label="重命名项目"
             className="icon"
             disabled={!!busy}
@@ -2480,7 +2480,7 @@ export function Desktop() {
             <strong>项目资源 · {data.resources.length}</strong>
             <small>可保存文本或链接，不会自动发送给模型</small>
           </div>
-          <button
+          <button tabIndex={0}
             aria-label="添加资源"
             className="icon"
             disabled={!!busy}
@@ -2493,7 +2493,7 @@ export function Desktop() {
           <details key={item.id}>
             <summary>{item.name}</summary>
             <div>{item.text}</div>
-            <button
+            <button tabIndex={0}
               className="outline"
               disabled={!!busy}
               onClick={() => {
@@ -2887,7 +2887,7 @@ export function Desktop() {
               </>
             )}
             {error && <div role="alert">{error}</div>}
-            <button
+            <button tabIndex={0}
               className="primary"
               disabled={
                 !!busy ||

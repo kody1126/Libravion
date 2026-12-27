@@ -54,7 +54,7 @@ export function LocalResourcePreview({ item, label, preview, onPreview, choices 
 
   const action = preview ? '清除预览' : item.kind === 'skill' ? '预览公开说明' : '查看服务器与工具'
   return <>
-    <button type="button" className="control-chip" disabled={busy} onClick={inspect}
+    <button tabIndex={0} type="button" className="control-chip" disabled={busy} onClick={inspect}
       aria-label={action + ' ' + label} aria-expanded={!!preview}>{busy ? '正在核对…' : action}</button>
     {error && <p role="status">{error}</p>}
     {preview?.kind === 'skill' && <div className="local-public-preview">

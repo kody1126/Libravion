@@ -726,7 +726,7 @@ export function Alpha2App(props: Alpha2AppProps) {
             {(view === 'home' || view === 'project') && previewView?.needsConfigRecheck &&
               previewView.agentId === composerAgentId && (
                 <div className="alpha2-project">
-                  <button type="button" className="control-chip" onClick={() => setView('session')}>
+                  <button tabIndex={0} type="button" className="control-chip" onClick={() => setView('session')}>
                     打开会话核对设置
                   </button>
                 </div>
@@ -817,7 +817,7 @@ export function Alpha2App(props: Alpha2AppProps) {
                 actions={
                   <>
                     {!previewView.connected && (
-                      <button
+                      <button tabIndex={0}
                         type="button"
                         className="control-chip"
                         disabled={!previewView.controls?.connect}
@@ -827,7 +827,7 @@ export function Alpha2App(props: Alpha2AppProps) {
                       </button>
                     )}
                     {previewView.connected && (
-                      <button
+                      <button tabIndex={0}
                         type="button"
                         className="control-chip"
                         disabled={!previewView.controls?.disconnect}
@@ -837,7 +837,7 @@ export function Alpha2App(props: Alpha2AppProps) {
                       </button>
                     )}
                     {previewView.needsConfigRecheck && previewView.connected && !previewView.needsReconcile && (
-                      <button
+                      <button tabIndex={0}
                         type="button"
                         className="control-chip"
                         disabled={!previewView.controls?.recheck}
@@ -847,7 +847,7 @@ export function Alpha2App(props: Alpha2AppProps) {
                       </button>
                     )}
                     {previewView.needsResume && !previewView.needsConfigRecheck && (
-                      <button
+                      <button tabIndex={0}
                         type="button"
                         className="control-chip"
                         disabled={!previewView.controls?.resume}
@@ -857,7 +857,7 @@ export function Alpha2App(props: Alpha2AppProps) {
                       </button>
                     )}
                     {previewView.needsReconcile && (
-                      <button
+                      <button tabIndex={0}
                         type="button"
                         className="control-chip"
                         disabled={!previewView.controls?.reconcile}
@@ -879,7 +879,7 @@ export function Alpha2App(props: Alpha2AppProps) {
             {view === 'updates' && <section className="workbench-page software-update-settings-card">{props.updatePanel}</section>}
             {view === 'identity' && <IdentityPage controls={props.googleIdentity} offline={props.noProviderMode !== false} />}
             {view === 'diagnostics' && <section className="workbench-page">
-              <div className="diagnostic-commands"><button type="button" className="control-chip" onClick={props.onCopyDiagnosticBundle}>复制诊断摘要</button>
+              <div className="diagnostic-commands"><button tabIndex={0} type="button" className="control-chip" onClick={props.onCopyDiagnosticBundle}>复制诊断摘要</button>
                 <span role="status">{props.diagnosticCopyState}</span></div>
               {props.diagnosticsPanel}
             </section>}
@@ -958,7 +958,7 @@ export function Alpha2App(props: Alpha2AppProps) {
             <div className="alpha2-palette-head">
               <Inbox size={15} />
               <strong>收件箱</strong>
-              <button
+              <button tabIndex={0}
                 type="button"
                 className="icon"
                 aria-label="关闭收件箱"
@@ -985,7 +985,7 @@ export function Alpha2App(props: Alpha2AppProps) {
                     <small>{item.source}</small>
                     {targetSession && (
                       <div className="alpha2-activity-card-foot">
-                        <button
+                        <button tabIndex={0}
                           type="button"
                           className="control-link"
                           onClick={() => {

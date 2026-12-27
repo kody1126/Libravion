@@ -264,7 +264,7 @@ export function UnifiedSessionView({
                 {unknownOutcome.detail && <small>{unknownOutcome.detail}</small>}
               </div>
               {onCheckStatus && (
-                <button type="button" className="control-chip" onClick={onCheckStatus}>
+                <button tabIndex={0} type="button" className="control-chip" onClick={onCheckStatus}>
                   检查连接状态
                 </button>
               )}
@@ -285,12 +285,12 @@ export function UnifiedSessionView({
               </div>
               <span className="alpha2-inline-actions">
                 {onReconnect && (
-                  <button type="button" className="primary control-chip" onClick={onReconnect}>
+                  <button tabIndex={0} type="button" className="primary control-chip" onClick={onReconnect}>
                     重新连接 {manifest.displayName}
                   </button>
                 )}
                 {onOpenDiagnostics && (
-                  <button type="button" className="control-chip" onClick={onOpenDiagnostics}>
+                  <button tabIndex={0} type="button" className="control-chip" onClick={onOpenDiagnostics}>
                     查看诊断
                   </button>
                 )}
@@ -342,7 +342,7 @@ export function UnifiedSessionView({
             <span className="alpha2-controlbar-spacer" />
             <div className="alpha2-controlbar-tail">
               {streaming && onStop ? (
-                <button
+                <button tabIndex={0}
                   type="button"
                   className="control-chip alpha2-stop"
                   disabled={!stopReady || cancelPending}
@@ -352,7 +352,7 @@ export function UnifiedSessionView({
                   {cancelPending ? '取消已登记，等待原生终态' : '停止'}
                 </button>
               ) : (
-                <button
+                <button tabIndex={0}
                   type="button"
                   className="primary alpha2-send"
                   disabled={!canSubmit}

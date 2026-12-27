@@ -363,6 +363,8 @@ let auditFocusScript = """
     marked: el.getAttribute('data-lv-scroll-audit'),
     inside,
     cls: cls.split(/\\s+/).slice(0, 3).join('.'),
+    tag: el.tagName.toLowerCase(),
+    label: el.getAttribute('aria-label') || '',
   })
 })()
 """
@@ -579,6 +581,8 @@ let auditFocusScript = """
                     "key": key,
                     "marked": marked ?? NSNull(),
                     "cls": stop["cls"] as? String ?? "",
+                    "tag": stop["tag"] as? String ?? "",
+                    "label": stop["label"] as? String ?? "",
                 ])
                 if let marked, !self.auditReached.contains(marked) { self.auditReached.append(marked) }
                 if let inside = stop["inside"] as? String, !self.auditEntered.contains(inside) {

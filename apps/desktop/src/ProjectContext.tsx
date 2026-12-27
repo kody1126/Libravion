@@ -86,14 +86,14 @@ export function useProjectContext(target: ProjectScope, onNewInProject?: () => v
     take, blocked,
     control: projectId === null ? null : (
       <div className="pc-control">
-        <button type="button" className="pc-open" aria-haspopup="dialog" aria-expanded={open}
+        <button tabIndex={0} type="button" className="pc-open" aria-haspopup="dialog" aria-expanded={open}
           title={stale ? '交接已过期或内容有变动，请重新预览或移除' : '管理项目记录，选择要交接的内容'}
           onClick={() => setOpen(true)}>
           <BookOpenText size={15} aria-hidden="true" />
           {stale ? '重新预览交接' : visible ? '已附 ' + visible.items.length + ' 条记录' : '项目上下文'}
         </button>
         {(stale || visible) && (
-          <button type="button" className="pc-detach" aria-label="移除本次交接" title="移除本次交接" onClick={detach}>
+          <button tabIndex={0} type="button" className="pc-detach" aria-label="移除本次交接" title="移除本次交接" onClick={detach}>
             <X size={14} aria-hidden="true" />
           </button>
         )}

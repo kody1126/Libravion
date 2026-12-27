@@ -155,14 +155,14 @@ export function MacEnvironment({ report, refresh, activation, busy }: MacInspect
   return (
     <div className="mac-environment">
       <div className="agent-account-toolbar">
-        <button type="button" className="control-chip" onClick={refresh}
+        <button tabIndex={0} type="button" className="control-chip" onClick={refresh}
           disabled={report === undefined || activation?.pending || busy}>
           {report === undefined ? '正在检查…' : '重新检查'}
         </button>
-        <button type="button" className="control-link" onClick={() => window.dispatchEvent(new Event('libravion:open-quota'))}>
+        <button tabIndex={0} type="button" className="control-link" onClick={() => window.dispatchEvent(new Event('libravion:open-quota'))}>
           额度中心
         </button>
-        <button type="button" className="control-link" onClick={() => window.dispatchEvent(new Event('libravion:open-resources'))}>
+        <button tabIndex={0} type="button" className="control-link" onClick={() => window.dispatchEvent(new Event('libravion:open-resources'))}>
           本地资源库
         </button>
       </div>

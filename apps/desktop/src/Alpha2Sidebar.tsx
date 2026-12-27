@@ -70,7 +70,7 @@ export function Alpha2Sidebar({
       aria-label="主导航"
     >
       <div className="alpha2-brand">
-        <button
+        <button tabIndex={0}
           type="button"
           className="alpha2-brand-button"
           onClick={onNewSession}
@@ -79,7 +79,7 @@ export function Alpha2Sidebar({
           <img alt="" src={light ? lightMark : darkMark} width={22} height={22} />
           <span>Libravion</span>
         </button>
-        <button
+        <button tabIndex={0}
           type="button"
           className="icon"
           aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
@@ -92,15 +92,15 @@ export function Alpha2Sidebar({
 
       {collapsed ? (
         <div className="alpha2-rail-collapsed">
-          <button type="button" className="icon" aria-label="新建会话"
+          <button tabIndex={0} type="button" className="icon" aria-label="新建会话"
             aria-keyshortcuts="Meta+N Control+N" onClick={onNewSession}>
             <Plus />
           </button>
-          <button type="button" className="icon" aria-label="搜索"
+          <button tabIndex={0} type="button" className="icon" aria-label="搜索"
             aria-keyshortcuts="Meta+K Control+K" onClick={onOpenSearch}>
             <Search />
           </button>
-          <button
+          <button tabIndex={0}
             type="button"
             className="icon"
             aria-label={inboxCount > 0 ? `收件箱（${inboxCount} 项待处理）` : '收件箱'}
@@ -113,19 +113,19 @@ export function Alpha2Sidebar({
       ) : (
         <>
           <div className="alpha2-side-actions">
-            <button type="button" className="primary alpha2-new-session" aria-current={activeView === 'home' ? 'page' : undefined}
+            <button tabIndex={0} type="button" className="primary alpha2-new-session" aria-current={activeView === 'home' ? 'page' : undefined}
               aria-keyshortcuts="Meta+N Control+N" onClick={onNewSession}>
               <Plus />
               <span>新建会话</span>
               <kbd>{typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) ? '⌘N' : 'Ctrl N'}</kbd>
             </button>
             <div className="alpha2-side-actions-row">
-              <button type="button" className="control-chip" aria-keyshortcuts="Meta+K Control+K"
+              <button tabIndex={0} type="button" className="control-chip" aria-keyshortcuts="Meta+K Control+K"
                 title="搜索会话（⌘K / Ctrl K）" onClick={onOpenSearch}>
                 <Search size={13} />
                 <span>搜索</span>
               </button>
-              <button type="button" className="control-chip" onClick={onOpenInbox}>
+              <button tabIndex={0} type="button" className="control-chip" onClick={onOpenInbox}>
                 <Inbox size={13} />
                 <span>收件箱</span>
                 {inboxCount > 0 && <span className="alpha2-inbox-badge">{inboxCount}</span>}
@@ -141,14 +141,14 @@ export function Alpha2Sidebar({
             <section className="alpha2-side-section">
               <h2 className="alpha2-side-label">
                 会话与项目
-                <button type="button" className="icon" aria-label="新建通用项目" title="新建通用项目" onClick={onCreateProject}>
+                <button tabIndex={0} type="button" className="icon" aria-label="新建通用项目" title="新建通用项目" onClick={onCreateProject}>
                   <FolderPlus />
                 </button>
               </h2>
               <ProjectSessionTree projects={projects} sessions={listedSessions}
                 activeKey={activeKey} activeProjectId={activeProjectId} highlightProject={activeView === undefined || activeView === 'project'}
                 onSelectProject={onSelectProject} onSelectSession={onSelectSession} onManage={onManage} />
-              <button type="button" className="control-chip archive-entry" onClick={onArchiveList}>
+              <button tabIndex={0} type="button" className="control-chip archive-entry" onClick={onArchiveList}>
                 <Archive size={14} /> 已归档
               </button>
             </section>

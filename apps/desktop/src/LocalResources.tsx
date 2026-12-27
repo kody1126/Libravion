@@ -39,7 +39,7 @@ function RevealResource({ item, label }: { item: LocalResource; label: string })
     busy.current = false
   }
   return <>
-    <button type="button" className="control-chip" aria-label={'在 Finder 中显示 ' + label}
+    <button tabIndex={0} type="button" className="control-chip" aria-label={'在 Finder 中显示 ' + label}
       disabled={state === 'busy'} onClick={reveal}>
       {state === 'busy' ? '正在核对…' : '在 Finder 中显示'}
     </button>
@@ -90,7 +90,7 @@ export function LocalResources({ macHost, noProviderMode, projects = [], activeP
     <section className="workbench-page alpha2-settings-section local-resources" aria-label="本地资源库">
       <div className="local-resource-header">
         <h2>本地资源库</h2>
-        {permitted && <button type="button" className="control-chip" disabled={result === undefined}
+        {permitted && <button tabIndex={0} type="button" className="control-chip" disabled={result === undefined}
           onClick={() => { setResult(undefined); setRevision(n => n + 1) }}>
           <RefreshCw size={14} aria-hidden="true" />重新扫描
         </button>}
@@ -144,7 +144,7 @@ function ResourceCatalog({ result, projects, project, onProject, preferences, ma
         : '可直接预览本机资源。在侧栏新建项目后，即可保存资源选择。'}</p>
     </div>
     <div className="local-resource-filters" role="group" aria-label="筛选资源">
-      {filters.map(([key, label]) => <button key={key} type="button" aria-pressed={filter === key}
+      {filters.map(([key, label]) => <button tabIndex={0} key={key} type="button" aria-pressed={filter === key}
         onClick={() => setFilter(key)}>{label}</button>)}
     </div>
     <label className="local-resource-search">
@@ -156,7 +156,7 @@ function ResourceCatalog({ result, projects, project, onProject, preferences, ma
     {temporary && <p role="status">无法保存偏好，本次更改仅在当前页面生效。</p>}
     {shown.length === 0 ? <div className="alpha2-card local-resource-empty">
       {query ? <><p>没有匹配的资源。</p>
-        <button type="button" className="control-link" onClick={() => setQuery('')}>清除搜索</button></>
+        <button tabIndex={0} type="button" className="control-link" onClick={() => setQuery('')}>清除搜索</button></>
         : filter === 'favorite' ? <p>暂无收藏。点击资源右侧的星标可将它置顶。</p>
         : filter === 'hidden' ? <p>暂无隐藏的资源。</p>
         : <p>本次扫描没有可显示的资源。可查看下方扫描范围，添加资源后重新扫描。</p>}
@@ -189,12 +189,12 @@ function ResourceCatalog({ result, projects, project, onProject, preferences, ma
                 </div>}
               </div>
             </details>
-            {!hidden && <button type="button" className="local-mark" aria-pressed={favorite}
+            {!hidden && <button tabIndex={0} type="button" className="local-mark" aria-pressed={favorite}
               aria-label={`${favorite ? '取消收藏' : '收藏'} ${label}`} title={favorite ? '取消收藏' : '收藏'}
               onClick={() => mark(item.id, 'favorite')}>
               <Star size={16} fill={favorite ? 'currentColor' : 'none'} aria-hidden="true" />
             </button>}
-            <button type="button" className="local-mark" title={hidden ? '恢复显示' : '隐藏'}
+            <button tabIndex={0} type="button" className="local-mark" title={hidden ? '恢复显示' : '隐藏'}
               aria-label={`${hidden ? '恢复显示' : '隐藏'} ${label}`} onClick={() => { cache(item.id, null); mark(item.id, 'hidden') }}>
               {hidden ? <Eye size={16} aria-hidden="true" /> : <EyeOff size={16} aria-hidden="true" />}
             </button>

@@ -339,11 +339,11 @@ export function ControlCenterNative({
           <span className="badge neutral">
             <Lock /> automatic_dispatch={String(decision?.automatic_dispatch ?? false)} · 只读无派工入口
           </span>
-          <button type="button" className="outline" disabled={loading} onClick={onRefresh}>
+          <button tabIndex={0} type="button" className="outline" disabled={loading} onClick={onRefresh}>
             <RefreshCw />
             {loading ? '刷新中…' : '只读刷新'}
           </button>
-          <button type="button" className="outline" onClick={onBackToWorkspace}>
+          <button tabIndex={0} type="button" className="outline" onClick={onBackToWorkspace}>
             <ArrowLeft />
             返回 Workspace
           </button>
@@ -649,7 +649,7 @@ export function ControlCenterNative({
                         )}
                       </td>
                       <td>
-                        <button
+                        <button tabIndex={0}
                           type="button"
                           className="outline"
                           aria-pressed={selectedPoolId === p.id}

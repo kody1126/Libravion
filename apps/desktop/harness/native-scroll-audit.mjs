@@ -81,7 +81,11 @@ try {
     const args = [
       '--url', origin + state.path,
       '--audit', 'true',
-      '--tabs', '80',
+      // The walk has to finish a full cycle of the focus order: with the
+      // controls of the app in the order, a cycle is longer than the seven
+      // stops it took before, and a walk that stops early calls a reachable
+      // surface unreachable.
+      '--tabs', '400',
       '--out', file,
     ]
     if (state.open) args.push('--open', state.open)
@@ -125,6 +129,11 @@ try {
       })),
       problems: problems.map(row => row.tag + '.' + row.cls),
       tabStops: (audit.stops || []).map(stop => stop.cls || stop.key),
+      tabStopDetail: (audit.stops || []).map(stop => ({
+        tag: stop.tag || null,
+        cls: stop.cls || null,
+        label: stop.label || null,
+      })),
       probeError: (payload && payload.auditError) || (run.status !== 0 ? 'the probe did not finish: ' + String(run.stderr || '').trim().split('\n')[0] : ''),
     })
     process.stdout.write((mounted ? 'ok   ' : 'MISS ') + state.name +

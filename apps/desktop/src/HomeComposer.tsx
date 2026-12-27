@@ -165,7 +165,7 @@ export function HomeComposer({
             {contextControl}
             <span className="alpha2-controlbar-spacer" />
             <div className="alpha2-controlbar-tail">
-              <button
+              <button tabIndex={0}
                 type="button"
                 className="primary alpha2-send"
                 disabled={!ready}
@@ -188,7 +188,7 @@ export function HomeComposer({
             </div>
             <div className="alpha2-quick-grid">
               {quickCards.map(card => (
-                <button
+                <button tabIndex={0}
                   key={card.agentId}
                   type="button"
                   className="alpha2-quick-card"
