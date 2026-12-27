@@ -119,7 +119,7 @@ LIBRAVION_CHECK_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google C
 | 工作流规范与隔离原型 | `2afaffa` | 规范 + 原型，原型不进出厂包、不建立伪造执行路径 |
 | 交互与无障碍 + 渲染性能 | 本次 | 焦点陷阱、流式播报、快捷键标注、控件收纳、渲染热点 |
 
-当前验证状态：`npm run typecheck` 通过 · `npm run build` 通过 · `npm test` **527 / 527** · 窄窗口矩阵 **0 / 87 失败** · `visual-matrix` shots=6 problems=0 consoleErrors=0 · 令牌契约 **12 / 12**。
+当前验证状态：`npm run typecheck` 通过 · `npm run build` 通过 · `npm test` **528 / 528** · 窄窗口矩阵 **0 / 87 失败** · `visual-matrix` shots=6 problems=0 consoleErrors=0 · 令牌契约 **12 / 12**。
 
 ### 7.1 焦点管理
 
@@ -155,8 +155,13 @@ LIBRAVION_CHECK_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google C
 - 新增 4 条交互断言：收件箱浮层键盘不外逃、加载占位是 live region、流式回合播报且不朗读正文、恢复操作是带名字的分组。
 - 窄窗口 harness 新增 `focus.inboxKeepsFocus`：在真实浏览器里把焦点放到浮层最后一个控件，Tab 必须由浮层接管（`defaultPrevented`）且焦点仍在浮层内。
 - 既有的一条测试改为向**所有** keydown 监听器派发（与浏览器一致）：它此前只捕获最后注册的那个监听器，等于依赖了「每次渲染都重装监听器」这个实现细节。断言强度未降低。
+- 再加一条断言：底栏的设置入口在重渲染后仍是同一个函数——否则底栏会在每次渲染拆装它的 9 个 window 监听器。
+
+### 7.6b 圆角令牌化
+
+装载中的样式表里此前还有 **54 处**圆角字面量（含 2 处 `999px` 拼写错误，正确值是 `9999px`）。现在 `alpha2.css` / `engineering.css` / `workbench.css` / `quota.css` / `desktop.css` / `styles.css` 中的圆角**全部走 `--lr-radius-*` 令牌**，装载的样式表里不再剩任何 `border-radius: Npx` 字面量。落在刻度外的值（5px / 7px / 10px）就近吸附到最接近的一档（4px / 8px / 12px）。
 
 ### 7.7 本轮未做
 
-- **CSS 合并**（重复选择器、字号与圆角全面令牌化）已按审查清单整理出条目，但属于大范围机械改动，每一条都需要比对视觉，需要单独一轮并配合原生窗口取证；本轮只做了 `engineering.css` 的命名色 `white` → `var(--lr-text-on-brand)` 与两处 7px / 6px 圆角令牌化。
+- **CSS 合并**剩余两项：重复选择器（同一规则在多个文件里各写一遍，后写的覆盖先写的）与字号令牌化（216 处 `font-size` 字面量）。字号会改变版面观感，需要逐条比对视觉并配合原生窗口取证，**本轮没有做**；本轮做的是圆角（见 7.6b）与 `engineering.css` 的命名色 `white` → `var(--lr-text-on-brand)`。装载的样式表里现在没有命名色、没有 hex/rgba 颜色、也没有 px 圆角字面量。
 - **1 Hz 时钟驱动的整树重渲染**、`workbenchActivity` 每秒重建映射、`Desktop.tsx` 的派生数组记忆化：这些落在运行时会话层，与 Kody 的模块边界相邻，本轮只在前端层处理，未改 Runtime、Provider 与计费路径。

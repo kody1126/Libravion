@@ -27,7 +27,7 @@
 .eng-scroll > header, .eng-panel h3 { margin: 22px 0 10px; font-size: 13px; }
 .eng-panel :is(small, span, p) { color: var(--sub); }
 .eng-panel :is(.eng-warning, [role=alert]) { color: var(--warning); }
-.eng-tool, .eng-approval { background: var(--side); border-radius: 8px; border: 1px solid var(--line); padding: 12px; margin: 10px 0; }
+.eng-tool, .eng-approval { background: var(--side); border-radius: var(--lr-radius-lg); border: 1px solid var(--line); padding: 12px; margin: 10px 0; }
 .eng-tool header { margin-bottom: 7px; }
 .eng-approval { border-color: var(--warning); }
 .eng-approval footer { justify-content: flex-end; }

@@ -1302,6 +1302,20 @@ test('integrated Codex editor admits file preview while idle, then locks it duri
   }
 })
 
+test('the bottom dock keeps its window listeners because its settings entry keeps its identity', async () => {
+  const r = await mount(baseProps())
+  try {
+    const dockProps = () => r.root.findAll(node => node.type && node.type.name === 'AgentBottomDock')[0].props
+    const first = dockProps().onSettings
+    assert.equal(typeof first, 'function')
+    await act(async () => { r.update(React.createElement(Alpha2App, baseProps())) })
+    assert.equal(dockProps().onSettings, first,
+      'a new function on every render took the dock window listeners down and set them up again')
+  } finally {
+    await act(async () => { r.unmount() })
+  }
+})
+
 test('the inbox overlay keeps the keyboard inside itself', async () => {
   const r = await mount(baseProps())
   try {

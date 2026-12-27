@@ -188,12 +188,12 @@ dialog.quota-dialog {
   overflow: hidden;
   background: var(--lr-border-default);
   border: none;
-  border-radius: 4px;
+  border-radius: var(--lr-radius-sm);
 }
 
 .quota-window meter::-webkit-meter-bar { background: var(--lr-border-default); border: none; height: 6px; }
-.quota-window meter::-webkit-meter-optimum-value { background: var(--quota-fill); border-radius: 4px; }
-.quota-window meter::-moz-meter-bar { background: var(--quota-fill); border-radius: 4px; }
+.quota-window meter::-webkit-meter-optimum-value { background: var(--quota-fill); border-radius: var(--lr-radius-sm); }
+.quota-window meter::-moz-meter-bar { background: var(--quota-fill); border-radius: var(--lr-radius-sm); }
 .quota-credits, .quota-resets { color: var(--lr-text-secondary); }
 .quota-credits strong, .quota-resets strong { color: var(--lr-text-primary); font-weight: 570; }
 

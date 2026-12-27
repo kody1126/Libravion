@@ -75,7 +75,7 @@
   display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--sub); padding: 4px 0;
 }
 .alpha2 .entry-connect-actions .control-link:hover, .alpha2 .entry-local .control-link:hover { color: var(--ink); }
-.alpha2 .entry-inner .mac-connection-prompt { max-width: 100%; border-radius: 12px; padding: 16px; color: var(--ink); }
+.alpha2 .entry-inner .mac-connection-prompt { max-width: 100%; border-radius: var(--lr-radius-xl); padding: 16px; color: var(--ink); }
 .alpha2 .entry-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .alpha2 .entry-actions button { border: 1px solid var(--line); border-radius: var(--lr-radius-xl); background: var(--side);
   color: var(--ink); padding: 15px; display: grid; justify-content: start; gap: 10px;
@@ -115,12 +115,12 @@
 .appearance-quick select { position: absolute; opacity: 0; inset: 0; cursor: pointer; width: 100%; height: 100%; }
 .appearance-options {
   display: inline-flex; flex-wrap: wrap; min-width: 0; padding: 3px; gap: 2px;
-  border: 1px solid var(--line); background: var(--inset); border-radius: 10px;
+  border: 1px solid var(--line); background: var(--inset); border-radius: var(--lr-radius-xl);
 }
 .appearance-options button {
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
   gap: 6px; color: var(--sub); background: transparent; padding: 7px 12px;
-  font: inherit; font-weight: 500; border-radius: 7px; border: 1px solid transparent;
+  font: inherit; font-weight: 500; border-radius: var(--lr-radius-lg); border: 1px solid transparent;
 }
 .appearance-options button:hover { color: var(--ink); }
 .appearance-options button[aria-pressed=true] { color: var(--ink); background: var(--selected); border-color: var(--brand-border-focus); }
@@ -131,7 +131,7 @@
 .mac-preferences nav { display: flex; flex-direction: column; padding: 20px 12px; gap: 3px;
   background: var(--side); border-inline-end: 1px solid var(--line); }
 .mac-preferences nav button {
-  font: inherit; color: var(--sub); display: flex; padding: 8px 10px; border: 0; border-radius: 8px;
+  font: inherit; color: var(--sub); display: flex; padding: 8px 10px; border: 0; border-radius: var(--lr-radius-lg);
   background: none; align-items: center; text-align: left; gap: 10px; cursor: pointer;
 }
 .mac-preferences nav button[aria-current] { color: var(--ink); background: var(--selected); font-weight: 560; }
@@ -140,7 +140,7 @@
 .mac-preferences main { display: block; min-height: 0; overflow: auto; padding: 24px 28px; }
 .mac-preferences h1 { font-size: 21px; letter-spacing: -.03em; margin: 0 0 20px; font-weight: 650; }
 .mac-preferences h2 { display: flex; font-size: 14px; align-items: center; gap: 8px; margin: 22px 0 9px; font-weight: 600; }
-.mac-preferences section { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.mac-preferences section { overflow: hidden; border: 1px solid var(--line); border-radius: var(--lr-radius-xl); background: var(--panel); }
 .mac-preferences :is(p,small,summary) { font-size: 13px; color: var(--sub); line-height: 1.65; }
 .mac-preferences [role=alert] { color: var(--danger); }
 .mac-preferences summary { padding-block: 12px; cursor: pointer; }
@@ -153,7 +153,7 @@
 .mac-preferences .preferences-startup { flex-wrap: wrap; }
 .mac-preferences .preferences-startup button {
   font: inherit; color: var(--ink); background: var(--selected); border: 1px solid var(--line);
-  padding: 5px 10px; border-radius: 7px; cursor: pointer;
+  padding: 5px 10px; border-radius: var(--lr-radius-lg); cursor: pointer;
 }
 .mac-preferences .preferences-startup button:hover { background: var(--hover); }
 .mac-preferences .preferences-startup button:disabled { cursor: wait; opacity: .65; }

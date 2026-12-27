@@ -34,7 +34,7 @@ button:disabled { opacity:.5; cursor:default }
 svg { flex-shrink:0; stroke-width:1.65 }
 svg.lucide:not([width="12"]):not([width="17"]) { width:15px; height:15px }
 code,kbd,footer:where(:not(.alpha2-agent-dock)) { font:12px/1.4 var(--mono); font-variant-numeric:tabular-nums }
-kbd { padding:0 5px; border:1px solid var(--border); border-radius:3px; white-space:nowrap }
+kbd { padding:0 5px; border:1px solid var(--border); border-radius:var(--lr-radius-xs); white-space:nowrap }
 small,p { font-size:13px; color:var(--muted) }
 /* Interactive surfaces read muted text as secondary. --lr-text-muted is 4.44:1 on
    the hover row and 4.06:1 on the selected row, both under WCAG AA, so any
@@ -59,7 +59,7 @@ h3 { margin:19px 8px 6px; color:var(--muted); font-size:12px; letter-spacing:.04
 .stack { display:grid; min-width:0; gap:2px }
 .stack > *, .tabs button span:not(.mark) { text-overflow:ellipsis; overflow:hidden; white-space:nowrap }
 .panel,.outline,.picker { border:1px solid var(--line); background:var(--panel) }
-.panel { border-radius:8px; overflow:hidden }
+.panel { border-radius:var(--lr-radius-lg); overflow:hidden }
 .outline,.picker,.primary { min-height:30px; padding:4px 12px; white-space:nowrap; border-radius:var(--lr-radius-sm); border-color:var(--border) }
 .outline { color:var(--ink) }
 .primary { color:var(--lr-text-on-brand); background:var(--accent); font-weight:600; justify-content:center }
@@ -70,11 +70,11 @@ h3 { margin:19px 8px 6px; color:var(--muted); font-size:12px; letter-spacing:.04
 .app.collapsed { --rail:0px }
 header { grid-column:1/-1; display:flex; align-items:center; gap:8px; padding-right:12px; background:var(--bar); border-bottom:1px solid var(--line) }
 .brand { display:flex; gap:10px; align-items:center; width:var(--rail); padding:0 14px; height:100%; background:var(--side); border-right:1px solid var(--line); font-family:var(--lr-font-display); font-size:15px; font-weight:600; letter-spacing:-.02em }
-.brand img { width:26px; height:26px; border:1px solid var(--border); border-radius:5px; padding:4px }
-.brand code { margin-left:auto; color:var(--muted); padding:2px 6px; border:1px solid var(--line); border-radius:4px }
+.brand img { width:26px; height:26px; border:1px solid var(--border); border-radius:var(--lr-radius-sm); padding:4px }
+.brand code { margin-left:auto; color:var(--muted); padding:2px 6px; border:1px solid var(--line); border-radius:var(--lr-radius-sm) }
 .collapsed .brand { width:auto; background:none }
 .collapsed .brand code { display:none }
-.switch { display:flex; padding:2px; gap:2px; border-radius:6px; border:1px solid var(--border); background:var(--inset) }
+.switch { display:flex; padding:2px; gap:2px; border-radius:var(--lr-radius-md); border:1px solid var(--border); background:var(--inset) }
 .switch button { padding:2px 10px; gap:6px; white-space:nowrap }
 .switch [aria-pressed="true"],.tabs .active { background:var(--panel); color:var(--ink); font-weight:600 }
 .global-search,.notice { border:1px solid var(--line); background:var(--panel); height:28px; padding:0 10px; white-space:nowrap }
@@ -99,7 +99,7 @@ header { grid-column:1/-1; display:flex; align-items:center; gap:8px; padding-ri
 .scrim { display:none }
 .body { grid-column:2; grid-row:2; display:flex; flex-direction:column; min-height:0; min-width:0 }
 .tabs { height:36px; flex-shrink:0; background:var(--side); border-bottom:1px solid var(--line); display:flex; align-items:center; padding:0 10px; gap:6px; overflow:auto; scrollbar-width:none }
-.tabs > * { flex-shrink:0; display:flex; white-space:nowrap; align-items:center; border-radius:5px }
+.tabs > * { flex-shrink:0; display:flex; white-space:nowrap; align-items:center; border-radius:var(--lr-radius-sm) }
 .tabs button { padding:4px 6px; gap:6px }
 .tabs .active { box-shadow:inset 0 0 0 1px var(--border); background:var(--bg) }
 .tabs .active button { color:var(--ink) }
@@ -109,7 +109,7 @@ main { flex:1; min-height:0; overflow:auto }
 footer:where(:not(.alpha2-agent-dock)) { grid-column:2; display:flex; gap:12px; align-items:center; padding:0 12px; background:var(--bar); border-top:1px solid var(--line); color:var(--muted); white-space:nowrap }
 footer:where(:not(.alpha2-agent-dock)) span:nth-child(3) { margin-left:auto }
 footer .badge { font-weight:bold; border-style:dashed }
-.badge,.mark { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; font-size:11.5px; line-height:17px; color:var(--sub); border:1px solid var(--line); background:var(--inset); border-radius:4px; white-space:nowrap; padding:0 6px; gap:5px }
+.badge,.mark { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; font-size:11.5px; line-height:17px; color:var(--sub); border:1px solid var(--line); background:var(--inset); border-radius:var(--lr-radius-sm); white-space:nowrap; padding:0 6px; gap:5px }
 .mark { width:24px; height:24px; font:bold 12px var(--mono); letter-spacing:-.06em; padding:0 }
 .tabs .mark,.picker .mark { width:16px; height:16px; font-size:10px }
 .blue { color:var(--cloud); background:var(--cloud-bg); border-color:var(--cloud-edge) }
@@ -171,7 +171,7 @@ footer .badge { font-weight:bold; border-style:dashed }
 .metrics b { font-size:22px; color:var(--ink) }
 .metrics small { font-weight:500 }
 .control-grid { margin-top:14px; display:grid; grid-template-columns:minmax(0,2fr) minmax(320px,1fr); gap:14px }
-.control-grid .panel { margin-bottom:12px; border-radius:6px }
+.control-grid .panel { margin-bottom:12px; border-radius:var(--lr-radius-md) }
 .control-grid h2 { padding:10px 14px; display:flex; align-items:center; gap:9px; border-bottom:1px solid var(--line) }
 .control-grid .compact { border:none; margin:0 }
 table { width:100%; border-collapse:collapse; text-align:left }
@@ -185,7 +185,7 @@ tr:hover { background:var(--hover) }
 .agent-line .badge,.activity .badge { margin-left:auto }
 .activity span:nth-child(2) { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 .activity small { min-width:80px; text-align:right }
-dialog { width:min(620px,calc(100vw - 32px)); max-width:calc(100vw - 32px); max-height:calc(100dvh - 32px); margin:auto; padding:0; overflow:hidden; background:var(--lr-comp-dialog-bg); color:var(--ink); border:1px solid var(--border); border-radius:10px; box-shadow:var(--lr-comp-dialog-shadow) }
+dialog { width:min(620px,calc(100vw - 32px)); max-width:calc(100vw - 32px); max-height:calc(100dvh - 32px); margin:auto; padding:0; overflow:hidden; background:var(--lr-comp-dialog-bg); color:var(--ink); border:1px solid var(--border); border-radius:var(--lr-radius-xl); box-shadow:var(--lr-comp-dialog-shadow) }
 dialog[open] { display:flex; flex-direction:column; }
 dialog::backdrop { background:var(--lr-comp-scrim-bg) }
 .modal-body { display:grid; gap:16px; padding:clamp(12px,2.2vw,20px); grid-template-columns:minmax(0,1fr); min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain }
@@ -194,7 +194,7 @@ dialog::backdrop { background:var(--lr-comp-scrim-bg) }
 .modal-body h2 { font-size:17px }
 .modal-body label { display:grid; gap:6px }
 .modal-body > button { justify-content:center; min-height:36px }
-dialog input,dialog select,dialog textarea,form input { border:1px solid var(--border); background:var(--bg); padding:8px 12px; border-radius:5px; width:100% }
+dialog input,dialog select,dialog textarea,form input { border:1px solid var(--border); background:var(--bg); padding:8px 12px; border-radius:var(--lr-radius-sm); width:100% }
 dialog textarea { resize:vertical; min-height:78px }
 dialog .session-row .badge:nth-of-type(3) { display:none }
 .empty { padding:20px }
