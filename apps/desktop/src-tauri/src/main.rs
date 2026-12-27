@@ -386,7 +386,9 @@ async fn desktop_environment(window: tauri::WebviewWindow) -> Ipc<Value> {
     only_main_window(&window)?;
     #[cfg(target_os = "macos")]
     {
-        tauri::async_runtime::spawn_blocking(mac_environment::snapshot)
+        tauri::async_runtime::spawn_blocking(move || {
+            mac_environment::snapshot(Some(&window.state::<Core>()))
+        })
             .await
             .map_err(|_| "本机检查未完成".into())
     }

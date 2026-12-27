@@ -14,6 +14,7 @@ use std::{
 use tauri::Manager;
 
 pub(crate) use crate::provider_driver::Provider as LocalAgent;
+pub(crate) mod antigravity;
 
 impl LocalAgent {
     const ALL: [Self; 6] = [
@@ -380,6 +381,7 @@ pub(crate) enum CliCheck {
     Rejected,
     Arm64,
     Verified,
+    AntigravityBound,
 }
 
 fn acceptable_mode(mode: u32) -> bool {
@@ -439,10 +441,19 @@ fn choose_file(agent: LocalAgent) -> crate::Ipc<Option<PathBuf>> {
     panel.setMessage(Some(&NSString::from_str(&format!(
         "选择本机的 {} 可执行文件。{}不会运行所选文件。",
         agent.commands().join(" 或 "),
-        if agent == LocalAgent::Codex {
-            "核验通过后保存此选择。更改选择将关闭原有自动连接。"
-        } else { "仅检查文件类型，无法启用连接。" }
+        match agent {
+            LocalAgent::Codex => "核验通过后保存此选择。更改选择将关闭原有自动连接。",
+            LocalAgent::Antigravity => "仅保存已核验的官方 ARM64 版本。此操作不会登录或启用连接。",
+            _ => "仅检查文件类型，无法启用连接。",
+        }
     ))));
+    if agent == LocalAgent::Antigravity {
+        if let Some(dir) = antigravity::install_dir().filter(|p| p.is_dir()) {
+            panel.setDirectoryURL(Some(&NSURL::fileURLWithPath(
+                &NSString::from_str(&dir.to_string_lossy()),
+            )));
+        }
+    }
     if agent == LocalAgent::Codex {
         let root = crate::native::chat::standalone_bin()
             .unwrap_or_else(|| Path::new(crate::native::mac_package_root()).join("bin"));
@@ -492,6 +503,17 @@ pub(crate) async fn choose_local_cli(
             return Ok(CliCheck::Cancelled);
         };
         allowed()?;
+        if agent == LocalAgent::Antigravity {
+            let choice = match antigravity::Selection::inspect(&path) {
+                Ok(verified) => verified,
+                Err(reason) => return Ok(reason),
+            };
+            allowed()?;
+            let db = core.db.try_lock().map_err(|_| "busy")?;
+            window.state::<crate::native_preview::Host>()
+                .replace_agy_binding(|| choice.save(&db.0))?;
+            return Ok(CliCheck::AntigravityBound);
+        }
         let root = crate::native::chat::approved_root(&path);
         let mut selected = None;
         let check = inspect_choice(agent, &path, root.unwrap_or(Path::new("")), || {
@@ -509,7 +531,7 @@ pub(crate) async fn choose_local_cli(
     .map_err(|_| "picker")?
 }
 
-pub(crate) fn snapshot() -> Value {
+pub(crate) fn snapshot(core: Option<&crate::Core>) -> Value {
     let blocked = crate::provider_stats::no_provider_mode();
     let personal = crate::mac_desktop::root().is_some();
     if blocked {
@@ -540,6 +562,7 @@ pub(crate) fn snapshot() -> Value {
         data["systemProxy"] = json!(system_proxy());
     }
     json!({"offline":false,"personal":personal,"package":package,
+        "antigravity":antigravity::report(core),
         "installerBound":personal && installer_pin().is_some(),
         "selected":selected, "standalone":crate::native::chat::standalone_bin().is_some(),
         "enabled":crate::native::personal_mac_b1_chat_enabled(),
@@ -728,7 +751,7 @@ mod tests {
     #[ignore = "requires local installation metadata, never launches any agent"]
     fn mac_local_inventory_read_only() {
         let before = crate::provider_stats::start_counts();
-        let data = snapshot();
+        let data = snapshot(None);
         assert_eq!(before, crate::provider_stats::start_counts());
         assert_eq!(data["offline"], false);
         assert_eq!(data["tools"]["agents"].as_array().unwrap().len(), 6);

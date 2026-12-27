@@ -30,6 +30,7 @@ type Inspection = {
   package?: 'missing' | 'verified' | 'rejected'
   installerBound?: boolean
   selected?: boolean
+  antigravity?: 'unbound' | 'bound' | 'changed' | 'unavailable'
   standalone?: boolean
   permitted?: boolean
   enabled?: boolean
@@ -46,6 +47,7 @@ function validReport(value: Inspection) {
   const tools = value?.tools
   const ids = new Set(ACCOUNT_AGENT_FACTS.map(item => item.id))
   return value?.offline === false && typeof value.personal === 'boolean' &&
+    (value.antigravity === undefined || ['unbound', 'bound', 'changed', 'unavailable'].includes(value.antigravity)) &&
     [value.installerBound, value.selected, value.standalone].every(flag => flag === undefined || typeof flag === 'boolean') &&
     typeof value.permitted === 'boolean' && typeof value.enabled === 'boolean' && typeof value.approved === 'boolean' &&
     ['missing', 'verified', 'rejected'].includes(value.package ?? '') &&
@@ -55,6 +57,7 @@ function validReport(value: Inspection) {
       (item.version === null || (item.app && numericVersion(item.version))) &&
       (item.cliVersion == null || (item.cli && numericVersion(item.cliVersion))) &&
       (!item.embedded || item.id === 'codex')) &&
+    (value.antigravity !== 'bound' || (value.personal && tools.agents.some(item => item.id === 'antigravity' && item.cli))) &&
     [tools.gh, tools.git, tools.node, tools.npm, tools.python, tools.rust, tools.mcpConfig]
       .every(b => typeof b === 'boolean') &&
     (tools.systemProxy === null || typeof tools.systemProxy === 'boolean') &&
@@ -95,6 +98,10 @@ export function installationLabel(report: Inspection | null | undefined, id: Acc
   if (id === 'codex' && report.package === 'verified') return report.selected ? '已绑定独立版 0.179.0' : '独立版 0.179.0'
   if (id === 'codex' && report.package === 'rejected') return '校验未通过'
   if (id === 'codex' && report.package === 'missing' && report.standalone) return '发现独立版目录，待核验'
+  if (id === 'antigravity' && report.personal) {
+    if (report.antigravity === 'bound' && report.tools?.agents.some(a => a.id === id && a.cli)) return '已绑定 CLI 1.6.2'
+    if (report.antigravity === 'changed') return '需重新核验'
+  }
   const item = report.tools?.agents.find(a => a.id === id)
   if (!item) return '未知'
   if (item.embedded && !item.cli) return '仅发现内嵌工具'
@@ -129,10 +136,17 @@ export async function chooseMacCli(id: AccountAgentId) {
       case 'arm64':
         if (id !== 'codex') return { checked: false, message: '本机 ARM64 程序。未核验发布者或接口，不会运行。' }
         break
-      case 'unverified': return { checked: false, message: id === 'codex'
+      case 'unverified': return { checked: false, message: id === 'antigravity'
+        ? '请选择官方安装位置 ~/.local/bin/agy 中的原始程序。'
+        : id === 'codex'
         ? '请选择官方独立版目录内的 bin/codex，或安装随附的 0.179.0 版本。'
         : '已找到候选文件。当前无法核验此版本和来源，未启用连接。' }
-      case 'rejected': return { checked: id === 'codex', message: '安装校验失败。请使用随附的独立包修复后重新检查。' }
+      case 'rejected': return id === 'antigravity'
+        ? { checked: true, message: '无法核验官方 ARM64 版 1.6.2 的签名、文件或权限，未保存选择。' }
+        : { checked: id === 'codex', message: '安装校验失败。请使用随附的独立包修复后重新检查。' }
+      case 'antigravityBound':
+        if (id === 'antigravity') return { checked: true, bound: true, message: '已核验并保存 Antigravity CLI 1.6.2。尚未登录或连接。' }
+        break
       case 'verified':
         if (id === 'codex') return { checked: true, bound: true, message: '已保存并核验 Codex 0.179.0。请确认连接设置。' }
     }
@@ -175,7 +189,8 @@ export function MacEnvironment({ report, refresh, activation, busy }: MacInspect
           {tools.agents.filter(item => item.cli || item.app || item.embedded).map(item => (
             <p key={item.id}>{ACCOUNT_AGENT_FACTS.find(entry => entry.id === item.id)?.displayName} · {[
               item.app && (item.version ? `应用 ${item.version}` : '应用版本未知'),
-              item.cli && (item.cliVersion ? `CLI ${item.cliVersion}（Homebrew 目录）` : 'CLI 版本未核验'),
+              item.cli && (item.id === 'antigravity' && report?.antigravity === 'bound'
+                ? '已绑定 CLI 1.6.2' : item.cliVersion ? `CLI ${item.cliVersion}（Homebrew 目录）` : 'CLI 版本未核验'),
               item.embedded && '内嵌工具',
             ].filter(Boolean).join(' · ')}</p>
           ))}

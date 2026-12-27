@@ -62,6 +62,10 @@ impl ProviderDriver for Acp {
                         .map_err(|_| "请先核对关联的工作流请求。")?;
                 }
                 match &command {
+                    #[cfg(target_os = "macos")]
+                    Command::Connect { agent: native_preview::PreviewAgent::Antigravity } => {
+                        crate::mac_environment::antigravity::require_selection(&app.state::<Core>())?;
+                    }
                     Command::NewInProject { project_id, .. }
                     | Command::SessionLifecycle {
                         project_id: Some(project_id),

@@ -5,6 +5,10 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+#[cfg(target_os = "macos")]
+#[path = "mac_antigravity_tests.rs"]
+mod mac_antigravity_tests;
+
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 fn temp_root(name: &str) -> PathBuf {

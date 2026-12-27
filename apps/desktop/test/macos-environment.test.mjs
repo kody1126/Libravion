@@ -28,6 +28,7 @@ globalThis.__TAURI_INTERNALS__ = {
 }
 const { AgentAccountCenter } = await loadDesktopModule('/src/AgentAccountCenter.tsx')
 const { installationLabel } = await loadDesktopModule('/src/MacEnvironment.tsx')
+const { previewTurnStatus } = await loadDesktopModule('/src/nativePreviewModel.ts')
 const ids = ['codex', 'deepseek-harness', 'antigravity', 'minimax-code', 'cursor', 'grok-build']
 const fixture = () => ({
   offline: false, personal: true, package: 'verified', permitted: true, enabled: false, approved: false,
@@ -240,4 +241,54 @@ test('closing the account page while the native picker is open still retires the
   await act(async () => finish('verified'))
   assert.deepEqual(effects, ['invalidate', 'inspect'])
   assert.deepEqual(calls, ['choose_local_cli'])
+})
+
+test('Mac Antigravity binding refreshes the native inventory independently of Codex or login', async () => {
+  const data = { ...fixture(), package: 'missing', antigravity: 'unbound' }
+  data.tools.agents.find(item => item.id === 'antigravity').cli = true
+  answer = () => structuredClone(data)
+  let codexChanges = 0
+  await update({ onCliBound: () => { codexChanges++ } })
+  const choose = agent => root().findByProps({ id: 'agent-account-select-' + agent })
+  assert.match(textOf(root()), /~\/\.local\/bin\/agy/)
+  choice = () => 'antigravityBound'
+  await act(async () => choose('codex').props.onClick())
+  assert.match(textOf(root()), /无法核实所选文件/)
+  choice = () => 'verified'
+  await act(async () => choose('antigravity').props.onClick())
+  assert.match(textOf(root()), /无法核实所选文件/)
+  choice = () => { data.antigravity = 'bound'; return 'antigravityBound' }
+  await act(async () => choose('antigravity').props.onClick())
+  assert.match(textOf(root()), /已绑定 CLI 1\.6\.2/)
+  assert.match(textOf(root()), /尚未确认进程隔离、账号与计费/)
+  assert.doesNotMatch(textOf(root()), /已授权|可对话|使用 Google 登录|已连接到/)
+  assert.equal(codexChanges, 0)
+  assert.deepEqual(chosen, ['codex', 'antigravity', 'antigravity'].map(agent => ({ agent })))
+  assert.deepEqual(calls, ['desktop_environment', 'choose_local_cli', 'choose_local_cli', 'choose_local_cli', 'desktop_environment'])
+  data.antigravity = 'changed'
+  await act(async () => buttonByText(root(), '重新检查').props.onClick())
+  assert.match(textOf(root()), /需重新核验/)
+  assert.doesNotMatch(textOf(root()), /已绑定 CLI/)
+})
+
+test('inconsistent or malformed Antigravity reports never advertise a verified installation', async () => {
+  const data = { ...fixture(), antigravity: 'bound' }
+  answer = () => data
+  await update()
+  assert.match(textOf(root()), /本机状态读取失败/)
+  data.tools.agents.find(item => item.id === 'antigravity').cli = true
+  data.personal = false
+  await act(async () => buttonByText(root(), '重新检查').props.onClick())
+  assert.match(textOf(root()), /本机状态读取失败/)
+  data.antigravity = '/private/MUST_NOT_RENDER'
+  await act(async () => buttonByText(root(), '重新检查').props.onClick())
+  assert.doesNotMatch(textOf(root()), /已绑定 CLI|MUST_NOT_RENDER/)
+  assert.deepEqual(calls, Array(3).fill('desktop_environment'))
+})
+
+test('denied ACP permission remains visible independently of turn completion and stop evidence', () => {
+  const result = { permissionRequested: true, businessResult: 'text', stopReason: 'end_turn', stopConfirmed: false }
+  const status = previewTurnStatus({ state: 'completed', outcome: result })
+  assert.match(status, /已拒绝工具权限请求/)
+  assert.doesNotMatch(status, /已停止|已执行/)
 })

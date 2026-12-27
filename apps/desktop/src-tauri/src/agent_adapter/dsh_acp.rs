@@ -908,6 +908,10 @@ pub struct AcpPromptOutcome {
 pub struct AcpPromptProgress {
     /// A rejected frame cannot subsequently become a successful result.
     pub invalid: bool,
+    // Scoped to this turn, including a late response after a timeout. Never
+    // infer permission activity from another session's global counter.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub permission_requested: bool,
     pub text: String,
     pub message_id: Option<String>,
     pub usage_updates: Vec<AcpUsageUpdate>,
@@ -981,7 +985,6 @@ impl AcpPromptProgress {
         session_id: &str,
         request_id: &str,
         json_rpc_id: u64,
-        permission_requested: bool,
     ) -> Result<AcpPromptOutcome, AcpError> {
         if self.invalid {
             return Err(AcpError::Protocol("invalidated turn requires reconciliation".into()));
@@ -1006,7 +1009,7 @@ impl AcpPromptProgress {
             business_result,
             usage_updates: self.usage_updates,
             text_chunks: self.text_chunks,
-            permission_requested,
+            permission_requested: self.permission_requested,
             stop_confirmed: false,
         })
     }
@@ -1077,6 +1080,18 @@ pub struct AcpClient<T: AcpTransport> {
     detached_turns: BTreeSet<u64>,
     pub initialize: Option<AcpInitialize>,
     pub permission_requests: usize,
+    // These capabilities belong to the negotiated transport. Restoring a
+    // history snapshot cannot authorize an account read or a browser flow.
+    auth_status_capable: bool,
+    agent_auth_methods: BTreeSet<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AcpAuthStatus {
+    Authenticated,
+    Unauthenticated,
+    Unknown,
+    NotRequired,
 }
 
 impl<T: AcpTransport> AcpClient<T> {
@@ -1095,6 +1110,8 @@ impl<T: AcpTransport> AcpClient<T> {
             detached_turns: BTreeSet::new(),
             initialize: None,
             permission_requests: 0,
+            auth_status_capable: false,
+            agent_auth_methods: BTreeSet::new(),
         }
     }
 
@@ -1169,6 +1186,8 @@ impl<T: AcpTransport> AcpClient<T> {
             retired_response_ids: state.retired_response_ids.into_iter().collect(),
             initialize: state.initialize,
             permission_requests: state.permission_requests,
+            auth_status_capable: false,
+            agent_auth_methods: BTreeSet::new(),
         })
     }
 
@@ -1361,6 +1380,8 @@ impl<T: AcpTransport> AcpClient<T> {
     }
 
     pub fn initialize(&mut self, timeout: Duration) -> Result<AcpInitialize, AcpError> {
+        self.auth_status_capable = false;
+        self.agent_auth_methods.clear();
         let result = self.request("initialize", json!({
             "protocolVersion": ACP_PROTOCOL_VERSION,
             "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
@@ -1397,8 +1418,51 @@ impl<T: AcpTransport> AcpClient<T> {
             session_close: session_caps.and_then(|c| c.get("close")).map(|v| v.is_object()).unwrap_or(false),
             auth_methods,
         };
+        self.auth_status_capable = caps.pointer("/auth/status").is_some_and(Value::is_object);
+        if let Some(methods) = result["authMethods"].as_array().filter(|all| all.len() <= 16) {
+            for method in methods {
+                let Some(id) = method["id"].as_str() else { continue };
+                if init.auth_methods.iter().any(|name| name == id)
+                    && methods.iter().filter(|item| item["id"] == id).count() == 1
+                    && method.get("type").is_none_or(|kind| kind == "agent")
+                {
+                    self.agent_auth_methods.insert(id.into());
+                }
+            }
+        }
         self.initialize = Some(init.clone());
         Ok(init)
+    }
+
+    pub(crate) fn supports_agent_auth(&self, id: &str) -> bool {
+        self.agent_auth_methods.contains(id)
+    }
+
+    /// ACP v1 declares accounts display-only. Never retain an email, token,
+    /// profile label or plan as a stable identity or as evidence for billing.
+    pub(crate) fn auth_status(&mut self, timeout: Duration) -> Result<AcpAuthStatus, AcpError> {
+        if !self.auth_status_capable { return Ok(AcpAuthStatus::Unknown); }
+        let status = self.request("auth/status", json!({}), timeout)?;
+        match status["state"].as_str() {
+            Some("authenticated") => Ok(AcpAuthStatus::Authenticated),
+            Some("unauthenticated") => Ok(AcpAuthStatus::Unauthenticated),
+            Some("not_required") => Ok(AcpAuthStatus::NotRequired),
+            Some("unknown") => Ok(AcpAuthStatus::Unknown),
+            _ => Err(AcpError::Protocol("invalid ACP authentication status".into())),
+        }
+    }
+
+    /// Host-only protocol primitive. There is no IPC method taking a login
+    /// method, command, credential or URL. Login success is not chat consent.
+    pub(crate) fn authenticate_personal(&mut self, timeout: Duration) -> Result<(), AcpError> {
+        if !self.auth_status_capable || !self.supports_agent_auth("oauth-personal") {
+            return Err(AcpError::Invalid("personal OAuth was not negotiated".into()));
+        }
+        let reply = self.request("authenticate", json!({"methodId":"oauth-personal"}), timeout)?;
+        if !reply.is_object() {
+            return Err(AcpError::Protocol("invalid ACP authentication reply".into()));
+        }
+        Ok(())
     }
 
     fn parse_validated_config(&self, result: &Value, operation: &str) -> Result<AcpConfigCatalog, AcpError> {
@@ -1922,6 +1986,9 @@ impl<T: AcpTransport> AcpClient<T> {
                 {
                     return Err(AcpError::Protocol("unexpected peer request".into()));
                 }
+                if method == "session/request_permission" && msg["params"]["sessionId"] == session_id {
+                    progress.permission_requested = true;
+                }
                 return Ok(PromptFrame::Continue);
             }
             if method != "session/update" {
@@ -2019,7 +2086,6 @@ impl<T: AcpTransport> AcpClient<T> {
         self.discard_stale_before_prompt()?;
         let rpc_id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
-        let before_permissions = self.permission_requests;
         let send_result = self.transport.submit(&json!({
             "jsonrpc":"2.0","id":rpc_id,"method":"session/prompt",
             "params":{"sessionId":session_id,"prompt":[{"type":"text","text":text}]}
@@ -2068,7 +2134,7 @@ impl<T: AcpTransport> AcpClient<T> {
                 PromptFrame::Continue => continue,
                 PromptFrame::Response(response) => {
                     match Self::response_result(response) {
-                        Ok(result) => match progress.clone().into_outcome(&result, &self.runtime_id, session_id, request_id, rpc_id, self.permission_requests > before_permissions) {
+                        Ok(result) => match progress.clone().into_outcome(&result, &self.runtime_id, session_id, request_id, rpc_id) {
                             Ok(outcome) => {
                                 self.accept_prompt_outcome(session_id, request_id, rpc_id);
                                 return Ok(outcome);
@@ -2099,7 +2165,6 @@ impl<T: AcpTransport> AcpClient<T> {
             Some(unknown) => unknown,
             None => return Ok(None),
         };
-        let before_permissions = self.permission_requests;
         let deadline = Instant::now() + wait;
         if unknown.progress.invalid {
             return Err(AcpError::Protocol("invalidated turn requires reconciliation".into()));
@@ -2108,7 +2173,7 @@ impl<T: AcpTransport> AcpClient<T> {
             let outcome = match reply {
                 Ok(reason) => Ok(unknown.progress.into_outcome(
                     &json!({"stopReason":reason}), &self.runtime_id, session_id,
-                    &unknown.request_id, unknown.json_rpc_id, false,
+                    &unknown.request_id, unknown.json_rpc_id,
                 )?),
                 Err(code) => Err(AcpError::Rpc(code, "late ACP RPC error".into())),
             };
@@ -2146,7 +2211,7 @@ impl<T: AcpTransport> AcpClient<T> {
             match frame {
                 PromptFrame::Continue => continue,
                 PromptFrame::Response(response) => match Self::response_result(response) {
-                    Ok(result) => match progress.clone().into_outcome(&result, &self.runtime_id, session_id, &unknown.request_id, unknown.json_rpc_id, self.permission_requests > before_permissions) {
+                    Ok(result) => match progress.clone().into_outcome(&result, &self.runtime_id, session_id, &unknown.request_id, unknown.json_rpc_id) {
                         Ok(outcome) => {
                             self.accept_prompt_outcome(session_id, &unknown.request_id, unknown.json_rpc_id);
                             return Ok(Some(outcome));
@@ -2676,6 +2741,20 @@ pub(crate) mod tests {
         assert_eq!(sent["result"]["outcome"]["outcome"], "cancelled");
         assert_eq!(client.permission_requests, 1);
         assert!(client.transport().sent.iter().all(|m| m.to_string() != "allow"));
+    }
+
+    #[test]
+    fn a_denied_permission_remains_attached_to_the_original_late_response() {
+        let mut client = bound_s1_client(vec![
+            Ok(json!({"jsonrpc":"2.0","id":99,"method":"session/request_permission","params":{"sessionId":"s1"}})),
+            Err(AcpError::Timeout("prompt deadline".into())),
+            Ok(response(3, json!({"stopReason":"end_turn"}))),
+            Ok(response(4, json!({"stopReason":"end_turn"}))),
+        ]);
+        assert!(client.prompt("s1", "first", Duration::from_secs(1)).is_err());
+        let late = client.poll_unknown_turn("s1", Duration::from_secs(1)).unwrap().unwrap();
+        assert!(late.permission_requested);
+        assert!(!client.prompt("s1", "next", Duration::from_secs(1)).unwrap().permission_requested);
     }
 
     #[test]

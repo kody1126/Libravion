@@ -23,6 +23,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   isPreviewSnapshot,
   matchesPreviewTurn,
+  previewPermissionDenied,
   resolveCancelReceipt,
   type PreviewAgent,
   type PreviewSession,
@@ -49,6 +50,7 @@ export type PreviewOperation =
 
 export type PreviewStream = {
   contextUsage?: ContextUsage | null
+  permissionDenied?: boolean
   agent: PreviewAgent
   runtime: string
   nativeSession: string
@@ -229,6 +231,7 @@ export function usePreviewHost(
             registered = true
             if (frame.kind === 'notSent') notSent = true
             if (previewStreamDisablesCancel(frame.kind)) cancelAvailable.current = false
+            const denied = previewPermissionDenied(frame)
             setStream(current =>
               current &&
               current.agent === operation.agent &&
@@ -238,8 +241,10 @@ export function usePreviewHost(
                     ...current,
                     contextUsage: frame.kind === 'usage' ? parseContextUsage(frame.payload) : current.contextUsage ?? null,
                     text: current.text + (frame.kind === 'delta' && typeof frame.payload === 'string' ? frame.payload : ''),
-                    phase: previewStreamPhase(frame.kind),
-                    observedStage: previewStreamObservedStage(frame.kind, frame.payload) ?? current.observedStage,
+                    permissionDenied: denied || current.permissionDenied === true,
+                    phase: denied ? '已拒绝工具权限请求' : previewStreamPhase(frame.kind),
+                    observedStage: denied ? current.observedStage :
+                      previewStreamObservedStage(frame.kind, frame.payload) ?? current.observedStage,
                     cancelRegistered:
                       current.cancelRegistered || frame.kind === 'cancelRegistered',
                   }

@@ -135,6 +135,20 @@ export type PreviewStreamEvent = {
   kind: string
   payload: unknown
   message: string | null
+  permissionDenied?: true
+}
+
+/** Optional public decision on an empty WS02 delta. No tool metadata. */
+export function previewPermissionDenied(frame: PreviewStreamEvent) {
+  return frame.kind === 'delta' && frame.payload === '' &&
+    frame.message === null && frame.permissionDenied === true
+}
+
+export function lastPermissionDenied(session: PreviewSession | null | undefined) {
+  const turn = session?.history.at(-1)
+  return turn?.state === 'completed' && turn.outcome?.permissionRequested === true &&
+    turn.outcome.requestId === turn.request && !!session?.nativeSessionId &&
+    turn.outcome.sessionId === session.nativeSessionId
 }
 
 /**
@@ -224,7 +238,8 @@ export function previewTurnStatus(turn: PreviewTurn): string {
   if (turn.state === 'completed' && turn.outcome) {
     const result = PREVIEW_BUSINESS_LABELS[turn.outcome.businessResult] ?? turn.outcome.businessResult
     const cancel = turn.cancelRegistered ? '取消已登记 · ' : ''
-    return `${cancel}${result} · ${turn.outcome.stopReason} · 已保存`
+    const tool = turn.outcome.permissionRequested ? '已拒绝工具权限请求 · ' : ''
+    return `${cancel}${tool}${result} · ${turn.outcome.stopReason} · 已保存`
   }
   if (turn.state === 'notSent') return '未发送 · 未扣额度'
   if (turn.reconciled) return 'UNKNOWN · 已人工核对（不代表成功或停止）'

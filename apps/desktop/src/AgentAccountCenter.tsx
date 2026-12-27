@@ -138,6 +138,8 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
   const runtime = host.codexRuntime
   const activation = host.macActivation
   const report = local.report
+  const agy = row.id === 'antigravity' && report?.personal && report.antigravity !== undefined &&
+    report.antigravity !== 'unavailable'
   const connected = codex && admitted && runtime?.connected === true
   const changed = connected && runtime?.epoch === null
   const current = connected && account?.catalogEpoch != null && account.catalogEpoch === runtime?.epoch &&
@@ -187,6 +189,11 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
     : verified ? '已授权'
     : '已连接 · 待核对'
   const message = offline || report?.offline || checking ? ''
+    : agy ? report.antigravity === 'bound'
+      ? '程序已核验。尚未确认进程隔离、账号与计费，连接和发送仍受限。'
+      : report.antigravity === 'changed'
+      ? '原程序已变更或无法核验。请重新选择官方版本，连接仍受限。'
+      : '可核验官方 ARM64 版 1.6.2 的 ~/.local/bin/agy。仅保存选择，不会登录或连接。'
     : !codex ? '此版本仅支持检查安装。'
     : row.loginWaiting ? '请在系统浏览器完成授权，也可以取消登录。'
     : report === null ? '检查失败后仍可手动选择本机命令行工具。'
@@ -221,7 +228,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
       </button>
     )
   }
-  const select = (main = false) => action('select', codex ? '选择本机 CLI…' : '核对文件类型…',
+  const select = (main = false) => action('select', codex || agy ? '选择本机 CLI…' : '核对文件类型…',
     userBusy || checking || connected, main)
   const change = (main = false) => <button type="button"
     className={main ? 'primary' : 'control-link'} disabled={!canSwitch}
@@ -535,7 +542,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
           const result = await chooseMacCli(agent)
           // A native binding persists even if the account tab has closed.
           // Retire the desktop's earlier consent first, without reopening it.
-          if (result.bound) props.onCliBound?.()
+          if (result.bound && agent === 'codex') props.onCliBound?.()
           const current = generation === permissionGeneration.current
           if (result.checked && (current || (result.bound && props.macEnvironment))) local.refresh()
           if (current) setNotice(result.message)
