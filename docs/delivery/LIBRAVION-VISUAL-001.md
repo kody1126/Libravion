@@ -963,3 +963,72 @@ node apps/desktop/scripts/ensure-focus-order.mjs               # 在合并树上
 
 另有一处上一轮遗留的更正：当时点名「Kody 的 `.project-git .pg-recovery code { font-size: 12px }` 要改成 `var(--lr-type-12)`」。本轮在他分支与合并树上核对，那一行已经是 `font-size: var(--lr-type-12, .75rem)`，字号契约没有触发（合并树 618 / 618 通过）。**这条不用再改。**
 | 契约 9 条 | §10.16.5 | 滚动面契约仍是 9 条；本轮新增的是焦点顺序契约（3 条）。 |
+
+## 10.18 默认界面的文案不该用运行时的词汇说话（本轮新增）
+
+### 10.18.1 问题
+
+「消除面向普通用户的不必要工程术语」一直列在 Goal 里，本轮第一次把它当缺陷来量：把默认界面上会读到的文案按词扫一遍，结果是**运行时的词汇直接出现在用户的屏幕上**。
+
+本分支改了 **30 处**，分布在 5 个文件：
+
+| 文件 | 处数 | 用户会读到的地方 |
+| --- | --- | --- |
+| `runtime.ts` | 4 | 活动流里的事件标签、停止结果未知时的原因 |
+| `harness.ts` | 15 | 准入门禁的提示标题与正文 |
+| `ActivityPanel.tsx` | 3 | 活动面板的字段标题与按钮 |
+| `ControlCenterNative.tsx` | 2 | 控制中心的未知状态 |
+| `Desktop.tsx` | 1 | 顶部的错误提示 |
+
+改前 → 改后：
+
+| 改前 | 改后 |
+| --- | --- |
+| 「子进程退出未确认，禁止发起新连接」 | 「还没确认后台任务是否已结束，暂时不能发起新连接」 |
+| 「原进程组中仍有进程。」 | 「还有程序在运行。」 |
+| 「已检测到系统重启。核对后可解除互锁……」 | 「检测到 Mac 重启过。核对后可以解除限制……」 |
+| 「尚未取得 harness_capabilities v1 响应……」 | 「还没拿到运行环境的确认结果……」 |
+| 「进程完整性或 installation_id 访问检查未通过。」 | 「本地运行环境的访问检查没有通过。」 |
+| 「检测到未授权原生工具活动（authorized=false）」 | 「检测到未经允许的工具活动」 |
+
+**保留的一处**：`apps/desktop/src/tier1aDisclosureModel.ts` 的 Tier 1A 披露文本**不动**——合规文本要精确，术语是它的一部分。
+
+### 10.18.2 规则与契约
+
+仓库里本来就有一条同类契约：账号中心的默认界面不得出现 `ACP` / `PID` / `Runtime ID` / `UNKNOWN`（`agent-account-center.test.mjs`）。本轮把「讲运行任务」的那批界面按同一条规则改掉，并新增一条契约把住。
+
+`apps/desktop/test/user-copy-plain.test.mjs`（4 条）：
+
+1. 用户读到的运行事件标签不含运行时的词汇。
+2. 控制中心在任务状态未确认时不读得像运行时。
+3. 门禁通知的标题与正文不含运行时的词汇——**包括宿主原文**：门禁失败时不再把宿主的技术原因原样透出。
+4. 共享文案本身是平的。
+
+禁用词表（16 个）：`子进程` `进程组` `进程树` `互锁` `后代进程` `进程待核对` `进程完整性` `installation_id` `Windows Job` `setsid` `Stop Unknown` `authorized=false` `strictMediumVerified` `harness_capabilities` `available=true` `available=false`。
+
+文案集中到一处：`apps/desktop/src/userCopy.ts`。`ActivityPanel.tsx` / `Desktop.tsx` / `ControlCenterNative.tsx` / `runtime.ts` 走同一份，避免同一件事在两个地方说得不一样。
+
+### 10.18.3 Kody 那边：同样的问题，和一个已验证的补丁
+
+他新落的工作流 UI（`src/workflow/`、`WorkflowPanel.tsx`、`HumanTerminal.tsx`）整体是平的——55 个按钮里没有一个图标按钮缺可访问名称，样式全部落在 `--lr-*` token 上。**但 `HumanTerminal.tsx` 的状态文案是工程术语最集中的一处**：12 处（进程组、后代进程、子进程、shell、互锁、「适配面板」），外加一个按钮没有 `type="button"`（该文件其他按钮都有）。
+
+Human Terminal 是他的模块，本轮**没有改他的分支**，而是给出一个已验证的补丁：
+
+`docs/delivery/evidence/meridian-visual/workflow-plain-copy.patch`（2 个文件，13 行改动）
+
+- `apps/desktop/src/HumanTerminal.tsx`：12 处文案 + 1 处 `type="button"`
+- `apps/desktop/test/human-terminal.test.mjs`：3 处字符串断言改指新的说法（语义不变：后代进程状态未知 → 后台程序的状态还不确定；创建子进程 → 还启动过额外的后台程序；尚未确认系统 shell → 还没确认终端是否已退出）
+
+验证方式：在他分支（`1f0def67`）的独立工作树上 `git apply --check` 通过、`git apply` 无冲突，然后跑他的分支——**541 / 541** 通过，typecheck 与 build 通过。两边分支都没有被改写。
+
+### 10.18.4 复验
+
+- `npm run typecheck` 通过 · `npm run build` 通过 · `npm test` **584 / 584**（上一轮 580，本轮 +4）
+- 像素不变：会话长对话矩阵 **6 / 6** 逐字节一致（与归档基线同哈希）；原生视觉矩阵 **21 / 21** 逐字节一致；窄窗口 **0 / 87** 失败
+- 改动的文案不在会话页与首页的渲染面里，所以像素没有动；动的是活动面板、控制中心与门禁提示
+
+### 10.18.5 仍然待验
+
+- 门禁通知现在不再透出宿主的技术原因：宿主原文仍然留在状态里（可查日志），但用户看不到。要不要在某个「复制详情」里把它给出来，需要产品决定。
+- 活动面板里 `<code>` 元素的身份摘要（进程标识、PID 一类）**保持原样**：那是诊断面，不是普通用户读的地方。
+- Kody 侧补丁等他应用；本轮只验证了补丁本身。

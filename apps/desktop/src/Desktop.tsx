@@ -73,6 +73,7 @@ import {
   type RuntimeActivityState,
   type RuntimeEvent,
 } from './runtime'
+import { PROCESS_UNKNOWN_LABEL } from './userCopy'
 import { Dialog } from './parts'
 import { createRequestGate } from './requestGate'
 import { runContextBoundContinuityWrite, type ContinuityWriteOutcome } from './continuityWrite'
@@ -1174,7 +1175,7 @@ export function Desktop() {
       if (event.kind === 'process.unknown') {
         sawUnknownStopOrProcess = true
         clearConnection(true)
-        setError('子进程退出待确认，已禁止发起新连接')
+        setError(PROCESS_UNKNOWN_LABEL)
         return
       }
       if (changed || lifecycle || owner?.settled) return

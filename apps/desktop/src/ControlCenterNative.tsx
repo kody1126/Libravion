@@ -12,6 +12,7 @@ import {
   Users,
 } from 'lucide-react'
 import type { GoalSummary, TaskInspect } from './continuityModel'
+import { PROCESS_UNKNOWN_DETAIL } from './userCopy'
 import { isCompleteKnown, observationStatusLabel, type Observation } from './observation'
 import type { ControlCenterObservationBook } from './observationModel'
 import { isLiveChatAdmitted, type ExecutionProfileId, type HarnessCapabilityState, profileLabel } from './harness'
@@ -81,9 +82,9 @@ export function deriveCodexLiveStatus(params: {
   ) {
     return {
       status: 'unknown',
-      label: '状态未知 (Unknown)',
+      label: '状态还不确定',
       tone: 'warning',
-      detail: '子进程退出或停止状态未确认，已禁止重连与派工。',
+      detail: PROCESS_UNKNOWN_DETAIL,
     }
   }
   if (

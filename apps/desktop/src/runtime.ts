@@ -1,4 +1,5 @@
 import type { CancelTurnBinding } from './harness.ts'
+import { PROCESS_EXITED_LABEL, PROCESS_STARTED_LABEL, PROCESS_UNKNOWN_LABEL } from './userCopy.ts'
 import { createSeenEventKeys, withSeenEventKey } from './seenEventKeys.ts'
 import {
   RUNTIME_EVENT_VERSION,
@@ -399,7 +400,7 @@ export function describeRuntimeEvent(event: RuntimeEvent): {
       return { label: '连接预检或进程启动失败', tone: 'warning', isUnknownKind: false }
     case 'process.started':
       return {
-        label: d?.pid ? `子进程已启动 (PID ${d.pid})` : '子进程已启动',
+        label: PROCESS_STARTED_LABEL,
         tone: 'blue',
         isUnknownKind: false,
       }
@@ -535,7 +536,7 @@ export function describeRuntimeEvent(event: RuntimeEvent): {
       }
     }
     case 'process.unknown':
-      return { label: '子进程退出未确认，禁止发起新连接', tone: 'warning', isUnknownKind: false }
+      return { label: PROCESS_UNKNOWN_LABEL, tone: 'warning', isUnknownKind: false }
     case 'runtime.disconnected':
       return { label: '原生持久连接已释放', tone: 'neutral', isUnknownKind: false }
     default:
@@ -1254,7 +1255,7 @@ export function reduceRuntimeEvent(
           seq: event.seq,
           at: nowMs,
           active: true,
-          reason: '缺少原生终态或本地进程树退出证明，禁止重派、接管或重连。',
+          reason: '还没确认这次操作是否已经结束，暂时不能重新派发、接管或重连。',
         },
       }
       break
@@ -1499,7 +1500,7 @@ export function closeReasonLabel(reason: string | null): string {
     case 'unexpected-request':
       return '拒绝未授权客户端请求并关闭'
     case 'exit':
-      return '子进程提前退出'
+      return PROCESS_EXITED_LABEL
     case 'transport':
       return '通信通道异常'
     case 'initialization':
