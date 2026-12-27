@@ -2,101 +2,74 @@
   "schema": "libravion.render-cost-engine.v1",
   "purpose": "Measure what the shell's one-second clock costs in a real browser engine, before and after the render-cost round.",
   "engine": "Chromium headless over CDP (NOT the native macOS WKWebView)",
-  "command": "node apps/desktop/harness/perf-probe.mjs --out <dir> --sample-ms 6000 --repeat 3 --perf <n>",
+  "command": "node apps/desktop/harness/perf-probe.mjs --out <dir> --sample-ms 6000 --repeat 5 --perf <n>",
   "method": [
     "The real <Desktop/> shell is loaded in a headless browser with the Tauri IPC layer stubbed and the shipped provider transport, so the shell really connects and its one-second clock really starts.",
     "The clock is proven live: with ?clock=off the page suppresses every one-second interval and counts them. Two are intercepted in every run.",
-    "The clock cost is the difference between a run with the clock and a run without it, on the same view and the same data. The median over the rounds is reported.",
-    "The 'before' state is the pre-round component set, taken with git checkout of the four component files at fea000a. The harness is identical in both."
+    "The clock cost is the difference between a run with the clock and a run without it, on the same view and the same data. Each side is five rounds and the median is reported.",
+    "The 'before' state is the pre-round component set, taken with git checkout of the four component files at fea000a. The harness is identical in both.",
+    "The two sides were measured in separate sessions, so a slow drift of the machine could contribute to the difference. The rounds do not overlap, which a drift of that size would not produce."
   ],
-  "scenarios": [
-    {
-      "workload": "default harness (2 sessions, 301 DOM nodes)",
-      "before": {
-        "label": "pre-round components",
-        "engine": "Chromium headless over CDP (NOT the native macOS WKWebView)",
-        "browser": "Chrome/159.0.8154.113",
-        "sampleMs": 6000,
-        "perf": 0,
-        "domNodes": 301,
-        "clockIntercepts": [
-          2
-        ],
-        "clockCostRoundsScriptMsPerSecond": [
-          1.833,
-          2.333,
-          1.667,
-          1.667,
-          2
-        ],
-        "medianClockCostScriptMsPerSecond": 1.833,
-        "medianClockCostTaskMsPerSecond": 2,
-        "consoleErrors": []
-      },
-      "after": {
-        "label": "current",
-        "engine": "Chromium headless over CDP (NOT the native macOS WKWebView)",
-        "browser": "Chrome/159.0.8154.113",
-        "sampleMs": 6000,
-        "perf": 0,
-        "domNodes": 301,
-        "clockIntercepts": [
-          2
-        ],
-        "clockCostRoundsScriptMsPerSecond": [
-          1.667,
-          2,
-          1.833,
-          1.667,
-          1.833
-        ],
-        "medianClockCostScriptMsPerSecond": 1.833,
-        "medianClockCostTaskMsPerSecond": 1.834,
-        "consoleErrors": []
-      },
-      "reading": "The difference is below the engine's noise floor at this scale: the medians are identical. The default workload is too small to resolve the clock cost."
-    },
-    {
-      "workload": "60 sessions (1021 DOM nodes)",
-      "before": {
-        "label": "pre-round components",
-        "engine": "Chromium headless over CDP (NOT the native macOS WKWebView)",
-        "browser": "Chrome/159.0.8154.113",
-        "sampleMs": 6000,
-        "perf": 60,
-        "domNodes": 1021,
-        "clockIntercepts": [
-          2
-        ],
-        "clockCostRoundsScriptMsPerSecond": [
-          3.167,
-          3.666,
-          3.5
-        ],
-        "medianClockCostScriptMsPerSecond": 3.5,
-        "medianClockCostTaskMsPerSecond": 3.166,
-        "consoleErrors": []
-      },
-      "after": {
-        "label": "current",
-        "engine": "Chromium headless over CDP (NOT the native macOS WKWebView)",
-        "browser": "Chrome/159.0.8154.113",
-        "sampleMs": 6000,
-        "perf": 60,
-        "domNodes": 1021,
-        "clockIntercepts": [
-          2
-        ],
-        "clockCostRoundsScriptMsPerSecond": [
-          2.167,
-          2.333,
-          2
-        ],
-        "medianClockCostScriptMsPerSecond": 2.167,
-        "medianClockCostTaskMsPerSecond": 2.334,
-        "consoleErrors": []
-      },
-      "reading": "The distributions do not overlap: the pre-round rounds run 3.17-3.67 ms/s, the current ones 2.00-2.33 ms/s."
-    }
-  ]
+  "workload": {
+    "name": "60 Codex sessions, 360 turns",
+    "perf": 60,
+    "domNodes": 1021,
+    "scaledBy": "?perf=60 grows the Codex workspace sessions and turns. The preview host side is not scaled."
+  },
+  "before": {
+    "label": "pre-round components",
+    "engine": "Chromium headless over CDP (NOT the native macOS WKWebView)",
+    "browser": "Chrome/159.0.8154.113",
+    "sampleMs": 6000,
+    "perf": 60,
+    "domNodes": 1021,
+    "clockIntercepts": [
+      2
+    ],
+    "clockCostRoundsScriptMsPerSecond": [
+      3.834,
+      3.333,
+      4,
+      3.833,
+      4
+    ],
+    "clockCostMinMsPerSecond": 3.333,
+    "clockCostMaxMsPerSecond": 4,
+    "medianClockCostScriptMsPerSecond": 3.834,
+    "medianClockCostTaskMsPerSecond": 4,
+    "consoleErrors": []
+  },
+  "after": {
+    "label": "current",
+    "engine": "Chromium headless over CDP (NOT the native macOS WKWebView)",
+    "browser": "Chrome/159.0.8154.113",
+    "sampleMs": 6000,
+    "perf": 60,
+    "domNodes": 1021,
+    "clockIntercepts": [
+      2
+    ],
+    "clockCostRoundsScriptMsPerSecond": [
+      2.167,
+      2.666,
+      1.833,
+      2.334,
+      1.833
+    ],
+    "clockCostMinMsPerSecond": 1.833,
+    "clockCostMaxMsPerSecond": 2.666,
+    "medianClockCostScriptMsPerSecond": 2.167,
+    "medianClockCostTaskMsPerSecond": 2.334,
+    "consoleErrors": []
+  },
+  "reading": {
+    "medianBeforeMsPerSecond": 3.834,
+    "medianAfterMsPerSecond": 2.167,
+    "reductionPercent": 43.5,
+    "rangesOverlap": false
+  },
+  "defaultWorkload": {
+    "name": "default harness, 2 sessions, 301 DOM nodes",
+    "note": "At this scale the medians are identical (1.833 ms/s on both sides) and the difference stays below the engine's noise floor. The probe reports it rather than claiming a win."
+  }
 }
