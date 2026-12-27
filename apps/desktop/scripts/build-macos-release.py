@@ -69,13 +69,8 @@ def build_binary(commit, package_digest):
     require(sources() == commit, "Source moved during build")
     exe = target / "release/Libravion"
     require(output("/usr/bin/lipo", "-archs", exe) == "arm64", "Non-native binary")
-    raw = exe.read_bytes()
-    require(commit.encode("ascii") in raw, "Build SHA missing from host")
-    for entry in (b"dsh_native_fixture_", b"dsh_native_snapshot", b"dsh-native-chat.json",
-                  b"github_mcp_fixture_call", b"gui_test_mode", b"createMockProvider"):
-        require(entry not in raw, "Test surface in production executable")
-        require(all(entry not in asset.read_bytes() for asset in (DESKTOP / "dist").rglob("*.js")),
-                "Test surface in production frontend")
+    audit = runpy.run_path(str(DESKTOP / "scripts/check-release-boundary.py"))
+    audit["check_release"](exe, DESKTOP / "dist", commit)
     libraries = output("/usr/bin/otool", "-L", exe).splitlines()[1:]
     require(libraries and all(line.strip().startswith(("/System/Library/", "/usr/lib/")) for line in libraries),
             "Non-system runtime dependency")

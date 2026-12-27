@@ -1,0 +1,53 @@
+name: Personal desktop
+
+on:
+  pull_request:
+    branches:
+      - integration/personal-mvp-s01-s02
+
+permissions:
+  contents: read
+
+concurrency:
+  group: personal-desktop-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: Native desktop on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      LIBRAVION_BUILD_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check frontend types
+        if: runner.os == 'macOS'
+        run: npm run typecheck
+      - run: npm run build
+      - name: Exercise UI and synthetic transports
+        if: runner.os == 'macOS'
+        run: npm test
+      - run: node --test apps/desktop/src-tauri/tests/desktop.test.mjs
+      - name: Run native tests without live provider probes
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --locked --bin Libravion -- --test-threads=1
+      - name: Build release host
+        working-directory: apps/desktop/src-tauri
+        run: cargo build --locked --release --bin Libravion
+      - name: Check source identity and test-only entry points
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} apps/desktop/scripts/check-release-boundary.py
