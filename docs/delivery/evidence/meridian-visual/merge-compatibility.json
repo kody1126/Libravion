@@ -1,16 +1,16 @@
 {
- "schema": "libravion.merge-compatibility.v4",
+ "schema": "libravion.merge-compatibility.v5",
  "purpose": "Verify that this branch and the Kody branch work together, in an independent worktree, without touching either branch.",
  "inputs": {
   "mine": "minimax/meridian-visual-adaptation-001",
-  "mineHead": "0cf6be559977624af84bb49eaccdc992b202640a",
+  "mineHead": "664785e9367e4ed021d8d780dfdaa3e203a22d15",
   "kody": "kody1126/Libravion:collab/macos-personal-delivery-001",
   "kodyHead": "1f0def67a4bcb18a814612e4665c9c057e0e041d"
  },
  "merge": {
   "tool": "git merge --no-commit --no-ff <kody head> inside a detached worktree",
-  "mergeTree": "a13fb133d17e1b8b380c48146e039819dabfe366",
-  "mergeCommit": "5e6a3058bfc2fad75499f9ee3bc0e695cce94f2e",
+  "mergeTree": "59ee583079dfba49323069a86c53f7bf60eece19",
+  "mergeCommit": "411c48757dd6ae0b351361838282679e547a29de",
   "conflicts": 1,
   "conflictingFiles": [
    "apps/desktop/src/ProjectGitPanel.tsx"
@@ -51,7 +51,7 @@
    "build": "pass"
   },
   "reading": "626 = this branch 588 plus the 38 tests Kody added on his branch. Every test on both sides passes on the merged tree; no test was skipped, removed or weakened.",
-  "verifiedAt": "0cf6be559977624af84bb49eaccdc992b202640a, the head of this round."
+  "verifiedAt": "664785e9367e4ed021d8d780dfdaa3e203a22d15, the head of this round."
  },
  "reproduce": [
   "git fetch --quiet https://github.com/kody1126/Libravion.git collab/macos-personal-delivery-001",
