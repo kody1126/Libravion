@@ -6,7 +6,8 @@
     "The real <Desktop/> is rendered through the repository's own React test renderer with the same Tauri IPC fixture the connection tests use.",
     "The application's own one-second interval is suppressed during the measurement, so the numbers are the cost of one re-render alone.",
     "One re-render is one forced update of the shell root with unchanged evidence: exactly what the one-second clock does.",
-    "The median of the forced updates is reported. The numbers are evidence, not assertions; the regression tests use reference identity instead."
+    "The median of the forced updates is reported. The numbers are evidence, not assertions; the regression tests use reference identity instead.",
+    "The 'before' state is the pre-round component set, taken with git checkout of the three component files at fea000a."
   ],
   "scenarios": [
     {
@@ -20,8 +21,8 @@
       "rerenderMinMsAfter": 1.083,
       "savedMsPerTick": 1.073,
       "reductionPercent": 46.5,
-      "derivationMedianMs": 0.039,
-      "derivationMedianMsBefore": 0.042
+      "derivationCostPerCallMs": 0.039,
+      "derivationNote": "The derivation itself did not get cheaper. Before the change a clock tick paid this amount on every tick; after the change the tick does not call it at all."
     },
     {
       "sessions": 240,
@@ -34,8 +35,8 @@
       "rerenderMinMsAfter": 1.903,
       "savedMsPerTick": 4.142,
       "reductionPercent": 65.4,
-      "derivationMedianMs": 0.136,
-      "derivationMedianMsBefore": 0.125
+      "derivationCostPerCallMs": 0.136,
+      "derivationNote": "The derivation itself did not get cheaper. Before the change a clock tick paid this amount on every tick; after the change the tick does not call it at all."
     }
   ],
   "summary": {

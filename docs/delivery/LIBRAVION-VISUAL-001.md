@@ -106,6 +106,7 @@ LIBRAVION_CHECK_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google C
 4. **暗色底色保持无彩**：`design-tokens.test.mjs` 断言暗色 base surface 与 border 的通道差 ≤ 4，故暗色维持炭墨无彩，“暖”由羊皮白亮色面、黄铜与字族承担。若 Human 要求暗色也带明显暖偏，需要同步修改该契约测试。
 5. **`narrow-window-check.mjs` 在基线即失败**：属既有 harness 与 UI 漂移，不在本轮范围，未删除或跳过任何测试。
 6. 未改动账户凭据、原生权限、计费行为、更新签名、Runtime 与 Provider 适配；未合并 `main`、未发布、未启动真实 Provider 请求；B2 / PTY 关闭，`AUTH-B3 REJECTED`、`AUTH-B4-T1A HOLD` 维持。
+7. **浏览器 harness 的 IPC 桩落后于 provider 驱动**：`harness/stub.js` 只实现了旧版命令（`connect` / `send_text` 等），而 `providers/driver.ts` 现在走 `provider_request` / `provider_stream`，因此浏览器 harness 里的外壳**永远停在未连接态**，1 Hz 时钟不启动。第 10 节的性能测量因此走 Node 夹具而不是浏览器。修复应做成**可选开关**（例如 `?transport=provider`），否则会改变已交付的视觉矩阵取证基线；此项属 harness 工程，不在本轮范围。
 
 ## 7. 追加轮次与当前状态
 
@@ -315,6 +316,8 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 
 证据：`docs/delivery/evidence/meridian-visual/render-cost-probe.json`（含方法与口径说明）。
 
+派生本身的**单次成本没有变**（60 会话 0.039 ms、240 会话 0.136 ms）；变的是**时钟不再调用它**——改前每个 tick 都要付这笔，改后不用了。
+
 ### 10.4 改了什么
 
 1. **派生列表记忆化**（新增 `src/sessionDerivation.ts`）：跨厂商会话列表的推导从 `Desktop.tsx` 主体搬进一个纯函数 + `useDerivedSessions`，记忆键是它真正读到的证据（工作区快照、运行时状态、预览快照、分组当天日期）。一个 tick 不再重做 O(会话数) 的推导。
@@ -350,6 +353,6 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 
 本轮改了 React 的渲染路径，因此重新跑了视觉矩阵与窄窗口矩阵：视觉矩阵 6 张全部无横向溢出、无底栏遮挡、无术语泄漏；窄窗口矩阵 **0 / 87** 失败。
 
-更关键的是**像素**：6 张截图的 sha256 与第 9 节已验证的基线**逐张一致**（`docs/delivery/evidence/meridian-visual/render-cost-visual-matrix.json`）。把本轮三个提交回退到 `fea000a` 的组件状态再跑一次，截图同样逐字节一致——说明这轮只改了「什么时候重算」，没有改「渲染成什么样」。
+更关键的是**像素**：6 张截图的 sha256 与第 9 节已验证的基线**逐张一致**；把本轮改动的三个组件文件回退到 `fea000a` 的状态再跑一次，**同样 6 张逐字节一致**（`docs/delivery/evidence/meridian-visual/render-cost-visual-matrix.json` 记录了两组比对）。这轮只改了「什么时候重算」，没有改「渲染成什么样」。
 
 > 仓库里另有 `before-*.png` / `after-*.png` 一组，那是更早一轮（版面与底栏改造）的取证，不是第 9 节的 cascade 对比；第 9 节的对比证据是 `cascade-visual-matrix.json`。
