@@ -1,7 +1,7 @@
 {
- "label": "a11y-perf-final",
+ "label": "radius-final",
  "page": "fixture",
- "generatedAt": "2026-12-27T17:08:01.333Z",
+ "generatedAt": "2026-12-27T17:11:48.796Z",
  "browser": "Chrome/159.0.8154.113",
  "node": "v24.24.0",
  "platform": "darwin",
@@ -32,7 +32,7 @@
    },
    "screenshot": {
     "file": "1440x900_home_sb-expanded_dw-open_dark.png",
-    "sha256": "995f0a322f02139d9fd1ca0b480352ed070faa4437851a6ee901a33da662b489"
+    "sha256": "9a2679d879f114703aedbd8dc0203397a35eec72a0a992a94511c2ac23f1881d"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -3715,7 +3715,7 @@
    },
    "screenshot": {
     "file": "1440x900_home_sb-expanded_dw-open_light.png",
-    "sha256": "601d51618de5b8b83b6b7562cec8cd54acf3c374682f48b3dd37942502d1e388"
+    "sha256": "19f150ff1a65820fc9f67af27a68a2f9ed03a3ef64c5137f6f3d1592505dcff7"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -7398,7 +7398,7 @@
    },
    "screenshot": {
     "file": "1440x900_home_sb-expanded_dw-closed_dark.png",
-    "sha256": "6e88b4731ca5d3e41f31c5aa6a5b6e5b6b6f95eb88b368cb6b042d724903236a"
+    "sha256": "172fc80aec861340aa88dc76d4bb9c84f1c737bf1e23a53a203203fca0269a4e"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -10232,7 +10232,7 @@
    },
    "screenshot": {
     "file": "1440x900_home_sb-expanded_dw-closed_light.png",
-    "sha256": "74a1350fc74e1bc3e5169b734fe590f848edd6913265307d43dd598c0520acfa"
+    "sha256": "0a8e839775af8096b3c73a56b7cbfc0e21aca4f0a32499aca26313f2d3c2ba37"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -12541,7 +12541,7 @@
    },
    "screenshot": {
     "file": "1440x900_home_sb-collapsed_dw-open_dark.png",
-    "sha256": "890355ebe7727904a64bf5a8452d9cf852a1e7a27bb9e7b49c23cf1e3f5e99db"
+    "sha256": "2a314631cf58de4d1f183ad53a8bcb4ac8a4dedae6510443a505249c3e6d42d4"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -14749,7 +14749,7 @@
    },
    "screenshot": {
     "file": "1440x900_home_sb-collapsed_dw-open_light.png",
-    "sha256": "c8198df6da3e10cd37c537e23e5ee17a8a5b8c3703c343d5181ae1500f1c7e90"
+    "sha256": "464c54d389fbbcf11e23334a5c84c015e65e9a9b3dc9dc341569ac75a44128e2"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -16957,7 +16957,7 @@
    },
    "screenshot": {
     "file": "1440x900_home_sb-collapsed_dw-closed_dark.png",
-    "sha256": "47cfbc24f7ce3221d64b96076cba66f91a6d4d5ee7eeffc12cd58de4e0c8d2f7"
+    "sha256": "f117de663bce0180c1640664c86e7378d4e15563f0df46241c23617827aa2bd3"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -17791,7 +17791,7 @@
    },
    "screenshot": {
     "file": "1440x900_home_sb-collapsed_dw-closed_light.png",
-    "sha256": "58a1a52c410c6b7b8acce51822764dc71e9f2e2cb19831036dfa65e94bd077d5"
+    "sha256": "2a2dc8370111854c87b3daea7469e8604abcfbd1e0e04894388b5f4d29dd9f67"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -18625,7 +18625,7 @@
    },
    "screenshot": {
     "file": "1440x900_session_sb-expanded_dw-open_dark.png",
-    "sha256": "f8223b3ad86f9f16ea87812ad3e3e20eb7e9440331c9943f6a9674bd9d77cd4f"
+    "sha256": "2d04f316fe91cbc995bec647f265d8c9c407a542b041c55b43aacdd8dd3d6188"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -28910,7 +28910,7 @@
    },
    "screenshot": {
     "file": "1440x900_session_sb-expanded_dw-open_light.png",
-    "sha256": "a117a0a7e4f1ed06ecab88d26f1a4a4738fbd78818c316b41f127ddcf1d9fd98"
+    "sha256": "65574bc854cad46232bee39cad2c2e88b3be5e51abf3c5a480efaddd990e429a"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -39195,7 +39195,7 @@
    },
    "screenshot": {
     "file": "1440x900_session_sb-expanded_dw-closed_dark.png",
-    "sha256": "9fc6f920699c11b10e85f22c95b18a7da152ab179338715afc8a16c50809d005"
+    "sha256": "d77e394786fda922346803cea7d4c2537f6cae1a1f0f0b0afbed249c476ab8ad"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -41554,7 +41554,7 @@
    },
    "screenshot": {
     "file": "1440x900_session_sb-expanded_dw-closed_light.png",
-    "sha256": "5aba9a3f0158c0cec624caf9a8bf6ab4417bf218783600b3f9f6970fae78ccdc"
+    "sha256": "366548914d8136f8606e96ca82fad95c9c1186669ed48ed63f6cbdeef0ed26ce"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -43913,7 +43913,7 @@
    },
    "screenshot": {
     "file": "1440x900_session_sb-collapsed_dw-open_dark.png",
-    "sha256": "009afdf5c1449b61a9feb4ac53c7d7b7429a48c6603ddf073828829d1265dadf"
+    "sha256": "dc759f9f6aafcaa2d2ff00622c84e255e228cd7896d396d19a22a217b8cf7f01"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -46171,7 +46171,7 @@
    },
    "screenshot": {
     "file": "1440x900_session_sb-collapsed_dw-open_light.png",
-    "sha256": "fc9caf2d69209b2f911f6fc5446b372bc45bae2ad7547509ee4206647f678856"
+    "sha256": "55d60e929f83791cda968632440e8fa57f799786791958383226d18c48a3bb8f"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -48429,7 +48429,7 @@
    },
    "screenshot": {
     "file": "1440x900_session_sb-collapsed_dw-closed_dark.png",
-    "sha256": "3d061def3430c005bd817cad47866ef93aeb424753aabf753de379381f0c5551"
+    "sha256": "d88c3cf8b0cbcde4da430dd8f4c87c17b71973756641a423558d57311b27b0c2"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -49313,7 +49313,7 @@
    },
    "screenshot": {
     "file": "1440x900_session_sb-collapsed_dw-closed_light.png",
-    "sha256": "f81c0aa815b0d685b979a434ebb623838f1f083acb3b914e27323e1db325038d"
+    "sha256": "b5e4ffacff195291ea8749bd1459fb96bc82cb747d33575f60d3dfe284b51c12"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -50198,7 +50198,7 @@
    },
    "screenshot": {
     "file": "1440x900_session_sb-expanded_dw-open_dark_cycle.png",
-    "sha256": "90c64776e04c33bd02b578439f1d540051015302676fdb8f34c5ec91581a9745"
+    "sha256": "8555014f1e71fc2a9596631e530f0b4f19c9d2eed863bdbd56d02ddd4d13e649"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -60484,7 +60484,7 @@
    },
    "screenshot": {
     "file": "1440x900_session_sb-expanded_dw-closed_dark_cycle.png",
-    "sha256": "32b8e134d8122438dc35cb166776173d0e3e8a3f415058f07cfb28a03ac1f74c"
+    "sha256": "8ccfab8ae6e5023d00265e86c7f008615fc95a1d35aebae9fe327d1677d8b8d2"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -62843,7 +62843,7 @@
    },
    "screenshot": {
     "file": "1440x900_project_sb-expanded_dw-open_dark.png",
-    "sha256": "4a302cec6898d2a0139d9f32e75f7768752b32e4466c49763faaecef11b86179"
+    "sha256": "c5015bc683aefb30f9b4ba3f05e95881616cb28f92bd30df8d99d042346f8423"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -66459,7 +66459,7 @@
    },
    "screenshot": {
     "file": "1440x900_project_sb-collapsed_dw-open_dark.png",
-    "sha256": "81dd4a74b10453b633231a32322aed38648e3a1ddc3e2e58c6a0064617374864"
+    "sha256": "0beaabe0146691466af7d03fdfc287ee079e9709bf3ce83c481009c949c4a8c4"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -68648,7 +68648,7 @@
    },
    "screenshot": {
     "file": "1440x900_session_sb-collapsed_dw-open_dark_pending.png",
-    "sha256": "23323a0979677f6db5685a2103651921ea314f60a28da4af334619d79f85913e"
+    "sha256": "9e7933753fc235c43698e4316aae8375ba42c1c3d5acc55d3f18a4af46004de4"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -71012,7 +71012,7 @@
    },
    "screenshot": {
     "file": "1440x900_session_sb-collapsed_dw-open_dark_notice.png",
-    "sha256": "cc79ea28f09e6e8096bc34732bce226600d84a3c594e4aa6134436bc0b87b178"
+    "sha256": "838eb0931fa8a9588556d63de7b0d87b22eb584a0128237d3b8b407239ef2768"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -73349,7 +73349,7 @@
    },
    "screenshot": {
     "file": "1440x900_session_sb-collapsed_dw-open_dark_disconnected.png",
-    "sha256": "945e14cf3709bf6929526108cfdfbac8c040422a7e61b08b115000a2dd851b67"
+    "sha256": "ada553123f226db3d24ec3c3c096e59a0d1090bde361bef80007d1874bdf6201"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -75675,7 +75675,7 @@
    },
    "screenshot": {
     "file": "1440x900_session_sb-collapsed_dw-open_dark_failed.png",
-    "sha256": "b305aae3cef01cbdd92705f0089cdc1e8868211b140a1323ad55dc6b4e343694"
+    "sha256": "9d932d4dd0903484bfd1443691dd3eaee4546f8f68612b2c42f6664b69dcbb8d"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -78059,7 +78059,7 @@
    },
    "screenshot": {
     "file": "1440x900_session_sb-collapsed_dw-open_dark_loading.png",
-    "sha256": "8f2e328af18c77cd1df7e0e72c9d181f2191b8ae498df20fda2cb8da2fc637f1"
+    "sha256": "3e2059b6d7d51094abb930bffb6c851e7b9a81ccdc605288617c823d6076be7a"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -80169,7 +80169,7 @@
    },
    "screenshot": {
     "file": "1440x900_session_sb-expanded_dw-open_dark_pending.png",
-    "sha256": "6240607277d4e1891f67f5da012eb7e9d3a83862949b06be010abb957188bfe1"
+    "sha256": "ee07e26095b36b4380eb09dfbfa1d40cf74ef73f7ac02cd6ddb2c3d7de2d5a03"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -90560,7 +90560,7 @@
    },
    "screenshot": {
     "file": "1440x900_session_sb-expanded_dw-open_dark_failed.png",
-    "sha256": "a824c8136f7ee60f7932352d8fbd2be88897cb6bc6e761e0948d564d3133e4ac"
+    "sha256": "f3423d9ba60569e7e9796572309ab352d86f5c5a116b72faa90d64f3023daa49"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -101100,7 +101100,7 @@
    },
    "screenshot": {
     "file": "1440x900_home_sb-expanded_dw-open_dark_empty-all.png",
-    "sha256": "c8866471caa72a248fe6a6b5dfa4180c7e2dbbcc1725da32870c1c94ef30587e"
+    "sha256": "55783eb6a939863f8498ae8614273eac6b78d4453142b4fbde9fe7df18ce8d27"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -102627,7 +102627,7 @@
    },
    "screenshot": {
     "file": "1440x900_session_sb-expanded_dw-closed_dark_empty-messages.png",
-    "sha256": "2f5892cd055f4bae418f7bbc7b32460346bae3a2dc52582ff20d22f445bd3a92"
+    "sha256": "4b72ac2b692c0675d582614fde948a2eb97406d431dfe8bc8477291aefcc0b91"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -104987,7 +104987,7 @@
    },
    "screenshot": {
     "file": "1280x800_home_sb-expanded_dw-open_dark.png",
-    "sha256": "ca0f421e6dd82f4844056447d353e27bc6ab29c9d72101c54f31c84656afbe1d"
+    "sha256": "fa726a693552e74c4261b619a045ff4131bc5df315975e2b20af88ea37206606"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -108665,7 +108665,7 @@
    },
    "screenshot": {
     "file": "1280x800_home_sb-expanded_dw-open_light.png",
-    "sha256": "03363ae7458fda691539e0c401ae492b1b7c46ed14e8c70d0eb7f0e9fe950376"
+    "sha256": "28dc29c145c55ffb3115a5700b82f4a31c7d9d55186aefdfd9490708f11a9d6c"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -112343,7 +112343,7 @@
    },
    "screenshot": {
     "file": "1280x800_home_sb-expanded_dw-closed_dark.png",
-    "sha256": "fa6ef8faff2ec12e7301fec9540ac73765fa3ebbb8cd3cc112caeb58f88e976f"
+    "sha256": "40fe4f8492b0c50615a39efd4a96596a356ca4257225379e7b66f56b103476bb"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -115177,7 +115177,7 @@
    },
    "screenshot": {
     "file": "1280x800_home_sb-expanded_dw-closed_light.png",
-    "sha256": "d069033a9b2f6cd2d15f4956467d306cd6bcc43e652e10e994f0f33208a295b2"
+    "sha256": "500503d3739ac88c4c421f121e1445b582c27d30fa3de7373bf6e2f0ddcf8c08"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -117486,7 +117486,7 @@
    },
    "screenshot": {
     "file": "1280x800_home_sb-collapsed_dw-open_dark.png",
-    "sha256": "5661a14827149d583cc9c21de9e99a8eaa659ba230ff2b3cc0134b8be5e1ce0d"
+    "sha256": "e73ebbb42819275a12cc3ee07092f82ce49370ef165e5910b744ce04d445c0e9"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -119689,7 +119689,7 @@
    },
    "screenshot": {
     "file": "1280x800_home_sb-collapsed_dw-open_light.png",
-    "sha256": "ab10ae8e9de2594b8bdc4a45767e3ab0b55ad0d083b85d72af2656c7958ae693"
+    "sha256": "3573ab1e9382d681f7d26fded302ba4b13ea626195727d5d309eaefee2995b60"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -121892,7 +121892,7 @@
    },
    "screenshot": {
     "file": "1280x800_home_sb-collapsed_dw-closed_dark.png",
-    "sha256": "23f9a0ce62d404e125dce31f6bb11747b62e9718ae8c09d5ce7dd1c0382b5461"
+    "sha256": "fc993dfdb9a0e4e9b2f36e8ec88d082a0dc910dd739941c55ea47d74c7c79597"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -122726,7 +122726,7 @@
    },
    "screenshot": {
     "file": "1280x800_home_sb-collapsed_dw-closed_light.png",
-    "sha256": "44b7fafb34f3af7352e251e760b4762fe228dc63f1c2d0fa0da1504569c70339"
+    "sha256": "c665df99a3ef24abb2611f9d5ae9092acb7332d9d8b3ec17bf52f5c2808fe412"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -123560,7 +123560,7 @@
    },
    "screenshot": {
     "file": "1280x800_session_sb-expanded_dw-open_dark.png",
-    "sha256": "d4a934147e19bb6c3ddc7b0f1c66f673d09f53c3a26ee552b7ff28f928d6d0ea"
+    "sha256": "ae3c0017c81882eaa30f40ecfe0f13d4f418d955aa642f37334cdff1f3d4afa9"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -133883,7 +133883,7 @@
    },
    "screenshot": {
     "file": "1280x800_session_sb-expanded_dw-open_light.png",
-    "sha256": "e612b466dde438c2cab183c4884a8734e8585fbf12acd156de22c0dee2f777a0"
+    "sha256": "ad80ac7a99915cdcb69cc1796356d75ffbc557a77afdcd1b7ccae26f62e85323"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -144206,7 +144206,7 @@
    },
    "screenshot": {
     "file": "1280x800_session_sb-expanded_dw-closed_dark.png",
-    "sha256": "14e0edb370f6c6734e893850e592ecbac9773615c40a3a2cb488b95e9eaf5be5"
+    "sha256": "9daa5307d08129b2702c24f0995a12c0f0daaf160e8eccb9dd6091a79d98d473"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -146565,7 +146565,7 @@
    },
    "screenshot": {
     "file": "1280x800_session_sb-expanded_dw-closed_light.png",
-    "sha256": "3da0061657fc661a1ddebc99ab530789bb59e341cd3f432dc6b3969d83353fa4"
+    "sha256": "0a0bf0a9ec40c88446e10ceee445dd89fef780f141197e242a552326126e92ae"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -148924,7 +148924,7 @@
    },
    "screenshot": {
     "file": "1280x800_session_sb-collapsed_dw-open_dark.png",
-    "sha256": "33e8b980b711bf80a3c22e3d3594ba261caf13f4b604ab15b543e26a70ad3345"
+    "sha256": "9e7e429df930c7dfc6fe3608d013de308371fd986207acf1549d682917f56bad"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -151177,7 +151177,7 @@
    },
    "screenshot": {
     "file": "1280x800_session_sb-collapsed_dw-open_light.png",
-    "sha256": "344b4e055c63547fd6c93feca6e3b72de4bfc752129456ed4e8bfc354f6dff87"
+    "sha256": "7ea165fd50bee9ece2b0d0f0f827796b720e17e6e184d31b49f6422fb4f8429f"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -154314,7 +154314,7 @@
    },
    "screenshot": {
     "file": "1280x800_session_sb-collapsed_dw-closed_light.png",
-    "sha256": "10a6573537ba1110e8c555598fec15894e747405b78395ae039cb23d52bc73d9"
+    "sha256": "045dca9c7fecdd39296a667c11ea180209370e1b7216060c9ed35c630509d3de"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -155199,7 +155199,7 @@
    },
    "screenshot": {
     "file": "1280x800_session_sb-expanded_dw-open_dark_cycle.png",
-    "sha256": "816950c68ed1910c97d4b139d3f31a97a9c19d8dbea8834e2d7f4beb7bfd2d0b"
+    "sha256": "b4088ee767196aa58e4ceecbdb3120fb72942808a4c6edee0c27631a56ef4483"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -165523,7 +165523,7 @@
    },
    "screenshot": {
     "file": "1280x800_session_sb-expanded_dw-closed_dark_cycle.png",
-    "sha256": "1ab4694481007efdc4831beb3d506a8ef57b74931d03ff6b40cc7e1888ab5e3f"
+    "sha256": "d04ba3d7d69297978bb86246bad2b569436ec9cc2acd45a1726324359c72af5d"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -167882,7 +167882,7 @@
    },
    "screenshot": {
     "file": "1280x800_project_sb-expanded_dw-open_dark.png",
-    "sha256": "86ccb131435cd3f541d2ccd4cb1528d2f0c49b138030b8150b575896a7f2d3fe"
+    "sha256": "6094a5f62c4a84ca0dc1207871a5f966f581b16d3879f037304ec836f6dda61d"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -171493,7 +171493,7 @@
    },
    "screenshot": {
     "file": "1280x800_project_sb-collapsed_dw-open_dark.png",
-    "sha256": "4a655182632cc339bfa493ff7b5737b9d71073b3dee9c13ef569872d3eb30275"
+    "sha256": "a394d72fa56780fe64513f7a4b6973cff0ca96dab39d977dd0e6c54a1571540e"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -173677,7 +173677,7 @@
    },
    "screenshot": {
     "file": "1280x800_session_sb-collapsed_dw-open_dark_pending.png",
-    "sha256": "36f1f8763e109d57377efd60307eab307e938c14fa5c96f47eeba0d968f2f9af"
+    "sha256": "d143fcba8b615cd96716959184273cf5c63583cee0347dbb15e3dfa81759ec23"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -176036,7 +176036,7 @@
    },
    "screenshot": {
     "file": "1280x800_session_sb-collapsed_dw-open_dark_notice.png",
-    "sha256": "e8638b1c8dc4e9f368c7683418032354f6fae8f21c0559f2dc46eb965429d4ca"
+    "sha256": "ef915c2457e42dc03e9b3c3af2db768a65291c9dbbf47b6a7465b34ce8479266"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -178368,7 +178368,7 @@
    },
    "screenshot": {
     "file": "1280x800_session_sb-collapsed_dw-open_dark_disconnected.png",
-    "sha256": "96b95f850c14fcab7e5256cbfb0cb3aaf0525f29031b9e82199048c232f319e8"
+    "sha256": "cd70963cb1edf697378b1f43fe7a4bc272d5fd28e032d046d33b5ed5bf91878e"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -180689,7 +180689,7 @@
    },
    "screenshot": {
     "file": "1280x800_session_sb-collapsed_dw-open_dark_failed.png",
-    "sha256": "bf13a356a478ae6ed91ec6935f252e25212603d92f72b131a7d634e5b6a2b46a"
+    "sha256": "3d9e6edf7e853d114d09cdb0fdd8d58d4e05b64fdcb93fb9dcbc01ac719ccfe9"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -183068,7 +183068,7 @@
    },
    "screenshot": {
     "file": "1280x800_session_sb-collapsed_dw-open_dark_loading.png",
-    "sha256": "e7c4abe900c5a3a09e05a227dbfc88b92e964923abdfbf71612d7a5a36244fd5"
+    "sha256": "6034382f1d480f4ec9c7f36a3a75151e0807a5501cbf13c945a8f9667ef4ccf8"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -185173,7 +185173,7 @@
    },
    "screenshot": {
     "file": "1280x800_session_sb-expanded_dw-open_dark_pending.png",
-    "sha256": "6050cffbcd719f14a5de3c581ae9b2d46e8360f48fa2e10549f0b57d3750f57f"
+    "sha256": "dac5e780ee912bc6f527e54c9665f2fca5a2818d39558e7fabc5c54b11c83d4c"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -195602,7 +195602,7 @@
    },
    "screenshot": {
     "file": "1280x800_session_sb-expanded_dw-open_dark_failed.png",
-    "sha256": "cbc879e281358d466c00e5e6216d9532631bdf6264444dd88ca014b3ca9107be"
+    "sha256": "176d63f28f2bc62da72ead5dd715550533b7d7cdb9e6e011f848bba999e580fa"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -206180,7 +206180,7 @@
    },
    "screenshot": {
     "file": "1280x800_home_sb-expanded_dw-open_dark_empty-all.png",
-    "sha256": "9ebac3c0191ef226a30cbf7f0b13627423ce5f1ed447c08448303bce5c282884"
+    "sha256": "9583893d4fda3d04e45ad139a5bdb3d85f5c28764ea4cfec353786753ba9cdd8"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -207707,7 +207707,7 @@
    },
    "screenshot": {
     "file": "1280x800_session_sb-expanded_dw-closed_dark_empty-messages.png",
-    "sha256": "14c08c07b8435be7c2a3dbf44255e5cc5c8c36618aee2cc07ade455429aa0e1b"
+    "sha256": "db785b4abc8d618862f3b71eec943403a306e8bb6871c6493206b6e47a2ef4f4"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -210067,7 +210067,7 @@
    },
    "screenshot": {
     "file": "900x700_home_sb-expanded_dw-open_dark.png",
-    "sha256": "a7dcc827a3b09f058efc39f92930433bd630c8032f961ac36a1700d440d187e9"
+    "sha256": "f6b608cb7b55f6c84c079d7780cf77d7fce7f1ec4704fc4ea09532e1368591bc"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -213740,7 +213740,7 @@
    },
    "screenshot": {
     "file": "900x700_home_sb-expanded_dw-open_light.png",
-    "sha256": "007dc6b3a0d0faf8202c30096224053dc75a7c77acd178bb6c76da624be9cedf"
+    "sha256": "17efb7413179a8e6670fe974a08293aa4195326a305790286ff338565fcc02ea"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -217413,7 +217413,7 @@
    },
    "screenshot": {
     "file": "900x700_home_sb-expanded_dw-closed_dark.png",
-    "sha256": "d24086d16d20fc9cc95fa277c420529913f41bdbd601158fbe32604b687bc4d6"
+    "sha256": "2d18d698391610087c9f175d0adce086bb19396d1af0f53d14d5fa19e9f81c83"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -220247,7 +220247,7 @@
    },
    "screenshot": {
     "file": "900x700_home_sb-expanded_dw-closed_light.png",
-    "sha256": "ed661987fd66ddcf2b492a24aef8482bb0c7c1c284b7b49bb6745ebd536e1453"
+    "sha256": "05edc90868a2490acbb4acf8eb4f4eb2e28fb57a49a375c8f7b97e80f627b986"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -222556,7 +222556,7 @@
    },
    "screenshot": {
     "file": "900x700_home_sb-collapsed_dw-open_dark.png",
-    "sha256": "1ac27dc4d2c76bf0b671ea717d384a69ace877fabc4d7ae2372bb21a71aef791"
+    "sha256": "31131b5e969cb67eab675a8dce3ba1f00a0549bad079f91bd632c4f5802746b2"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -224674,7 +224674,7 @@
    },
    "screenshot": {
     "file": "900x700_home_sb-collapsed_dw-open_light.png",
-    "sha256": "e5f9dce6e92014f2faedae47aa9d0ef5a321e29509f4cf16c69da4eaa9efb0db"
+    "sha256": "bfb795b7b6ad649497aa6ca415bc2e4bfdf6bf4854d49f7d0eaacdb851f247ad"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -226792,7 +226792,7 @@
    },
    "screenshot": {
     "file": "900x700_home_sb-collapsed_dw-closed_dark.png",
-    "sha256": "e75f3e70ad0298fbcd33eb8e79480886008b180b02faf164df8d73f059d77ddd"
+    "sha256": "483267a5cf9a6bf907664d4d7a6627afc66a0a4f95beea51b48e3dffc4ad6faf"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -227546,7 +227546,7 @@
    },
    "screenshot": {
     "file": "900x700_home_sb-collapsed_dw-closed_light.png",
-    "sha256": "58e22c1d3a4e69cda964f304d732d187b5d2a4f7126ab8b8a37ec57bfa5863b5"
+    "sha256": "c4e3179665f2db4ad66f325aeb3590352e5a3db715333ebd900fd0080d402ab1"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -228300,7 +228300,7 @@
    },
    "screenshot": {
     "file": "900x700_session_sb-expanded_dw-open_dark.png",
-    "sha256": "f583ee9af5890ede22ef58180997eec5b8cbf347888be73928141c4b14edc47f"
+    "sha256": "45f22c788bd2f8a5926bd09aed7765788b5feae905c53fc4125fd7b67d07d93a"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -238618,7 +238618,7 @@
    },
    "screenshot": {
     "file": "900x700_session_sb-expanded_dw-open_light.png",
-    "sha256": "4e6b70046a4982935844a3d1603e907cf414f5b5cdccafc89f3ea22c60003259"
+    "sha256": "088ad772af8cc88d055e9404c943b19b741ca656e5c033b36640585f6256b0df"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -248936,7 +248936,7 @@
    },
    "screenshot": {
     "file": "900x700_session_sb-expanded_dw-closed_dark.png",
-    "sha256": "9e79ef4c84fbed9a6d8b37e6059266565d4cba8cc10f41649cd85bb5c77ad95c"
+    "sha256": "bf744e57beb0e5753fc38e36a114d730998c482be1a51f9a4c463969fcd35cf4"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -251295,7 +251295,7 @@
    },
    "screenshot": {
     "file": "900x700_session_sb-expanded_dw-closed_light.png",
-    "sha256": "71548ea82a090a6a88e99688678abb953cb67b27e0fd17bd216db6687515c659"
+    "sha256": "691ce227e1fcea4b1e3b44c6cd69fdacf7a337e59aa2e5683b64a99309b07340"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -253654,7 +253654,7 @@
    },
    "screenshot": {
     "file": "900x700_session_sb-collapsed_dw-open_dark.png",
-    "sha256": "abfdb5131533a2cfcf92fb1e61028e87d4f34a368f505e822ff70984b08189f5"
+    "sha256": "ab2b97284c1e0d08de186c805057877e2e6c21b899423357b754f8d62263b518"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -255822,7 +255822,7 @@
    },
    "screenshot": {
     "file": "900x700_session_sb-collapsed_dw-open_light.png",
-    "sha256": "e083da413d397f27d4d18bf82d92d388a5922f3f1f49a50f28904e653b7a7552"
+    "sha256": "2d158981adbabc73893f27928d67bbe7ac0e03db001f0fe472a0e00f03668ecf"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -259599,7 +259599,7 @@
    },
    "screenshot": {
     "file": "900x700_session_sb-expanded_dw-open_dark_cycle.png",
-    "sha256": "f4421f8f45d9a3a030f64e705e08977385568745a10ae0e19b8f4d0cecbea078"
+    "sha256": "e20fcc5020e98c07ddcbfce8a47149e768efccf789fee81a95dbe866a8744118"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -269918,7 +269918,7 @@
    },
    "screenshot": {
     "file": "900x700_session_sb-expanded_dw-closed_dark_cycle.png",
-    "sha256": "e3776fbb7b69b094729c105f205318a2e6d028805447d79966a27a9d1cc59f7d"
+    "sha256": "ea763b83de2f34e0e670a898c9ba2ad8c222d868f6fe7496b6db468d78682e74"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -272277,7 +272277,7 @@
    },
    "screenshot": {
     "file": "900x700_project_sb-expanded_dw-open_dark.png",
-    "sha256": "229af107cebdac41414b997d702677a757ce4dc57a6d08dfcd6b632e6218df44"
+    "sha256": "922ebe8233162cf82fb08fe75e5a87447ba747d50909b493da1114982f1d2346"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -275883,7 +275883,7 @@
    },
    "screenshot": {
     "file": "900x700_project_sb-collapsed_dw-open_dark.png",
-    "sha256": "d07140d6501150e75c47241eff8ded0dc28a9e900cf6a406178a94eb0a1411a5"
+    "sha256": "a34b79e2f2375c9b68f37ddcce603ebb3592d38839899e6c603321a32101290c"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -277982,7 +277982,7 @@
    },
    "screenshot": {
     "file": "900x700_session_sb-collapsed_dw-open_dark_pending.png",
-    "sha256": "cb413792945ed94db0330e925809e1de0568313170ba95cd26149ceda399dc19"
+    "sha256": "7ab17b2fa838128890632eb948ba54cb7d163a1257819ee85871272ce6560606"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -280256,7 +280256,7 @@
    },
    "screenshot": {
     "file": "900x700_session_sb-collapsed_dw-open_dark_notice.png",
-    "sha256": "211d6b231b52355ff38dc615dd9b8241707e1f73fee8e08c789064bcc1ba7484"
+    "sha256": "b8c87aeb46ce55197367fc7b59fbc5c65c74eb5b4e36db8271280079ddd7cc41"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -282503,7 +282503,7 @@
    },
    "screenshot": {
     "file": "900x700_session_sb-collapsed_dw-open_dark_disconnected.png",
-    "sha256": "759631514632324594df33240cea8ede89608397f2e1a6776470b2f69edfcaf1"
+    "sha256": "2c1b14879d176c3635e4a397092be88e2871dfdebd9bbb81dec470ed88472cc4"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -284739,7 +284739,7 @@
    },
    "screenshot": {
     "file": "900x700_session_sb-collapsed_dw-open_dark_failed.png",
-    "sha256": "9b344adec3813124e75cdaff3a8dc205d16ca55a4a3328ca039e47bf793b2578"
+    "sha256": "bdf9e08d54344e0789981e720e2c7cb7c149c4a64ed33143c03e3b72b28cd60b"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -287033,7 +287033,7 @@
    },
    "screenshot": {
     "file": "900x700_session_sb-collapsed_dw-open_dark_loading.png",
-    "sha256": "eb365cf389b01c1052c8204cfcf02d0c2818ea91e3d242b7a8b995b161d7a608"
+    "sha256": "cdcae9e4fd6a056a35728caf66956f43385fa78fa60d2bed3f136b05ba841264"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -289053,7 +289053,7 @@
    },
    "screenshot": {
     "file": "900x700_session_sb-expanded_dw-open_dark_pending.png",
-    "sha256": "ccce275197fcd5a51f664bb24576cfce615ecb9728f7a811d7b8f5c7a022ac14"
+    "sha256": "f5a8cd6643c98b4e1217674aeec5836d9d06f5b60480436b23f643debbfab283"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -299477,7 +299477,7 @@
    },
    "screenshot": {
     "file": "900x700_session_sb-expanded_dw-open_dark_failed.png",
-    "sha256": "f2e0ba6cb944c18d3010e2baea0d6696bddc33c1562b70784783ff716f381423"
+    "sha256": "d30fe03719886d23547647ae1b0b929848191537682122982561ca59f984053e"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -310050,7 +310050,7 @@
    },
    "screenshot": {
     "file": "900x700_home_sb-expanded_dw-open_dark_empty-all.png",
-    "sha256": "15cceae656f18316f29c0b466ad1b55dfe38eddc0e74f728c1cee6409ad9eae2"
+    "sha256": "203e03cd099c84c4fcb70d128967244fa0507fbc24c370690da5cad7145a1084"
    },
    "checks": {
     "page.noHorizontalScroll": true,
@@ -311577,7 +311577,7 @@
    },
    "screenshot": {
     "file": "900x700_session_sb-expanded_dw-closed_dark_empty-messages.png",
-    "sha256": "941e0a7b14fc40daac3ad831ff5936dc006776b5612aa35db67a8e76aa944da6"
+    "sha256": "4f04db902e6491592e375ef20f5beee5d601f1144fe6a7a54e6cf9601523f713"
    },
    "checks": {
     "page.noHorizontalScroll": true,

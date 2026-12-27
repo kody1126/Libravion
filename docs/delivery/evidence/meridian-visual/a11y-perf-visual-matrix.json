@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-27T17:08:01.315Z",
+  "generatedAt": "2026-12-27T17:11:48.743Z",
   "engine": "Chromium headless over CDP (NOT the native macOS WKWebView)",
   "browser": "Chrome/159.0.8154.113",
   "platform": "darwin",
@@ -38,7 +38,7 @@
         "entryTitle": "从一个项目开始",
         "composer": false
       },
-      "sha256": "0f04a1ef8de6f7c18273b927d99fafff41657ea66ab6cc0d357f2f4532602c7a"
+      "sha256": "99e65001d36cf47d16c190e8fe06bdb4a5bd2bcc6d8e25986c9be49224105433"
     },
     {
       "file": "1440x900_light.png",
@@ -60,7 +60,7 @@
         "entryTitle": "从一个项目开始",
         "composer": false
       },
-      "sha256": "9ec5b5b49d980318c4bd291ee945b26affd94a026bd15bad096f13192c3d945d"
+      "sha256": "e750351b04ef708cc5b5a322ce707bc62f4ebaaef398f4980e3fe7346065d4f0"
     },
     {
       "file": "1280x800_dark.png",
@@ -82,7 +82,7 @@
         "entryTitle": "从一个项目开始",
         "composer": false
       },
-      "sha256": "f06acadc36b93820318c182abbdccde366e7c2d7d3f025148f990489d78262ea"
+      "sha256": "4dee6889f70fb1cdd5bf676761afc9e52ed9e2f93d3b9a6ed74fca795ecdab25"
     },
     {
       "file": "1280x800_light.png",
@@ -104,7 +104,7 @@
         "entryTitle": "从一个项目开始",
         "composer": false
       },
-      "sha256": "a7b16641274af66ce32cb9ce59a0ec084439433b5622b8984bef97992a51ca16"
+      "sha256": "dbfc548d481cc5e330bd3a877388f12768e97b12f33d56b67a85a5b4d5bac62c"
     },
     {
       "file": "900x700_dark.png",
@@ -126,7 +126,7 @@
         "entryTitle": "从一个项目开始",
         "composer": false
       },
-      "sha256": "46dcdd172ccc3ce67e555e2aae3f8f2271eaae8d26ed8f07f59a436a6dfcce5b"
+      "sha256": "7fe088eaaeb8b43c792757c74343eaafba26295bac24edfa6b000ff4d60e22d2"
     },
     {
       "file": "900x700_light.png",
@@ -148,7 +148,7 @@
         "entryTitle": "从一个项目开始",
         "composer": false
       },
-      "sha256": "2d2cd2d08f5756c005081d8c6c008f0dcb516a74b167057b3d4880a995248b5e"
+      "sha256": "77018a17567c040250b27d5322b8aa1fcd2a7c4e3f992a85d82cc9c082140f87"
     }
   ],
   "consoleErrors": []
