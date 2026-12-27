@@ -1,3 +1,4 @@
+import { parseContextUsage, type ContextUsage } from './providers/contextUsage'
 // Session projection for the ACP driver.
 //
 // The host owns the local DeepSeek Harness and Antigravity processes, the
@@ -46,6 +47,7 @@ export type PreviewOperation =
   | { op: 'quota'; agent: PreviewAgent }
 
 export type PreviewStream = {
+  contextUsage?: ContextUsage | null
   agent: PreviewAgent
   runtime: string
   nativeSession: string
@@ -233,6 +235,7 @@ export function usePreviewHost(
               current.request === operation.request
                 ? {
                     ...current,
+                    contextUsage: frame.kind === 'usage' ? parseContextUsage(frame.payload) : current.contextUsage ?? null,
                     text: current.text + (frame.kind === 'delta' && typeof frame.payload === 'string' ? frame.payload : ''),
                     phase: previewStreamPhase(frame.kind),
                     observedStage: previewStreamObservedStage(frame.kind, frame.payload) ?? current.observedStage,

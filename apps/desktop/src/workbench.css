@@ -218,3 +218,7 @@
     align-items: stretch;
   }
 }
+.alpha2-session .message-context {
+  display: block; color: var(--sub); font: 12px/1.6 var(--font-sans);
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere; margin-block: 5px;
+}

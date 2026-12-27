@@ -1,3 +1,4 @@
+import { streamingContextUsage } from './providers/contextUsage'
 import { invoke } from '@tauri-apps/api/core'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Check, Pencil, Plus, Trash2 } from 'lucide-react'
@@ -1537,6 +1538,7 @@ export function Desktop() {
         title: activePreviewSession.title,
         draft: previewDraft,
         messages: dshSessionMessages(activePreviewSession),
+        contextUsage: streamingContextUsage(activePreviewSession, preview.stream),
         modelId: unboundProduct ? '' :
           previewManifest.models.find(item => item.id === activePreviewSession.model)?.id ??
           activePreviewSession.model ??

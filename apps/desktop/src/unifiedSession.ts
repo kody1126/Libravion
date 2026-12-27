@@ -1,3 +1,4 @@
+import { savedContextUsage, type ContextUsage } from './providers/contextUsage.ts'
 // Cross-vendor unified session model (LIBRAVION-UX-001 §1.2 / §4.2 #4).
 //
 // Codex sessions come from the local SQLite workspace; DeepSeek Harness
@@ -62,6 +63,7 @@ export type UnifiedSessionGroup = {
 }
 
 export type UnifiedMessage = {
+  contextUsage?: ContextUsage
   id: string
   role: 'user' | 'assistant' | 'system'
   text: string
@@ -295,7 +297,9 @@ export function dshSessionMessages(session: PreviewSession): UnifiedMessage[] {
       state: turn.state === 'notSent' ? 'not_sent' : 'normal',
     })
     if (turn.outcome) {
+      const contextUsage = savedContextUsage(session, turn)
       messages.push({
+        ...(contextUsage ? { contextUsage } : {}),
         id: `dsh-assistant-${turn.request}`,
         role: 'assistant',
         text: turn.outcome.text,
