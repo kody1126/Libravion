@@ -279,5 +279,7 @@
       "sha256": "80e008b1ea3ab96603ec798a11fce21730dcc44b35da52552fd5cfccb7f136a6"
     }
   ],
-  "consoleErrors": []
+  "consoleErrors": [],
+  "note": "The conversation surface with a long conversation: 41 turns in the selected session, so 82 messages. The send control is closed because the dev harness has no agent authorisation to read; the conversation itself is real.",
+  "messagesPerShot": 82
 }
