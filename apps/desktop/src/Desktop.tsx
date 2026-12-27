@@ -1293,7 +1293,7 @@ export function Desktop() {
   })
   const previews = [dshManifest, agyManifest, minimaxManifest, cursorManifest, buildGrokManifest()]
   if (adapter?.macHost) {
-    if (adapter.blocked) codexManifest.blockReasonUserCopy = adapter.warning || '请在「Agent 与账户」核对隔离聊天。'
+    if (adapter.blocked) codexManifest.blockReasonUserCopy = adapter.warning || '请在「Agent 与账户」核对 Codex 连接。'
     for (const manifest of previews) {
       manifest.availability = 'blocked_by_gate'
       manifest.blockReasonUserCopy = '此 Agent 在 Mac 上暂不能连接。可在「Agent 与账户」检查安装。'
@@ -2641,6 +2641,7 @@ export function Desktop() {
       macConnection: !macHost ? undefined : macActivation.pending ? 'connecting'
         : adapter?.macB1Chat ? 'enabled'
         : macActivation.available && !macActivation.disabled ? 'available'
+        : macLocal.report?.package === 'missing' && macLocal.report.standalone ? 'unverified'
         : macLocal.report?.package === 'missing' || macLocal.report?.package === 'rejected' ? macLocal.report.package : 'restricted',
     }}>
       <QuotaCenter {...accountHost} codexBusy={Boolean(busy || unresolved || activityState.phase === 'process_unknown')}

@@ -173,6 +173,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
     : checking ? '检查中'
     : report === null ? '检查失败'
     : !report?.permitted ? '连接受限'
+    : report.package === 'missing' && report.standalone ? '待核验'
     : report.package === 'missing' ? '需要安装'
     : report.package === 'rejected' ? '需要修复'
     : !admitted ? activation?.available && !activation.disabled ? '可连接' : '未连接'
@@ -191,7 +192,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
     : report === null ? '检查失败后仍可手动选择本机命令行工具。'
     : !report?.permitted ? '本次运行不允许连接。'
     : report.package === 'rejected' ? '独立包校验失败。请重新选择可信版本。'
-    : report.package === 'missing' && report.standalone ? '发现官方独立版目录。请选择 bin/codex 核验版本和签名。'
+    : report.package === 'missing' && report.standalone ? '发现本机 Codex 目录。请选择 bin/codex 核验版本和签名。'
     : report.package === 'missing' ? '连接需要经核验的 Codex 0.179.0 独立包。'
     : !admitted ? activation?.blocker || (activation?.available
       ? '已核验独立版 0.179.0。连接后可使用官方账号登录。'
@@ -256,7 +257,8 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
       {codex && activation?.notice && !offline && <p role="status" className="agent-account-notice">{activation.notice}</p>}
       {needsInstall && <details className="mac-package-guide">
         <summary>{report?.package === 'rejected' ? '修复安装' : '安装指引'}</summary>
-        <p>在 Libravion 安装映像的 Codex 文件夹中打开 Libravion-Codex-0.179.0-arm64.pkg。
+        <p>已有官方独立版时，点「选择本机 CLI…」核验 bin/codex。通过核验后无需重装。</p>
+        <p>如需安装，在 Libravion 安装映像的 Codex 文件夹中打开 Libravion-Codex-0.179.0-arm64.pkg。
           仅在确认来源后通过系统安装器安装。若系统拦截，请停止安装。完成后点「重新检查」。</p>
         <p>此独立包用于核对版本、签名和安装位置。不会导入其他客户端的凭据。</p>
       </details>}
@@ -799,7 +801,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
                   <p className="agent-account-meta">{row.loginWaiting ? '请在系统浏览器完成授权，也可在此取消。'
                     : !props.codexRuntime?.connected ? '请先连接，再核对当前账号。不会自动发送之前的消息。'
                     : status.authorization === '未授权' ? '尚未登录。请使用官方账号登录，完成后确认重新连接。'
-                    : '读取当前账号或使用官方账号登录。隔离聊天不会使用终端的登录信息。'}</p>
+                    : '读取当前账号或使用官方账号登录。Libravion 不会导入终端的登录信息。'}</p>
                 )}
                 {status.reason && !unsupported && <p className="agent-account-meta">{status.reason}</p>}
                 <div className="agent-account-status">

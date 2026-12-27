@@ -229,6 +229,17 @@ test('missing package gives installer instructions, only reinspection is availab
   assert.equal(count('connect'), 0)
 })
 
+test('an unverified local installation leads to selection without reinstallation or a launch', async () => {
+  await mount({ report: { package: 'missing', standalone: true, installerBound: true } })
+  assert.match(textOf(root()), /发现本机 Codex 目录/)
+  await click(buttonByText(root(), '查看连接选项'))
+  assert.match(textOf(root()), /待核验/)
+  assert.doesNotMatch(textOf(root()), /需要安装|在 Finder 中显示安装包/)
+  assert.equal(!!buttonByText(root(), '选择本机 CLI…').props.disabled, false)
+  assert.equal(count('request_mac_chat'), 0)
+  assert.equal(count('connect'), 0)
+})
+
 test('offline startup suppresses both discovery and connection', async () => {
   await mount({ offline: true })
   assert.equal(count('desktop_environment'), 0)

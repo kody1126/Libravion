@@ -122,7 +122,7 @@ export const ACCOUNT_AGENT_FACTS: readonly AgentAccountFacts[] = [
     integrated: true,
     loginCommand: 'codex login',
     loginNote:
-      '使用「使用官方账号登录」完成 ChatGPT 授权。macOS 隔离聊天不继承终端登录。不要使用 --with-api-key，那会把计费改为按量付费 API。',
+      '点「使用官方账号登录」完成 ChatGPT 授权。Mac 版不会导入终端账号。请勿改用 API 密钥，以免切换到按量付费 API。',
     billingOptions: [
       { source: 'subscription', note: 'ChatGPT 账号登录：用量计入套餐含额度' },
       { source: 'payg_api', note: 'API Key：按 API 价格计费，不占套餐额度' },

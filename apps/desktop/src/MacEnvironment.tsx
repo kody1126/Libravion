@@ -94,6 +94,7 @@ export function installationLabel(report: Inspection | null | undefined, id: Acc
   if (!report || report.offline) return '未核对'
   if (id === 'codex' && report.package === 'verified') return report.selected ? '已绑定独立版 0.179.0' : '独立版 0.179.0'
   if (id === 'codex' && report.package === 'rejected') return '校验未通过'
+  if (id === 'codex' && report.package === 'missing' && report.standalone) return '发现独立版目录，待核验'
   const item = report.tools?.agents.find(a => a.id === id)
   if (!item) return '未知'
   if (item.embedded && !item.cli) return '仅发现内嵌工具'

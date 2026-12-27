@@ -59,7 +59,7 @@ export type QuickStatus = {
 
 export type QuickStatusInput = {
   accountHost?: Pick<AccountHost, 'codexRuntime' | 'codexDiscovered' | 'noProviderMode'> & {
-    macConnection?: 'available' | 'connecting' | 'restricted' | 'missing' | 'rejected' | 'enabled' | undefined
+    macConnection?: 'available' | 'connecting' | 'restricted' | 'missing' | 'unverified' | 'rejected' | 'enabled' | undefined
   }
   manifests: readonly AgentCapabilityManifest[]
   snapshot?: CodexAccountSnapshot | null | undefined
@@ -146,6 +146,7 @@ export function buildQuickStatuses(input: QuickStatusInput): Partial<Record<Agen
       : manifest.agentId !== 'codex' ? ['连接未开放', '可在「Agent 与账户」核对本机安装。']
       : mac === 'available' ? ['可连接', '已核验独立安装，连接后可登录并查看额度。']
       : mac === 'connecting' ? ['正在连接', '请在系统提示中确认。']
+      : mac === 'unverified' ? ['待核验', '请在「Agent 与账户」选择本机 Codex，核验版本和签名。']
       : mac === 'missing' ? ['需要安装', '请在「Agent 与账户」查看安装指引。']
       : mac === 'rejected' ? ['需要修复', '未能核验安装，请在「Agent 与账户」查看修复指引。']
       : ['未连接', '请在「Agent 与账户」核对连接条件。']
