@@ -732,10 +732,10 @@ node harness/render-cost-probe.mjs --out <dir> --sessions 60 --turns 6 --renders
 - `npm run typecheck` 通过 · `npm run build` 通过 · `npm test` **574 / 574**（上轮 568，本轮 +6）
 - 像素不变：浏览器会话页与长对话矩阵 **12 / 12** 逐字节一致；原生 21 张截图逐字节一致；窄窗口矩阵 **0 / 87** 失败
 - 会话页停靠点 **42**，与上轮一致（工作区页在会话里不滚动）
-- 与 Kody 分支合并见 §10.15.9
+- 与 Kody 分支合并：**612 / 612**（合并 tree `ae8c72d80abab9ef79a34980d264da1ef0b03801`，冲突 0；在 `8b3d6dc` 上用独立工作树验证，其后只改文档与证据）
 
 ### 10.15.9 与 Kody 分支
 
-Kody 的远端仍是 `1f0def67a4bcb18a814612e4665c9c057e0e041d`（本轮没有新提交）。本轮改动的文件与他的重叠面仍是 0：上轮点名的是 `Desktop.tsx` 与 `projectGit.css`，本轮改的是 `Alpha2App.tsx`、`QuotaCenter.tsx`、`useOverflowFocus.ts`、`alpha2.css`、`quota.css`，其中 `alpha2.css` / `quota.css` 与他那一轮没有交集。
+Kody 的远端仍是 `1f0def67a4bcb18a814612e4665c9c057e0e041d`（本轮没有新提交）。**合并验证**：merge tree `ae8c72d80abab9ef79a34980d264da1ef0b03801`，测试用合并提交 `e3374e6f7e447341336304730647712df54ea590`，冲突 0，独立工作树里 `npm test` **612 / 612**、typecheck 与 build 均通过（在 `8b3d6dc` 上验证，其后只改文档与证据）。本轮改动的文件与他的重叠面仍是 0：上轮点名的是 `Desktop.tsx` 与 `projectGit.css`，本轮改的是 `Alpha2App.tsx`、`QuotaCenter.tsx`、`useOverflowFocus.ts`、`alpha2.css`、`quota.css`，其中 `alpha2.css` / `quota.css` 与他那一轮没有交集。
 
 证据：`docs/delivery/evidence/meridian-visual/scroll-surface-workspace.json`。

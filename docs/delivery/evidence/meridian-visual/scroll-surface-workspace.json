@@ -335,5 +335,18 @@
    "the state of the shell with the system setting for full keyboard access on was not measured",
    "the window level acceptance of the native shell (title bar, traffic lights, shadow, the link to the system theme) still needs a human with the screen recording permission"
   ]
+ },
+ "merge": {
+  "kodyHead": "1f0def67a4bcb18a814612e4665c9c057e0e041d",
+  "kodyMovedThisRound": false,
+  "verifiedOn": "8b3d6dc",
+  "mergeTree": "ae8c72d80abab9ef79a34980d264da1ef0b03801",
+  "mergeCommit": "e3374e6f7e447341336304730647712df54ea590",
+  "conflicts": 0,
+  "tests": "612 / 612",
+  "typecheck": "passed",
+  "build": "passed",
+  "how": "A detached worktree at the merge commit, with node_modules linked to the worktree of this branch, ran the whole suite. The branch itself is not merged with the branch of Kody: the merge is only tested for compatibility, so nothing of his work is overwritten.",
+  "note": "The verification ran on the commit above; only the documentation and this evidence file changed afterwards."
  }
 }
