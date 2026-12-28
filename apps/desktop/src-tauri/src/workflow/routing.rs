@@ -29,6 +29,13 @@ pub(super) fn upstream<'a>(d: &'a Definition, id: &str) -> HashSet<&'a str> {
     parents
 }
 
+const ROUTES: [(Provider, &str, &str); 4] = [
+    (Provider::Codex, "Codex", "app-server"),
+    (Provider::Antigravity, "Antigravity", "acp"),
+    (Provider::DeepSeekHarness, "DeepSeek Harness", "acp"),
+    (Provider::MiniMaxCode, "MiniMax Code", "acp"),
+];
+
 pub(super) type History = Vec<(String, Provider)>;
 pub(super) fn history(db: &Connection, flow: i64) -> Result<History> {
     let mut stmt = db.prepare("SELECT DISTINCT node,agent FROM workflow_attempts WHERE flow=?")?;
@@ -53,6 +60,25 @@ pub(super) fn paired(d: &Definition, id: &str) -> bool {
 // provider boundary is intentional when separate principal IDs are unknown.
 // This rejects self-review but cannot certify a human's independence.
 pub(super) fn independent(d: &Definition, history: &[(String, Provider)]) -> Ipc<()> {
+    if d.nodes
+        .iter()
+        .flat_map(|n| [n.agent, n.fallback])
+        .flatten()
+        .any(|a| !ROUTES.iter().any(|(supported, _, _)| *supported == a))
+    {
+        return Err("当前工作流不支持指定的主选或备用 Agent，请重新选择。".into());
+    }
+    disjoint(d, history, true)
+}
+
+// Pre-existing drafts and unsettled runs may contain a rejected fallback.
+// Preserve the original reader invariants so stopping and reconciliation
+// remain possible. Every new plan and dispatch uses independent() above.
+pub(super) fn recorded(d: &Definition, history: &[(String, Provider)]) -> Ipc<()> {
+    disjoint(d, history, false)
+}
+
+fn disjoint(d: &Definition, history: &[(String, Provider)], include_backup: bool) -> Ipc<()> {
     const PAIR: &str =
         "独立复算须使用相同的输入和前置资料。两份结果须共同交付，不能提前转交其中一份。";
     for reviewer in &d.nodes {
@@ -108,14 +134,22 @@ pub(super) fn independent(d: &Definition, history: &[(String, Provider)]) -> Ipc
             .map(|(_, a)| *a)
             .collect::<Vec<_>>();
         reviewers.extend(reviewer.agent);
+        if include_backup {
+            reviewers.extend(reviewer.fallback);
+        }
         if history
             .iter()
             .any(|(id, a)| parents.contains(id.as_str()) && reviewers.contains(a))
             || d.nodes.iter().any(|n| {
-                parents.contains(n.id.as_str()) && n.agent.is_some_and(|a| reviewers.contains(&a))
+                parents.contains(n.id.as_str())
+                    && (n.agent.is_some_and(|a| reviewers.contains(&a))
+                        || include_backup && n.fallback.is_some_and(|a| reviewers.contains(&a)))
             })
         {
-            return Err("复核者不能使用参与过该任务或上游任务的 Agent，请选择其他服务。".into());
+            return Err(
+                "复核的主选和备用 Agent 均需与同伴及上游任务分开，包括备用和实际参与过的服务。"
+                    .into(),
+            );
         }
     }
     Ok(())
@@ -149,12 +183,7 @@ pub(super) fn catalog(db: &Connection, project: i64) -> Result<Vec<Candidate>> {
         FROM workflow_attempts WHERE project=? AND agent=? AND settled IS NULL",
     )?;
     let mut items = vec![];
-    for (agent, name, protocol) in [
-        (Provider::Codex, "Codex", "app-server"),
-        (Provider::Antigravity, "Antigravity", "acp"),
-        (Provider::DeepSeekHarness, "DeepSeek Harness", "acp"),
-        (Provider::MiniMaxCode, "MiniMax Code", "acp"),
-    ] {
+    for (agent, name, protocol) in ROUTES {
         let key = serde_json::to_value(agent)?;
         let key = key.as_str().ok_or(ledger::STALE)?;
         let provider_id = ProviderId::new(key)?;

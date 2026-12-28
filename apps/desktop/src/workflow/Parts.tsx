@@ -1,5 +1,5 @@
 import { agents, type Agent, type NodeRun, type NodeSpec, type NodeState, type RunState } from './contract'
-import { agentName, executor, layers, lengthOf } from './model'
+import { agentName, executor, layers, lengthOf, routable } from './model'
 
 const states: Record<RunState | NodeState, [string, string]> = {
   draft: ['草稿', 'neutral'], pending: ['未开始', 'neutral'],
@@ -34,8 +34,8 @@ export function AgentSelect({ value, onChange, disabled = false, label = '执行
   return <label>{label}
     <select value={value ?? ''} disabled={disabled} onChange={e => onChange((e.target.value || null) as Agent | null)}>
       <option value="">待指派</option>
-      {agents.map(id => <option key={id} value={id} disabled={id === 'cursor' || id === 'grok-build' || blocked.includes(id)}>
-        {agentName(id)}{id === 'cursor' || id === 'grok-build' ? '（暂不可用）' : blocked.includes(id) ? '（不可选）' : ''}
+      {agents.map(id => <option key={id} value={id} disabled={!routable(id) || blocked.includes(id)}>
+        {agentName(id)}{!routable(id) ? '（暂不可用）' : blocked.includes(id) ? '（不可选）' : ''}
       </option>)}
     </select>
   </label>

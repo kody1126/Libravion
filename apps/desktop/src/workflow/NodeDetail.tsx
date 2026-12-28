@@ -6,7 +6,7 @@ import { Replanning, RouteOptions } from './Governance'
 import { SelectionList } from './ProjectNotes'
 import { Handoff } from './Handoff'
 import type { Mutation } from './host'
-import { agentName, executor, lengthOf, limits, lines, linkHint, linkProblem, reference } from './model'
+import { sharedAgentInput, agentName, executor, lengthOf, limits, lines, linkHint, linkProblem, reference } from './model'
 import { AgentSelect, Status, TextField } from './Parts'
 
 type Args = Pick<WorkflowPanelProps, 'onOpenSession' | 'sessions'> & {
@@ -162,6 +162,8 @@ export function NodeDetail(props: Args) {
     </details>}
     {node.dependsOn.length > 0 && <section>
       <strong>上游交付</strong>
+      {sharedAgentInput(flow.definition.nodes, node) && <p className="wf-note">
+        共用上游 Agent 的输入。核对来源时请将共用结论视为同一份证据。</p>}
       {node.dependsOn.map(id => {
         const dep = flow.definition.nodes.find(n => n.id === id)!
         const status = flow.nodes.find(n => n.id === id)!

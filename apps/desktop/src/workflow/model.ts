@@ -1,6 +1,9 @@
 import { ACCOUNT_AGENT_FACTS } from '../agentAccountModel.ts'
 import type { Agent, Definition, Flow, NodeKind, NodeSpec, NotePick, Policy, Ref } from './contract.ts'
 
+export const routable = (agent: Agent) =>
+  ['codex', 'deepseek-harness', 'antigravity', 'minimax-code'].includes(agent)
+
 export const kinds: Record<NodeKind, string> = {
   human: '人工交付', approval: '人工审批', agent: 'Agent 任务', checkpoint: '本地快照',
 }
@@ -16,6 +19,33 @@ export const policyFields: Array<[Exclude<keyof Policy, 'delegation'>, string, n
   ['ttlMinutes', '运行时限（分钟）', 5, 10080],
   ['maxDepth', '依赖层数上限', 1, 16],
 ]
+// Walk through approval and checkpoint nodes too. A human step does not
+// turn a contributor's results into an independent source.
+function sources(nodes: NodeSpec[], node: NodeSpec, peer = false) {
+  const ids = new Set(node.dependsOn)
+  for (const id of ids) nodes.find(n => n.id === id)?.dependsOn.forEach(d => ids.add(d))
+  if (peer && node.blindPeer) ids.add(node.blindPeer)
+  return nodes.filter(n => ids.has(n.id) && n.kind === 'agent')
+}
+
+export function sharedAgentInput(nodes: NodeSpec[], node: NodeSpec) {
+  return !!(node.blindPeer || nodes.some(n => n.blindPeer === node.id)) && sources(nodes, node).length > 0
+}
+
+export function incompatible(nodes: NodeSpec[], node: NodeSpec): Agent[] {
+  const excluded = new Set<Agent>()
+  function include(n: NodeSpec) {
+    if (n.agent) excluded.add(n.agent)
+    if (n.fallback) excluded.add(n.fallback)
+  }
+  for (const reviewer of nodes.filter(n => n.role === 'auditor')) {
+    const input = sources(nodes, reviewer, true)
+    if (reviewer.id === node.id) input.forEach(include)
+    if (input.some(n => n.id === node.id)) include(reviewer)
+  }
+  return [...excluded]
+}
+
 export function validNotes(items: NotePick[] | undefined) {
   if (items === undefined) return true
   return Array.isArray(items) && items.length <= 8 && items.every(n =>
@@ -99,9 +129,9 @@ export function issue(def: Definition): string {
     if (!validNotes(node.projectNotes) || (node.kind !== 'agent' && node.projectNotes?.length))
       return prefix + '请为 Agent 重新选择至多 8 条不同的项目资料。'
     if (node.fallback && node.agent === node.fallback) return prefix + '备用 Agent 需与主选不同。'
+    if ([node.agent, node.fallback].some(agent => agent != null && !routable(agent)))
+      return prefix + '当前工作流不支持指定的主选或备用 Agent。'
     if (node.role === 'auditor') {
-      const upstream = new Set(node.dependsOn)
-      for (const id of upstream) def.nodes.find(n => n.id === id)?.dependsOn.forEach(dependency => upstream.add(dependency))
       if (node.blindPeer) {
         const peer = def.nodes.find(other => other.id === node.blindPeer)
         const readers = def.nodes.filter(n => n.dependsOn.includes(node.id) || n.dependsOn.includes(node.blindPeer!))
@@ -110,11 +140,12 @@ export function issue(def: Definition): string {
             ['goal','acceptance','context','links','dependsOn'].some(k =>
               JSON.stringify(node[k as keyof NodeSpec]) !== JSON.stringify(peer[k as keyof NodeSpec])))
           return prefix + '请保持复算两侧的输入一致，后续节点需同时依赖两份结果。'
-        upstream.add(peer.id)
       }
-      const participants = def.nodes.filter(n => upstream.has(n.id) && n.kind === 'agent')
+      const participants = sources(def.nodes, node, true)
       if (!participants.length) return prefix + '复核者需要待核验的 Agent 任务。'
-      if (node.agent && participants.some(n => n.agent === node.agent)) return prefix + '复核者不能使用上游任务的 Agent。'
+      const excluded = incompatible(def.nodes, node)
+      if ((node.agent && excluded.includes(node.agent)) || (node.fallback && excluded.includes(node.fallback)))
+        return prefix + '复核者不能使用上游或同伴的主选和备用 Agent，也不能将这些服务设为备用。'
     }
     const problem = linkProblem(node.links)
     if (problem) return prefix + problem

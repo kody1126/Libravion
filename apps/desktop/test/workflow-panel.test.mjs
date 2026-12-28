@@ -996,3 +996,64 @@ test('both peers need explicit review of common inputs for this preview and dest
   assert.equal(sent[0].reviewedInputs,preview.digest)
   assert.equal(sent[0].preview.sessionId,'replacement')
 })
+
+function commonInputGraph() {
+  const first = { ...single().definition.nodes[0], id:'left', agent:'codex', dependsOn:['source'] }
+  const source = { ...first, id:'source', agent:'deepseek-harness', dependsOn:[], title:'共用输入' }
+  const review = { ...first, id:'right', agent:'antigravity', role:'auditor', blindPeer:'left' }
+  const join = { ...first, id:'judge', kind:'approval', agent:null, dependsOn:['left','right'] }
+  return { ...single().definition, nodes:[source,first,review,join] }
+}
+
+test('D-04 rejects same-provider fallback roles and unsupported routes before saving', () => {
+  const d=commonInputGraph()
+  assert.equal(issue(d),'')
+  for(const [i,field,value] of [[2,'fallback','codex'], [2,'fallback','deepseek-harness'],[1,'fallback','antigravity'],
+    [0,'fallback','antigravity'],[2,'agent','codex'],[1,'agent','cursor'],[1,'fallback','grok-build']]) {
+    const test=structuredClone(d)
+    test.nodes[i][field]=value
+    assert.notEqual(issue(test),'', i+'/'+field+'/'+value)
+  }
+  d.nodes[2].fallback='minimax-code'
+  assert.equal(issue(d),'')
+  d.nodes[0].fallback='minimax-code'
+  assert.match(issue(d),/备用/)
+  delete d.nodes[0].fallback
+  d.nodes[2].agent=null
+  d.nodes[2].fallback='codex'
+  assert.match(issue(d),/备用/)
+  // A normal review has no peer but must exclude transitive participants.
+  delete d.nodes[2].blindPeer
+  d.nodes[2].dependsOn=['left']
+  d.nodes[2].fallback='deepseek-harness'
+  assert.match(issue(d),/备用/)
+})
+
+test('common agent evidence is marked as shared and the editor excludes either side as the other backup', async t => {
+  const d=commonInputGraph()
+  d.nodes[1].fallback='minimax-code'
+  let flow=fixture(d)
+  const ui=await mount(t,req=>{
+    if(req.op==='list') return [flow]
+    if(req.op==='read') return flow
+    if(req.op==='preview') return {...handoff,reviewInputs:true,sharedAgentInput:true}
+  },{sessions:[session]})
+  await ui.open()
+  await ui.click('编辑草稿')
+  const select = () => ui.all('select').find(n => textOf(n.parent).includes('备用 Agent（可选）'))
+  const blocked = () => select().findAllByType('option').filter(n=>n.props.disabled).map(n=>n.props.value)
+  assert.ok(blocked().includes('antigravity'))
+  await ui.click(/^3. 整理素材/)
+  assert.match(ui.text(),/不能将共同输入作为独立证据/)
+  for (const agent of ['minimax-code','codex','deepseek-harness']) assert.ok(blocked().includes(agent))
+  await ui.click('取消编辑')
+  flow=fixture(d,{state:'active',revision:2,controls:['pause','stop']})
+  Object.assign(flow.nodes[0],{state:'done',result:'共用事实'})
+  Object.assign(flow.nodes[1],{state:'waiting',allowed:['dispatch']})
+  await ui.click('刷新状态')
+  await ui.click(/^2. 整理素材/)
+  assert.match(ui.text(),/共用结论视为同一份证据/)
+  await ui.input(sessionSelect(ui),session.id)
+  await ui.click('预览交接内容')
+  assert.match(ui.text(),/共同结论不能算两份独立证据/)
+})

@@ -2,7 +2,7 @@
 //! transition. Callers hold a single transaction through admission/settlement.
 use super::{
     model::*,
-    validation::{links, text, validate},
+    validation::{links, structure, text},
 };
 use crate::Result;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -46,7 +46,7 @@ impl Flow {
             .optional()?.ok_or(STALE)?;
         let state: Status = serde_json::from_value(Value::String(state))?;
         let data: Snapshot = serde_json::from_str(&snapshot)?;
-        validate(&data.definition)?;
+        structure(&data.definition)?;
         if name != data.definition.name
             || data.definition.nodes.len() != data.nodes.len()
             || (state == Status::Draft) != data.expires_at.is_none()
@@ -61,7 +61,7 @@ impl Flow {
         {
             return Err(INVALID.into());
         }
-        super::routing::independent(&data.definition, &super::routing::history(db, id)?)?;
+        super::routing::recorded(&data.definition, &super::routing::history(db, id)?)?;
         let mut unsettled = 0;
         for (spec, node) in data.definition.nodes.iter().zip(&data.nodes) {
             if node.id != spec.id

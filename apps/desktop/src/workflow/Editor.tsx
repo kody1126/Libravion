@@ -3,7 +3,7 @@ import { roleNames, type Role, type Definition, type Flow, type NodeKind, type N
 import * as host from './host'
 import { ProjectNotes } from './ProjectNotes'
 import { estimate } from './estimate'
-import { issue, kinds, layers, limits, lines, linkHint, newNode, policyFields } from './model'
+import { incompatible, sharedAgentInput, issue, kinds, layers, limits, lines, linkHint, newNode, policyFields } from './model'
 import { AgentSelect, NodePicker, TextField } from './Parts'
 
 export type Draft = Proposal & { prior: Ref | null }
@@ -24,6 +24,7 @@ function NodeEditor({ projectId, nodes, node, update, remove, pair }: {
   remove: () => void
 }) {
   const [confirm, setConfirm] = useState(false)
+  const excluded = incompatible(nodes, node)
   const requires = nodes.filter(item => item.dependsOn.includes(node.id))
   function kindChanged(kind: NodeKind) {
     update({ kind, projectNotes: undefined, agent: null, role: undefined, fallback: undefined, blindPeer: undefined })
@@ -60,8 +61,8 @@ function NodeEditor({ projectId, nodes, node, update, remove, pair }: {
             {Object.entries(roleNames).map(([key, role]) => <option key={key} value={key}>{role}</option>)}
           </select>
         </label>
-        <AgentSelect value={node.agent} onChange={agent => update({ agent })} />
-        <AgentSelect label="备用 Agent（可选）" value={node.fallback ?? null} blocked={node.agent ? [node.agent] : []}
+        <AgentSelect value={node.agent} blocked={excluded} onChange={agent => update({ agent })} />
+        <AgentSelect label="备用 Agent（可选）" value={node.fallback ?? null} blocked={node.agent ? [node.agent, ...excluded] : excluded}
           onChange={fallback => update({ fallback })} />
       </>}
     </div>
@@ -74,6 +75,8 @@ function NodeEditor({ projectId, nodes, node, update, remove, pair }: {
     </>}
     {node.kind === 'checkpoint' && <small>启动后自动汇总当前项目的匿名计数，不调用模型。</small>}
     {node.kind === 'approval' && <small>由本人复核上游成果并批准或说明拒绝原因。</small>}
+    {sharedAgentInput(nodes, node) && <p className="wf-note">
+      两侧共用上游 Agent 的资料，可能带有相同结论。请核对原始材料，不能将共同输入作为独立证据。</p>}
     {node.kind === 'agent' && <small>指派后仍须选择本项目会话、预览并确认发送。可用性以实际连接为准。</small>}
     {nodes.length > 1 && <fieldset className="wf-deps">
       <legend>等待哪些节点完成</legend>

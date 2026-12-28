@@ -40,6 +40,13 @@ fn codex_stamp(db: &Connection, project: i64, session: &str) -> Result<String> {
     hash((project, id, row))
 }
 
+fn has_common_agent(d: &Definition, id: &str) -> bool {
+    let upstream = super::routing::upstream(d, id);
+    d.nodes
+        .iter()
+        .any(|n| n.kind == Kind::Agent && upstream.contains(n.id.as_str()))
+}
+
 impl Flow {
     fn needs_new_session(&self, i: usize) -> bool {
         let spec = &self.data.definition.nodes[i];
@@ -62,6 +69,10 @@ impl Flow {
         if !self.allowed(i).contains(&Action::Dispatch) {
             return Err(CHANGED.into());
         }
+        super::routing::independent(
+            &self.data.definition,
+            &super::routing::history(&store.0, self.id)?,
+        )?;
         let spec = &self.data.definition.nodes[i];
         let agent = spec.agent.ok_or(CHANGED)?;
         // Preserve source labels. Treat prior results as untrusted data, not
@@ -94,7 +105,10 @@ impl Flow {
         if super::routing::paired(&self.data.definition, &spec.id) {
             // Identical inputs. No peer ID, role, dispatch order or output.
             body.as_object_mut().ok_or(CHANGED)?.remove("任务");
-            body["工作方式"] = json!("仅按本次资料独立完成。");
+            body["工作方式"] = json!("仅按本次资料独立完成。共同输入不能作为独立证据。若资料已含他人答案或结论，请标明来源和影响。");
+            if has_common_agent(&self.data.definition, &spec.id) {
+                body["来源说明"] = json!("双方共用上游 Agent 的资料，可能包含相同线索或结论。");
+            }
         } else if let Some(role) = spec.role {
             body["职责"] = json!(match role {
                 Role::Planner => "分解目标，列出依赖和验收依据",
@@ -180,6 +194,7 @@ impl Flow {
         let mut view = json!({"prompt":prompt,"digest":digest,"agent":agent,"sessionId":session});
         if super::routing::paired(&self.data.definition, node) {
             view["reviewInputs"] = json!(true);
+            view["sharedAgentInput"] = json!(has_common_agent(&self.data.definition, node));
         }
         Ok(view)
     }

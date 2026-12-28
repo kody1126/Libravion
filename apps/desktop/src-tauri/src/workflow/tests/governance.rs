@@ -266,3 +266,128 @@ fn ordered_lists_use_explicit_dependencies_and_parallelism_is_only_a_draft() -> 
     assert_eq!(send(&st, json!({"op":"list"}), T)?, json!([]));
     Ok(())
 }
+
+fn shared_graph() -> Value {
+    let mut src = spec("source", "agent", &[]);
+    src["agent"] = json!("deepseek-harness");
+    let first = spec("left", "agent", &["source"]);
+    let mut peer = first.clone();
+    peer["id"] = json!("right");
+    peer["role"] = json!("auditor");
+    peer["blindPeer"] = json!("left");
+    peer["agent"] = json!("antigravity");
+    graph(vec![
+        src,
+        first,
+        peer,
+        spec("join", "approval", &["left", "right"]),
+    ])
+}
+
+#[test]
+fn d04_rejects_same_provider_backup_and_unsupported_routes_before_save() -> Result<()> {
+    let st = fixture()?;
+    let mut d = shared_graph();
+    assert!(save(&st, d.clone()).is_ok());
+    for (i, k, v) in [
+        (2, "fallback", "codex"),
+        (2, "fallback", "deepseek-harness"),
+        (1, "fallback", "antigravity"),
+        (0, "fallback", "antigravity"),
+        (2, "agent", "codex"),
+        (1, "agent", "cursor"),
+        (1, "fallback", "grok-build"),
+    ] {
+        let mut item = d.clone();
+        item["nodes"][i][k] = json!(v);
+        assert!(save(&st, item).is_err(), "{i}/{k}/{v}");
+    }
+    d["nodes"][2]["fallback"] = json!("minimax-code");
+    assert!(save(&st, d.clone()).is_ok());
+    d["nodes"][0]["fallback"] = json!("minimax-code");
+    assert!(save(&st, d.clone()).is_err());
+    d["nodes"][0]["fallback"] = Value::Null;
+    d["nodes"][2]["agent"] = Value::Null;
+    d["nodes"][2]["fallback"] = json!("codex");
+    assert!(save(&st, d.clone()).is_err());
+    d["nodes"][2]["blindPeer"] = Value::Null;
+    d["nodes"][2]["dependsOn"] = json!(["left"]);
+    d["nodes"][2]["fallback"] = json!("deepseek-harness");
+    assert!(save(&st, d).is_err());
+    Ok(())
+}
+
+#[test]
+fn invalid_legacy_backup_does_not_hide_approvals_stop_or_reconciliation() -> Result<()> {
+    let st = fixture()?;
+    let mut d = shared_graph();
+    d["policy"]["maxAgentTurns"] = json!(4);
+    let old = save(&st, d.clone())?;
+    let corrupt = |flow: &Value| -> Result<()> {
+        st.0.execute("UPDATE workflows SET snapshot=json_set(snapshot,'$.definition.nodes[2].fallback','codex') WHERE id=?",[flow["id"].as_i64().unwrap()])?;
+        Ok(())
+    };
+    corrupt(&old)?;
+    let prior = read(&st, &old)?;
+    assert_eq!(prior["definition"]["nodes"][2]["fallback"], "codex");
+    assert!(control(&st, &prior, "start").is_err());
+    let fixed = send(
+        &st,
+        json!({"op":"save","prior":key(&prior),"definition":d}),
+        T + 300,
+    )?;
+    let f = control(&st, &fixed, "start")?;
+    corrupt(&f)?;
+    assert!(read(&st, &f).is_ok());
+    let paused = control(&st, &f, "pause")?;
+    assert!(control(&st, &paused, "resume").is_err());
+    assert_eq!(control(&st, &paused, "stop")?["state"], "stopped");
+    // An attempt already sent by a previous version can still be settled.
+    d["nodes"][0]["agent"] = json!("codex");
+    d["nodes"][0]["id"] = json!("task");
+    d["nodes"][1]["dependsOn"] = json!(["task"]);
+    d["nodes"][2]["dependsOn"] = json!(["task"]);
+    let run = control(&st, &save(&st, d)?, "start")?;
+    let p = dispatch_first(&st, &run)?;
+    corrupt(&run)?;
+    inject(
+        &st,
+        1,
+        REQUEST,
+        p["prompt"].as_str().unwrap(),
+        Some("完成的资料核对"),
+    )?;
+    let mut f = Flow::load(&st.0, 1, run["id"].as_i64().unwrap())?;
+    f.settle(&st.0, None, 0, T + 300, false)?;
+    f.advance(&st.0)?;
+    f.save(&st.0, T + 300)?;
+    let done = read(&st, &run)?;
+    assert_eq!(done["nodes"][0]["state"], "done");
+    assert_eq!(done["usedAgentTurns"], 1);
+    assert!(preview(&st, &done, "left", "2").is_err());
+    assert!(control(&st, &done, "stop").is_ok());
+    Ok(())
+}
+
+#[test]
+fn common_agent_through_a_human_checkpoint_is_still_shared_input() -> Result<()> {
+    let st = fixture()?;
+    let mut d = shared_graph();
+    d["nodes"][0]["id"] = json!("task");
+    d["nodes"][0]["agent"] = json!("codex");
+    d["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(spec("source", "human", &["task"]));
+    let f = control(&st, &save(&st, d)?, "start")?;
+    let f = finish(&st, &f, Some("共同线索"))?;
+    let f = act(&st, &f, "source", "complete", "人工整理后的数据")?;
+    let p = preview(&st, &f, "left", "2")?;
+    assert_eq!(p["sharedAgentInput"], true);
+    let text = p["prompt"].as_str().unwrap();
+    assert!(text.contains("共同输入不能作为独立证据") && text.contains("双方共用上游 Agent"));
+    assert!(!text.contains("共同线索"));
+    let f = Flow::load(&st.0, 1, 1)?;
+    assert_eq!(text, f.message(&st, 2)?.1);
+    Ok(())
+}

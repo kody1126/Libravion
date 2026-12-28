@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Agent, DispatchPreview, Flow, NodeSpec, SendSelection, SessionChoice } from './contract'
 import { preview, problem } from './host'
-import { agentName, reference } from './model'
+import { agentName, reference, sharedAgentInput } from './model'
 
 type Props = {
   flow: Flow
@@ -43,7 +43,7 @@ function Review({ flow, node, session, send }: Pick<Props, 'flow' | 'node' | 'se
     try {
       setReviewed(false)
       const next = await preview(flow.projectId, reference(flow), node.id, session.id, session.agent, session.target)
-      if (!!next.reviewInputs !== paired) throw new Error('Mismatched source review')
+      if (!!next.reviewInputs !== paired || !!next.sharedAgentInput !== sharedAgentInput(flow.definition.nodes, node)) throw new Error('Mismatched source review')
       setResult(next)
     } catch (e) {
       setError(problem(e, '无法安全展示本次交接，请核对工作流和目标会话。'))
@@ -72,6 +72,7 @@ function Review({ flow, node, session, send }: Pick<Props, 'flow' | 'node' | 'se
     {session.target && <span>模型 · {session.target.model}{session.target.effort && ' · ' + session.target.effort}</span>}
     <pre className="wf-text" dir="auto">{result.prompt}</pre>
     <small>请在 5 分钟内确认。目标会话可能已有历史记录，本轮可能消耗账户额度。</small>
+    {result.sharedAgentInput && <p>该复算与另一方共用上游 Agent 的资料。共同结论不能算两份独立证据。</p>}
     {paired && <label className="wf-check">
       <input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} />
       我已核对共用资料、前置结果和外部文件，未发现另一方的答案。软件无法替我检查外部文件。

@@ -77,7 +77,7 @@ export type Proposal = { definition: Definition; reasons: string[] }
 export type Destination = { runtimeId: string; model: string; effort: string | null; catalogEpoch: number | null }
 export type WorkflowBinding = { projectId: number; flow: Ref; nodeId: string; digest: string; reviewedInputs?: string }
 export type SessionChoice = { id: string; agent: Agent; title: string; available: boolean; reason: string; target?: Destination }
-export type DispatchPreview = { reviewInputs?: boolean; prompt: string; digest: string; agent: Agent; sessionId: string; target?: Destination }
+export type DispatchPreview = { reviewInputs?: boolean; sharedAgentInput?: boolean; prompt: string; digest: string; agent: Agent; sessionId: string; target?: Destination }
 export type Command =
   | { op: 'list' }
   | { op: 'readNote'; item: NotePick }

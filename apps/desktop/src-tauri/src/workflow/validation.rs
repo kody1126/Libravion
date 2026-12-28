@@ -70,6 +70,11 @@ pub(super) fn links(values: &[String]) -> Ipc<()> {
 }
 
 pub(super) fn validate(def: &Definition) -> Ipc<()> {
+    structure(def)?;
+    super::routing::independent(def, &[])
+}
+
+pub(super) fn structure(def: &Definition) -> Ipc<()> {
     text(&def.name, 80, false)?;
     text(&def.goal, 2000, false)?;
     let policy = &def.policy;
@@ -120,7 +125,7 @@ pub(super) fn validate(def: &Definition) -> Ipc<()> {
             .collect();
         seen.extend(batch);
         if seen.len() == def.nodes.len() {
-            return super::routing::independent(def, &[]);
+            return Ok(());
         }
     }
     Err("存在缺失、循环依赖或依赖深度超过上限。".into())

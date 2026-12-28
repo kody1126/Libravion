@@ -140,7 +140,9 @@ export async function preview(projectId: number, flow: Ref, nodeId: string, sess
   const result = await ask<DispatchPreview>(projectId, { op: 'preview', flow, nodeId, sessionId, ...(target && { target }) })
   check(result && result.sessionId === sessionId && result.agent === agent &&
     text(result.digest) && /^[0-9a-f]{64}$/.test(result.digest) && text(result.prompt) && result.prompt.trim() &&
-    (result.reviewInputs === undefined || result.reviewInputs === true) && conversationText(result.prompt) === result.prompt)
+    (result.reviewInputs === undefined || result.reviewInputs === true) &&
+    (result.sharedAgentInput === undefined || (result.reviewInputs === true && typeof result.sharedAgentInput === 'boolean')) &&
+    conversationText(result.prompt) === result.prompt)
   return target ? { ...result, target } : result
 }
 

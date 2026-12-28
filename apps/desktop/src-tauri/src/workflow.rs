@@ -112,6 +112,9 @@ fn execute(
                 // Commit expiration even when it supersedes the requested transition.
                 f.save(&tx, now)?;
             } else {
+                if matches!(action, model::Control::Start | model::Control::Resume) {
+                    routing::independent(&f.data.definition, &routing::history(&tx, f.id)?)?;
+                }
                 if matches!(action, model::Control::Start) {
                     f.check_notes(store)?;
                 }

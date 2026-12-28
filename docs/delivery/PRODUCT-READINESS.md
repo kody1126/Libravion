@@ -11,6 +11,8 @@
 - [318 独立增量复验](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8135663700) 在 Linux 完成 96 项前端回归与 v13 SQL 层检查，提出 P1-04。工程 HOLD，日用 BLOCKED。
 - 320 · `809119f54be969c062ff0468ef1bc8d3052a5e39` 的 [CI](https://github.com/waynewayne893/Libravion/actions/runs/52203683668) 失败。[回执](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8136124209) 记录 Windows 451 通过、3 忽略，Mac 759 通过、12 失败、7 忽略。使用 `TMPDIR=/tmp` 复现 Darwin 临时根别名被禁止跟随符号链接的检查拒绝。仅修复合成测试的临时父目录，`8e94753cd80a4a3201e54f977e450eb845f16d4f` 同一条件下 14 项通过，包括拒绝路径别名的反测。未更改生产路径检查。
 - 322 · `0681658314d6dc57b0c92d75a299cfb44f1ae642`。[P1-04 固定回执](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8136483122) 待 Asuka 复验。[CI](https://github.com/waynewayne893/Libravion/actions/runs/52206446265) Windows 458 通过、3 忽略，Mac 托管运行器容量不足，作业取消。全局结果失败。本机原生专项 173 通过、前端相关 64 通过、桌面配置 3 通过。ARM64 DMG SHA-256 `0c11fb6db69094dd92d3511757586b17b89fd413d9d45cd184699f44cda680f3`。全新隔离根与 288、314 合成库升级通过。318 的第二次启动遇到 AppKit 菜单阻塞退出，正常关闭、核对完整性，`f721c4dd` 将合成启动设为隐藏，318 与 v11 升级重启复测通过。正式安装路径未执行。
+- [Asuka 对 322、324 的增量复验](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8136826092) 固定 `94a5d2a004a9047d3b6890368471726ca23f6976`，P1-04 源码方向 CONDITIONAL_PASS，工程 HOLD，待原生复核。独立 Linux 前端 68/68、桌面配置 3/3、合成 v13→v14 的保留、约束与回滚通过。接续卡未获真实异地验证。
+- [AGY 对 #56 的独立审计](https://github.com/waynewayne893/Libravion/blob/4f778605f4aea42c3cb950f01cdbb2c644c8c72c/research/agent-system/audit/Agent-System-Independent-Audit.md) 对应研究稿 `365b6fb7`。其 14 项发现属于研究包，其中 D-04 在 #55 也有独立复现。研究包接入 HOLD。未引入原型代码、第二个调度器或额外计费账本。未获准核查研究资料中的私人项目。
 - [#56 脱敏 Task Relay](https://github.com/waynewayne893/Libravion/blob/f79b1dc2ad4564d3fde26ad33ab6e1c3db74393c/research/agent-system/task-relay/SKILL.md) 已取得。对照 [工程反馈](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8133200501) 和 [Asuka 离线复核](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8133237471) 采用有限建议、同一输入独立复算、未知保留占用和人工接续原则。未安装 Skill，未合入研究分支或重跑其 Python 实验。来源仓库根未见独立再分发许可，使用原生自有实现。
 - 缺口 · 未取得完整 37 项审计和上一份 Complete Personal Product & Workflow Goal。公开材料未能确认 R2-A、R2-B 与完整 P0/P1/P2 的逐条映射。按 Human 指示以公开证据继续，保留未核对状态。不能将摘要、旧协议或同名工具当作原件。收到原件后先比对差异和复用许可。
 - 代码路径相对 `apps/desktop/src` 和 `apps/desktop/src-tauri/src`，JS 测试相对 `apps/desktop/test`。历史真实记录仅说明当时版本。Windows 以单 Agent 回归为限，保留 Job Object，未在 Windows GUI 运行本轮候选。
@@ -54,6 +56,7 @@
 | 创建、编辑、复用、任务依赖、人工审批和纠偏 | WorkflowPanel、workflow/engine、validation，workflow-panel 与 workflow::，318 | 离线验证，待独立审计。暂停只关闭新派发 |
 | 真实状态、证据和同项目跨 Agent 交接 | workflow/dispatch、receipt、provider_driver、native_preview/workflow_access。318 的 mac_b1_workflow_across_two_synthetic_transports | 合成 App Server → ACP 端到端，真实双 Provider 阻塞。须验证分配、工程执行、审批、停止和重启 |
 | 规划、角色、队列与路由可解释可复核 | workflow/planner、agent_adapter/registry、workflow/routing 与 workflow/estimate，v14 | 离线验证。草稿支持明确清单、分工与资源估算，按项目回执和当前会话建议。费用未知不作免费处理。未证明真实模型规划或可计费路由。 |
+| D-04 · 复核者与同伴、全部上游的主选及备用分离 | workflow/model、routing、ledger、dispatch，workflow-panel 与 workflow::tests::governance | 326 · 前端、Rust 保存同源备用分别复现 exit 1、101。新增规划校验与共用输入提示，待独立审计。既有在途请求仍可停止、核对与结算。 |
 | 有限委派、故障转移和紧急停止 | workflow/engine、workflow_attempts、workflow/interlock，v14 | 离线验证。人工接收一项建议、备用改派和整改均不增加预算。全局暂停关闭工作流派发，只对匹配的请求登记取消，UNKNOWN 阻止解除。未验证真实进程停止。 |
 | 上下文与记忆按来源、版本、项目控制 | project_context/node_inputs、workflow/dispatch、workflow/ProjectNotes，workflow::tests::project_notes 和 workflow-panel | 325 · 节点按版本选择全文或首句、变更撤回和合成双端投递离线验证。真实跨账户投递、跨设备记忆待验收，未引入 PowerContext 或未经核验的 Skill |
 | 任务领取、租约、证据交付与对账 | [任务接续卡与项目队列](TASK-RELAY.md)，workflow/relay、queue，workflow::tests::relay 与 workflow-panel | 324 · 三份独立合成库离线验证。待独立审计和真实异地接续，身份、唯一领取和外部副作用须人工核对，无常驻监听 |
@@ -73,7 +76,7 @@
 
 - 旧的 v13 工作流默认不允许接收追加任务。首次打开新版本前备份。新表记录全局暂停，并为项目接续卡保留独立记录和历史。未完成流程重启后不续发。勿把包含新字段的快照交给旧版。校验备份后，仅在另一独立目录由 Human 选择匹配旧版恢复。
 - 在工作流草稿中选取 Agent 节点，点“引用项目资料”再查找。每个节点至多 8 条，选首句或展开确认全文。24 KiB 资料预算计入 32 KiB 消息上限。只保存项目内版本和指纹，保存、启动、预览、登记和原生预检结束时核对。资料变更时保留旧流程和既有尝试，核清后复制草稿重新选择。已发送的内容不能从对方历史撤回。会话摘录保留原交接流程。Git 与 Markdown 是已保存的快照，重新校验目录绑定，不代表工作区现状。
-- 工作流普通复核会读前置结果。独立复算使用两个输入相同的节点、全新会话与不同 Provider，两个执行者都完成后才能汇合。草稿和实际派发均检查历史贡献者，拒绝重派造成的自我复核。这只约束应用内传递，无法证明外部资料来源、人员或模型真正独立。
+- 工作流普通复核会读前置结果。独立复算使用两个输入相同的节点、全新会话与不同 Provider，两个执行者都完成后才能汇合。草稿和实际派发均检查历史贡献者，拒绝重派造成的自我复核。复算前还须逐轮核对共用输入、前置材料、外部文件是否含有另一方答案，确认仅对当前预览有效。共用上游 Agent 的结论只算一份证据，即使中途经过人工节点。约束限于应用内传递，无法证明共享文件、外部工具、云端记忆及人员真正独立。
 - [#54 的键盘建议](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8132708184) 仅在 Kody 负责的工作流、终端和 Git 面板声明焦点顺序。采纳[终端措辞建议](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8131828649)，保持退出不明提示。未切换、合入或发布视觉候选。
 - 专项入口为 `workflow/tests/governance.rs`、`workflow/interlock.rs`、`test/workflow-panel.test.mjs`、`test/workflow-safety.test.mjs`。固定 SHA、日志摘要和重现命令随 [#49](https://github.com/waynewayne893/Libravion/issues/49) 增量更新。
 
