@@ -5,6 +5,7 @@
 // waits for a human, and what recently finished or was interrupted.
 // The footer keeps the honest "no server initially" statement.
 
+import { WorkflowSafety } from './workflow/Safety'
 import { Activity, Info, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { AGENT_BADGE_CODES, AGENT_DISPLAY_NAMES, type AgentId } from './agentCapability'
@@ -101,6 +102,7 @@ export function GlobalActivityDrawer({
       </div>
 
       <div className="alpha2-drawer-body">
+        <WorkflowSafety />
         <section>
           <h3 className="alpha2-drawer-label">运行中 · {running.length}</h3>
           {running.length === 0 && <p className="alpha2-drawer-empty">尚未观察到运行中的任务。</p>}

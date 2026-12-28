@@ -1,10 +1,10 @@
 import { invoke } from '@tauri-apps/api/core'
 import { conversationText } from '../conversationText.ts'
-import { agents, type Agent, type Command, type Destination, type Definition, type DispatchPreview, type Flow,
+import { agents, roleNames, type Agent, type Command, type Destination, type Definition, type DispatchPreview, type Flow,
   type Proposal, type Ref, type Summary } from './contract.ts'
 import { kinds, layers, limits, policyFields } from './model.ts'
 
-export type Mutation = Extract<Command, { op: 'control' | 'node' }>
+export type Mutation = Extract<Command, { op: 'control' | 'node' | 'delegate' }>
 
 const ask = <T>(projectId: number, request: Command) => invoke<T>('workflow_request', { projectId, request })
 const int = (n: number) => Number.isSafeInteger(n) && n >= 0
@@ -27,11 +27,13 @@ function checkDefinition(def: Definition) {
   check(def && text(def.name) && text(def.goal) && def.policy &&
     policyFields.every(([key]) => int(def.policy[key])) && Array.isArray(def.nodes) &&
     def.nodes.length && def.nodes.length <= limits.nodes)
+  check(def.policy.delegation === undefined || typeof def.policy.delegation === 'boolean')
   for (const node of def.nodes) {
     check(node && text(node.id) && /^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(node.id) &&
       Object.hasOwn(kinds, node.kind) && agent(node.agent) && texts(node.dependsOn) &&
       text(node.title) && text(node.goal) && text(node.context) && text(node.acceptance) &&
-      int(node.priority) && texts(node.links))
+      int(node.priority) && texts(node.links) && (node.role == null || Object.hasOwn(roleNames, node.role)) &&
+      (node.fallback == null || agent(node.fallback)) && (node.blindPeer == null || text(node.blindPeer)))
   }
   check(layers(def.nodes))
 }
@@ -51,6 +53,19 @@ function checked(flow: Flow, projectId: number, id?: number): Flow {
       text(node.detail) && int(node.attempt) && text(node.result) && texts(node.evidence) &&
       (node.requestId === null || text(node.requestId)) && (node.sessionId === null || text(node.sessionId)) &&
       texts(node.allowed))
+    if (node.routes !== undefined) {
+      check(Array.isArray(node.routes) && node.routes.length <= agents.length &&
+        new Set(node.routes.map(r => r.agent)).size === node.routes.length)
+      for (const r of node.routes) check(r && agents.includes(r.agent) && ['acp','app-server'].includes(r.protocol) &&
+        [r.active, r.unknown, r.replies, r.failures].every(int) && r.replies + r.failures <= 32 &&
+        (r.meanMs === null || int(r.meanMs)) && typeof r.preferred === 'boolean' && (r.blocked === null || text(r.blocked)))
+    }
+    if (node.rework !== undefined) check(Array.isArray(node.rework) && node.rework.every(r => text(r.source) &&
+      texts(r.affected) && r.affected.includes(r.source) && r.affected.includes(node.id)))
+    if (node.proposals !== undefined) check(Array.isArray(node.proposals) && node.proposals.every(p =>
+      text(p.before) && /^[0-9a-f]{64}$/.test(p.digest) && p.child?.kind === 'agent' && p.child.agent === null &&
+      p.child.role === 'executor' && p.child.dependsOn.length === 1 && p.child.dependsOn[0] === node.id &&
+      [p.child.title, p.child.goal, p.child.acceptance].every(text)))
   }
   for (const event of flow.events) {
     check(event && int(event.seq) && int(event.time) && text(event.label) && int(event.attempt) &&
@@ -89,7 +104,7 @@ export async function save(projectId: number, prior: Ref | null, definition: Def
 
 export async function change(projectId: number, request: Mutation) {
   const result = await ask<Flow | null>(projectId, request)
-  if (request.action === 'delete') {
+  if (request.op === 'control' && request.action === 'delete') {
     check(result === null)
     return null
   }

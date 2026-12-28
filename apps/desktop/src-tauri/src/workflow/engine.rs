@@ -91,7 +91,7 @@ impl Flow {
             _ => vec![],
         }
     }
-    fn can_spend(&self) -> bool {
+    pub(super) fn can_spend(&self) -> bool {
         let outstanding = self
             .data
             .definition
@@ -133,7 +133,10 @@ impl Flow {
         {
             return vec![];
         }
-        let mut actions = vec![Correct];
+        let mut actions = vec![];
+        if !super::routing::paired(&self.data.definition, &spec.id) {
+            actions.push(Correct);
+        }
         if spec.kind == Kind::Agent {
             actions.push(Assign)
         }
@@ -142,6 +145,12 @@ impl Flow {
             && (spec.kind != Kind::Agent || self.can_spend())
         {
             actions.push(Retry);
+        }
+        if node.state == State::Failed
+            && spec.kind == Kind::Approval
+            && !self.rework_options(index).is_empty()
+        {
+            actions.push(Rework);
         }
         if self.state == Status::Active && node.state == State::Waiting {
             match spec.kind {
@@ -298,7 +307,7 @@ impl Flow {
                 self.halt("停止派发，运行中任务请到关联会话取消并核对");
                 return Ok(());
             }
-            Dispatch | Reconcile => return Err(DENIED.into()),
+            Dispatch | Reconcile | Rework => return Err(DENIED.into()),
         };
         self.record(Some(i), message);
         Ok(())

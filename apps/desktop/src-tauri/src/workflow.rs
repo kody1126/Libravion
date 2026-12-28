@@ -1,11 +1,14 @@
 //! Project-scoped workflows. Only an explicit send through provider_driver
 //! may consume a one-use preview. No timer or restore path sends messages.
 mod dispatch;
+mod editing;
 mod engine;
+pub(crate) mod interlock;
 mod ledger;
 mod model;
 mod planner;
 mod receipt;
+mod routing;
 #[cfg(test)]
 pub(crate) mod tests;
 mod validation;
@@ -75,6 +78,9 @@ fn execute(
             Value::Null
         }
         Control { flow, action } => {
+            if matches!(action, model::Control::Start | model::Control::Resume) {
+                interlock::open(&tx)?;
+            }
             let mut f = Flow::current(&tx, project, flow, now)?;
             f.expire(now);
             if !f.changes.is_empty() {
@@ -108,9 +114,34 @@ fn execute(
                 }
                 f.settle(&tx, host, i, now, false)?;
             } else if f.changes.is_empty() {
-                f.act(i, action, text, evidence, agent)?;
+                if action == Action::Assign {
+                    f.assign(&tx, i, agent.ok_or(ledger::STALE)?, &text, &evidence)?;
+                } else if action == Action::Rework {
+                    if agent.is_some() || !evidence.is_empty() {
+                        return Err(ledger::STALE.into());
+                    }
+                    f.rework(i, &text)?;
+                } else {
+                    f.act(i, action, text, evidence, agent)?;
+                }
             }
             f.advance(&tx)?;
+            f.save(&tx, now)?;
+            f.view(&tx)?
+        }
+        Delegate {
+            flow,
+            parent,
+            before,
+            digest,
+        } => {
+            interlock::open(&tx)?;
+            let mut f = Flow::current(&tx, project, flow, now)?;
+            f.expire(now);
+            if f.changes.is_empty() {
+                f.delegate(&tx, &parent, &before, &digest)?;
+                f.advance(&tx)?;
+            }
             f.save(&tx, now)?;
             f.view(&tx)?
         }

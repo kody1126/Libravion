@@ -13,12 +13,39 @@ fn task(id: &str, title: &str, kind: Kind, goal: &str, acceptance: &str, parents
         title: title.into(),
         kind,
         agent: None,
+        role: None,
+        fallback: None,
+        blind_peer: None,
         depends_on: parents.iter().map(|s| s.to_string()).collect(),
         goal: goal.into(),
         context: String::new(),
         acceptance: acceptance.into(),
         priority: 5,
         links: vec![],
+    }
+}
+
+// Split only explicit, bounded lists. Normal punctuation in a single
+// instruction is not a safe boundary between independently delegated jobs.
+fn step(line: &str) -> Option<&str> {
+    let line = line.trim();
+    let after_number = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    let item = if line != after_number {
+        after_number
+            .strip_prefix(['.', ')', '、'])
+            .filter(|value| !value.starts_with(|c: char| c.is_ascii_digit()))
+    } else {
+        line.strip_prefix("- ").or_else(|| line.strip_prefix("* "))
+    }?;
+    (!item.trim().is_empty()).then_some(item.trim())
+}
+
+fn steps(goal: &str) -> Vec<&str> {
+    let parts: Vec<_> = goal.lines().filter_map(step).collect();
+    if (2..=6).contains(&parts.len()) {
+        parts
+    } else {
+        vec![]
     }
 }
 
@@ -52,7 +79,25 @@ pub(super) fn propose(goal: String) -> Result<Value> {
         "发布", "删除", "付款", "支付", "账号", "登录", "推送", "凭据", "账户", "deploy", "push",
         "delete", "release",
     ]);
-    let complex = engineering
+    let listed = steps(&goal);
+    let parallel = !listed.is_empty()
+        && has(&["分别并行", "并行处理", "并行完成", "in parallel"])
+        && !has(&[
+            "不要并行",
+            "禁止并行",
+            "不并行",
+            "不得并行",
+            "不可并行",
+            "不要同时",
+            "顺序",
+            "依次",
+            "sequential",
+            "not in parallel",
+        ])
+        && !engineering
+        && !risky;
+    let complex = !listed.is_empty()
+        || engineering
         || risky
         || goal.chars().count() > 200
         || has(&[
@@ -116,7 +161,52 @@ pub(super) fn propose(goal: String) -> Result<Value> {
         criterion,
         &parents,
     );
-    nodes.push(work);
+    let mut results = vec![];
+    if listed.is_empty() {
+        nodes.push(work);
+        results.push("execute".to_string());
+    } else {
+        let common = goal
+            .lines()
+            .filter(|line| step(line).is_none())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let base = parents.into_iter().map(str::to_owned).collect::<Vec<_>>();
+        for (index, step) in listed.iter().enumerate() {
+            let id = format!("work-{}", index + 1);
+            let mut item = task(
+                &id,
+                &format!(
+                    "{} · {}",
+                    index + 1,
+                    step.chars().take(50).collect::<String>()
+                ),
+                Kind::Agent,
+                step,
+                criterion,
+                &[],
+            );
+            item.depends_on = base.clone();
+            item.context = common.clone();
+            item.role = Some(Role::Executor);
+            if !parallel && index > 0 {
+                item.depends_on.push(results[index - 1].clone());
+            }
+            nodes.push(item);
+            results.push(id);
+        }
+        reasons.push(
+            if parallel {
+                "按明示的并行清单分支。请先核对资料范围和共享资源冲突。"
+            } else {
+                "按清单顺序规划，避免未授权并行或同时改动同一资源。前一项结果会交给下一项。"
+            }
+            .into(),
+        );
+    }
+    let mut inputs: Vec<_> = results.iter().map(String::as_str).collect();
     if complex {
         nodes.push(task(
             "review",
@@ -124,21 +214,26 @@ pub(super) fn propose(goal: String) -> Result<Value> {
             Kind::Human,
             "请由独立复核人核验实际证据，注明身份、发现和整改结果。不可把执行者自测当作独立验收。",
             "记录复核依据、问题和剩余风险。",
-            &["execute"],
+            &inputs,
         ));
+        inputs.push("review");
         nodes.push(task(
             "accept",
             "最终验收",
             Kind::Approval,
             "根据目标和复核记录决定是否接受结果。",
             criterion,
-            &["execute", "review"],
+            &inputs,
         ));
         reasons.push("多步骤或工程目标保留明确范围、独立复核和人工验收。".into());
     } else {
         reasons.push("目标较短且未识别高风险操作，只建议一项直接执行任务。".into())
     }
-    reasons.push(format!("共 {} 个节点，预计至少一轮 Agent 请求，实际费用和耗时未知。请手动指定 Agent，发送前再次核对。",nodes.len()));
+    reasons.push(format!(
+        "共 {} 个节点，至少 {} 轮 Agent 请求，费用和耗时未知。请手动指定 Agent，发送前再次核对。",
+        nodes.len(),
+        results.len()
+    ));
     let def = Definition {
         name: goal
             .trim()
@@ -151,11 +246,12 @@ pub(super) fn propose(goal: String) -> Result<Value> {
         goal,
         nodes,
         policy: Policy {
-            parallel: 1,
-            max_agent_turns: 1,
+            parallel: if parallel { 2 } else { 1 },
+            max_agent_turns: results.len() as u8,
             max_retries: 0,
             ttl_minutes: 120,
-            max_depth: 8,
+            max_depth: if results.len() > 4 { 12 } else { 8 },
+            delegation: false,
         },
     };
     validate(&def)?;

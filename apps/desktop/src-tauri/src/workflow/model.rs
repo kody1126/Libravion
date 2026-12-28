@@ -63,11 +63,22 @@ pub(crate) enum Action {
     Approve,
     Reject,
     Retry,
+    Rework,
     Assign,
     Correct,
     Dispatch,
     Reconcile,
     Stop,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Role {
+    Planner,
+    Coordinator,
+    Executor,
+    Auditor,
+    Integrator,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -77,6 +88,12 @@ pub(super) struct Spec {
     pub title: String,
     pub kind: Kind,
     pub agent: Option<Provider>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<Provider>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blind_peer: Option<String>,
     pub depends_on: Vec<String>,
     pub goal: String,
     pub context: String,
@@ -93,6 +110,8 @@ pub(super) struct Policy {
     pub max_retries: u8,
     pub ttl_minutes: u32,
     pub max_depth: u8,
+    #[serde(default)]
+    pub delegation: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -209,6 +228,12 @@ pub(crate) enum Command {
         text: String,
         evidence: Vec<String>,
         agent: Option<Provider>,
+    },
+    Delegate {
+        flow: Ref,
+        parent: String,
+        before: String,
+        digest: String,
     },
     Preview {
         flow: Ref,

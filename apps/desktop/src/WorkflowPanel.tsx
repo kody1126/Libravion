@@ -72,16 +72,16 @@ function Library({ projectId, visible, navigate }: {
         value={goal} disabled={planning} onChange={setGoal}
         hint="按本地规则拆分目标，不调用模型。可先调整节点和预算，再保存草稿。" />
       <div className="lr-toolbar">
-        <button type="button" className="wf-primary" disabled={planning || !goal.trim() || lengthOf(goal) > limits.goal}
+        <button tabIndex={0} type="button" className="wf-primary" disabled={planning || !goal.trim() || lengthOf(goal) > limits.goal}
           onClick={plan}>{planning ? '正在规划…' : '生成建议计划'}</button>
-        <button type="button" disabled={planning} onClick={() => create()}>手动新建</button>
+        <button tabIndex={0} type="button" disabled={planning} onClick={() => create()}>手动新建</button>
       </div>
       {planError && <p className="wf-error" role="alert">{planError}</p>}
     </div>
     <details>
       <summary>从模板创建 · {templates.length}</summary>
       <div className="wf-templates">
-        {templates.map(template => <button className="lr-card" type="button" key={template.name} disabled={planning}
+        {templates.map(template => <button tabIndex={0} className="lr-card" type="button" key={template.name} disabled={planning}
           onClick={() => create(template)}>
           <strong>{template.name} · {template.nodes.length} 个节点</strong>
           <small>{layers(template.nodes)?.map(group => group.map(node => node.title).join('、')).join(' → ')}</small>
@@ -90,14 +90,14 @@ function Library({ projectId, visible, navigate }: {
     </details>
     <div className="wf-line">
       <strong>本项目的工作流{rows && ' · ' + rows.length}</strong>
-      <button type="button" disabled={loading || planning} onClick={() => setVersion(value => value + 1)}>刷新列表</button>
+      <button tabIndex={0} type="button" disabled={loading || planning} onClick={() => setVersion(value => value + 1)}>刷新列表</button>
     </div>
     {error && <p className="wf-error" role="alert">{error}{rows && ' 当前显示上次读取的记录。'}</p>}
     {loading && <small role="status">正在读取工作流…</small>}
     {rows?.length === 0 && !error && !loading &&
       <p className="lr-empty">还没有保存的工作流。可以先试用「通用交付」，由你提交成果并验收。</p>}
     <div>
-      {rows?.map(row => <button className="lr-row" key={row.id} type="button" disabled={planning}
+      {rows?.map(row => <button tabIndex={0} className="lr-row" key={row.id} type="button" disabled={planning}
         onClick={() => navigate({ view: 'run', id: row.id })}>
         <span className="wf-field">
           <strong>{row.name}</strong>
@@ -115,7 +115,7 @@ function ProjectWorkflows(props: WorkflowPanelProps) {
   const id = useId()
   const home = () => setPage({ view: 'list' })
   return <section className="alpha2-card workflow-panel" aria-label="项目工作流">
-    <button type="button" className="wf-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+    <button tabIndex={0} type="button" className="wf-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
       <Workflow aria-hidden="true" />
       <strong>工作流</strong>
       <small>{page.view === 'edit' ? '草稿编辑' : page.view === 'run' ? '运行详情' : '规划任务、交接与验收'}</small>

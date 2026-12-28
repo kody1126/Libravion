@@ -123,15 +123,44 @@ fn receipt(inner: &Inner, target: Target<'_>) -> crate::Result<Receipt> {
 }
 
 impl Host {
+    pub(crate) fn request_workflow_stop(
+        &self,
+        provider: Provider,
+        session: &str,
+        request: &str,
+    ) -> bool {
+        let Ok(agent) = provider.acp() else {
+            return false;
+        };
+        let Ok(mut slot) = self.active.lock() else {
+            return false;
+        };
+        let Some(current) = slot.as_mut() else {
+            return false;
+        };
+        if current.agent != agent.key()
+            || current.id != session
+            || current.request != request
+            || current.cancel
+        {
+            return false;
+        }
+        current.cancel = true;
+        true
+    }
     pub(crate) fn workflow_stamp(
         &self,
         project: i64,
         agent: Provider,
         id: &str,
         target: &crate::workflow::Destination,
+        fresh: bool,
     ) -> crate::Result<String> {
         let inner = self.inner.try_lock().map_err(|_| UNAVAILABLE)?;
         let row = session(&inner, project, agent, id).ok_or(UNAVAILABLE)?;
+        if fresh && !row.turns.is_empty() {
+            return Err("复核或独立复算须使用本项目中全新的会话。".into());
+        }
         if target.catalog_epoch.is_some()
             || row.model.as_deref() != Some(target.model.as_str())
             || row.effort != target.effort

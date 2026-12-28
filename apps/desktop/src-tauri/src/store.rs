@@ -7,7 +7,7 @@ use std::path::Path;
 /// Highest `PRAGMA user_version` this build can open. The updater manifest
 /// records the same number; rollback is allowed only when the target release
 /// declares it can open the database that is currently on disk.
-pub const WORKSPACE_SCHEMA_VERSION: u32 = 13;
+pub const WORKSPACE_SCHEMA_VERSION: u32 = 14;
 const WORKSPACE_SCHEMA_VERSION_I64: i64 = WORKSPACE_SCHEMA_VERSION as i64;
 
 pub struct Store(pub(crate) Connection);
@@ -16,10 +16,14 @@ pub struct Store(pub(crate) Connection);
 /// tests. Keep the exact table sets together as the production schema grows.
 #[cfg(test)]
 pub(crate) fn prior_fixture(db: &Connection, version: u32) -> Result<()> {
-    assert!((8..=12).contains(&version));
+    assert!((8..=13).contains(&version));
     let tx = db.unchecked_transaction()?;
-    tx.execute_batch("DROP TABLE workflow_previews; DROP TABLE workflow_attempts;
-        DROP TABLE workflow_events; DROP TABLE workflows; DROP TABLE human_terminal_runs;")?;
+    tx.execute_batch("DROP TABLE workflow_relay_history; DROP TABLE workflow_relay;
+        DROP TABLE workflow_interlock; DROP INDEX workflow_recent_attempts;")?;
+    if version < 13 {
+        tx.execute_batch("DROP TABLE workflow_previews; DROP TABLE workflow_attempts;
+            DROP TABLE workflow_events; DROP TABLE workflows; DROP TABLE human_terminal_runs;")?;
+    }
     if version < 12 {
         tx.execute_batch("DROP TABLE local_cli_bindings; DROP TABLE project_local_resources;")?;
     }
@@ -208,6 +212,9 @@ impl Store {
         if version < 13 {
             db.execute_batch(include_str!("human_terminal_v13.sql"))?;
             db.execute_batch(include_str!("workflow_v13.sql"))?;
+        }
+        if version < 14 {
+            db.execute_batch(include_str!("workflow_v14.sql"))?;
         }
         crate::project_context::initialize(&db)?;
         crate::continuity::startup(&db)?;

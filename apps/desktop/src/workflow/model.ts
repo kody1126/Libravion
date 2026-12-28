@@ -9,7 +9,7 @@ export const agentName = (id: Agent | null) =>
 export const executor = (node: NodeSpec) => node.kind === 'agent' ? agentName(node.agent) : kinds[node.kind]
 export const reference = ({ id, revision }: Flow): Ref => ({ id, revision })
 
-export const policyFields: Array<[keyof Policy, string, number, number]> = [
+export const policyFields: Array<[Exclude<keyof Policy, 'delegation'>, string, number, number]> = [
   ['maxAgentTurns', 'Agent 总轮次', 0, 32],
   ['parallel', 'Agent 并发上限', 1, 4],
   ['maxRetries', '每个节点可重试', 0, 3],
@@ -81,6 +81,25 @@ export function issue(def: Definition): string {
     if (lengthOf(node.context) > limits.context) return prefix + '上下文最多 4000 字。'
     if (!node.acceptance.trim() || lengthOf(node.acceptance) > limits.acceptance) return prefix + '请填写验收标准，最多 1000 字。'
     if (!Number.isInteger(node.priority) || node.priority < 0 || node.priority > 9) return prefix + '优先级应为 0 到 9 的整数。'
+    if (node.kind !== 'agent' && (node.role || node.fallback || node.blindPeer)) return prefix + '请先清除 Agent 的角色设置。'
+    if (node.fallback && node.agent === node.fallback) return prefix + '备用 Agent 需与主选不同。'
+    if (node.role === 'auditor') {
+      const upstream = new Set(node.dependsOn)
+      for (const id of upstream) def.nodes.find(n => n.id === id)?.dependsOn.forEach(dependency => upstream.add(dependency))
+      if (node.blindPeer) {
+        const peer = def.nodes.find(other => other.id === node.blindPeer)
+        const readers = def.nodes.filter(n => n.dependsOn.includes(node.id) || n.dependsOn.includes(node.blindPeer!))
+        if (!peer || peer.kind !== 'agent' || (peer.role && peer.role !== 'executor') ||
+            !readers.length || readers.some(n => !n.dependsOn.includes(node.id) || !n.dependsOn.includes(peer.id)) ||
+            ['goal','acceptance','context','links','dependsOn'].some(k =>
+              JSON.stringify(node[k as keyof NodeSpec]) !== JSON.stringify(peer[k as keyof NodeSpec])))
+          return prefix + '请保持复算两侧的输入一致，后续节点需同时依赖两份结果。'
+        upstream.add(peer.id)
+      }
+      const participants = def.nodes.filter(n => upstream.has(n.id) && n.kind === 'agent')
+      if (!participants.length) return prefix + '复核者需要待核验的 Agent 任务。'
+      if (node.agent && participants.some(n => n.agent === node.agent)) return prefix + '复核者不能使用上游任务的 Agent。'
+    }
     const problem = linkProblem(node.links)
     if (problem) return prefix + problem
   }

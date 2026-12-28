@@ -639,3 +639,75 @@ test('correcting an active human node preserves the unsaved delivery and evidenc
   assert.equal(ui.all('textarea').find(node => node.props['aria-label'] === '交付结果').props.value, '尚未提交的交付')
   assert.equal(ui.all('textarea').find(node => node.props['aria-label'] === '交付证据（可选）').props.value, commit)
 })
+
+test('independent recomputation clones inputs, keeps two distinct assignments and joins both outputs', async t => {
+  let saved
+  const ui = await mount(t, request => {
+    if (request.op === 'list') return []
+    if (request.op === 'save') return (saved = fixture(request.definition))
+    if (request.op === 'read') return saved
+  })
+  await ui.click(/^工作流/)
+  await ui.click(/^研究核查 · 4/)
+  await ui.click(/^2. 整理支持材料/)
+  await ui.click('添加独立复算分支')
+  assert.match(ui.text(), /使用相同资料/)
+  await ui.click('保存草稿')
+  const [question, first, , join, sibling] = saved.definition.nodes
+  assert.deepEqual(sibling.dependsOn, [question.id])
+  assert.equal(sibling.blindPeer,first.id)
+  assert.equal(sibling.goal,first.goal)
+  assert.equal(sibling.role,'auditor')
+  assert.deepEqual(join.dependsOn,[first.id,'oppose',sibling.id])
+  const { estimate } = await import('../src/workflow/estimate.ts')
+  const min = estimate(saved.definition)
+  assert.equal(min.minimum,2)
+  assert.equal(min.unassigned,3)
+  assert.equal(min.manual,2)
+  assert.equal(min.retries,0)
+  const invalid=structuredClone(saved.definition)
+  invalid.nodes[1].agent=invalid.nodes[4].agent='codex'
+  assert.match(issue(invalid), /不能使用上游/)
+  invalid.nodes[4].agent='antigravity'
+  invalid.nodes[4].context='different input'
+  assert.match(issue(invalid), /复算/)
+})
+
+test('recommendations exclude unknown load, wait for a ready session and require an explicit assignment', async t => {
+  const base = { protocol:'acp',active:0,unknown:0,failures:1,replies:3,meanMs:100,blocked:null,preferred:false }
+  const flow = single({routes: [
+    {...base, agent:'codex',unknown:1,protocol:'app-server'},
+    {...base, agent:'deepseek-harness',blocked:'不能复核'},
+    {...base, agent:'antigravity'},
+  ]})
+  const ui = await mount(t, request => {
+    if (request.op === 'list') return [flow]
+    if (request.op === 'read') return flow
+    if (request.action === 'assign') return {...flow, revision:4}
+    assert.fail('the suggestion cannot dispatch')
+  }, {sessions:['codex','deepseek-harness','antigravity'].map(agent=>({...session,agent,
+    target:{model:'offline',effort:null,runtimeId:'fixture',catalogEpoch:null}}))})
+  await ui.open()
+  assert.match(ui.text(),/候选建议 · Antigravity/)
+  const buttons = ui.all('button').filter(b => textOf(b)==='填入选择')
+  assert.equal(buttons[1].props.disabled,true)
+  await act(async()=>buttons[2].props.onClick())
+  assert.equal(ui.calls.length,2)
+  await ui.click('确认改派')
+  assert.equal(ui.calls.at(-1).request.action,'assign')
+  assert.equal(ui.calls.at(-1).request.agent,'antigravity')
+})
+
+test('rework asks for confirmation and submits only the selected ancestor against the current revision', async t => {
+  const flow=fixture(templates[0],{state:'failed',controls:['stop']})
+  Object.assign(flow.nodes[0],{state:'done',result:'first'})
+  Object.assign(flow.nodes[1],{state:'failed',allowed:['rework'],rework:[{source:'prepare',affected:['prepare','review']}]})
+  const ui=await mount(t,req=>req.op==='list'?[flow]:flow)
+  await ui.click(/^工作流/)
+  await ui.click(/^通用交付#9/)
+  await ui.click('退回整改')
+  assert.equal(ui.calls.length,2)
+  await ui.click('确认退回并暂停')
+  assert.deepEqual(ui.calls.at(-1).request, {op:'node',flow:{id:9,revision:1},nodeId:'review',
+    action:'rework',text:'prepare',agent:null,evidence:[]})
+})

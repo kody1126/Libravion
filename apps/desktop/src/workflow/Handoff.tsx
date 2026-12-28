@@ -58,7 +58,7 @@ function Review({ flow, node, session, send }: Pick<Props, 'flow' | 'node' | 'se
   }
 
   if (!result) return <>
-    <button type="button" disabled={busy} onClick={inspect}>{busy ? '正在读取…' : '预览交接内容'}</button>
+    <button tabIndex={0} type="button" disabled={busy} onClick={inspect}>{busy ? '正在读取…' : '预览交接内容'}</button>
     {error && <p role="alert" className="wf-error">{error}</p>}
   </>
   return <div className="wf-note wf-stack">
@@ -71,8 +71,8 @@ function Review({ flow, node, session, send }: Pick<Props, 'flow' | 'node' | 'se
       我已核对目标会话、上下文和上游交付，授权发送这一轮
     </label>
     <div className="lr-toolbar">
-      <button type="button" onClick={() => { setConfirmed(false); setResult(null) }}>取消交接</button>
-      <button type="button" className="wf-primary" disabled={!confirmed} onClick={confirm}>确认发送一轮</button>
+      <button tabIndex={0} type="button" onClick={() => { setConfirmed(false); setResult(null) }}>取消交接</button>
+      <button tabIndex={0} type="button" className="wf-primary" disabled={!confirmed} onClick={confirm}>确认发送一轮</button>
     </div>
   </div>
 }
@@ -105,6 +105,6 @@ export function Handoff({ flow, node, sessions, send, disabled }: Props) {
     {target?.available && !disabled && !exhausted
       ? <Review key={JSON.stringify([flow.revision, node.id, target.agent, target.id, target.title, target.target])}
           flow={flow} node={node} session={target} send={send} />
-      : <button type="button" disabled>预览交接内容</button>}
+      : <button tabIndex={0} type="button" disabled>预览交接内容</button>}
   </div>
 }

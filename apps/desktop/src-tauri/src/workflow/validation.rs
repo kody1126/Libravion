@@ -90,7 +90,8 @@ pub(super) fn validate(def: &Definition) -> Ipc<()> {
         {
             return Err("节点编号须以英文字母开头、互不重复且不超过 40 位。".into());
         }
-        if n.kind != Kind::Agent && n.agent.is_some()
+        if n.kind != Kind::Agent && (n.agent.is_some() || n.role.is_some() || n.fallback.is_some())
+            || n.fallback.is_some() && n.fallback == n.agent
             || n.priority > 9
             || n.depends_on.len() >= def.nodes.len()
             || n.depends_on.iter().collect::<HashSet<_>>().len() != n.depends_on.len()
@@ -115,7 +116,7 @@ pub(super) fn validate(def: &Definition) -> Ipc<()> {
             .collect();
         seen.extend(batch);
         if seen.len() == def.nodes.len() {
-            return Ok(());
+            return super::routing::independent(def, &[]);
         }
     }
     Err("存在缺失、循环依赖或依赖深度超过上限。".into())

@@ -31,6 +31,21 @@ impl Control {
             _ => Err("轮次不匹配、已结束或已申请取消".into()),
         }
     }
+    // The caller obtained both identifiers from an unsettled, unique
+    // workflow reservation. Never cancel by provider or process ID alone.
+    pub(crate) fn request_workflow_stop(&self, session: &str, request: &str) -> bool {
+        let Ok(mut slot) = self.0.lock() else {
+            return false;
+        };
+        let Some((binding, flag)) = slot.as_mut() else {
+            return false;
+        };
+        if binding.session_id.to_string() != session || binding.request_id != request || *flag {
+            return false;
+        }
+        *flag = true;
+        true
+    }
     pub fn requested(&self) -> Result<bool> {
         Ok(self
             .0

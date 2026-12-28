@@ -736,3 +736,94 @@ fn v12_upgrade_preserves_choices_quarantines_pending_and_recovers_after_injected
     }
     Ok(())
 }
+
+#[test]
+fn global_pause_is_durable_explicit_and_revokes_every_project_preview() -> Result<()> {
+    use super::interlock::{apply, Request::*};
+    let st = fixture()?;
+    let a = start(&st, vec![spec("task", "agent", &[])])?;
+    let p = preview(&st, &a, "task", "1")?;
+    let d = save(&st, graph(vec![spec("draft", "human", &[])]))?;
+    let mut other = Flow::draft(
+        2,
+        serde_json::from_value(graph(vec![spec("second", "human", &[])]))?,
+    )?;
+    other.save(&st.0, T)?;
+    other.control(model::Control::Start, T)?;
+    other.save(&st.0, T)?;
+    let (gate, cancel) = apply(&st.0, Halt { revision: 0 }, T + 300)?;
+    assert!(cancel.is_empty());
+    assert_eq!(gate["closed"], true);
+    assert_eq!(gate["active"], 0);
+    assert_eq!(gate["outstanding"], 0);
+    assert!(Flow::load(&st.0, 2, other.id)?.state == model::Status::Paused);
+    assert!(control(&st, &d, "start").is_err());
+    let paused = read(&st, &a)?;
+    assert_eq!(paused["state"], "paused");
+    assert!(control(&st, &paused, "resume").is_err());
+    assert!(apply(&st.0, Release { revision: 1 }, T + 300).is_err());
+    assert!(apply(&st.0, Release { revision: 2 }, T).is_err());
+    receipt::startup(&st.0, T + 300)?;
+    assert!(interlock::open(&st.0).is_err());
+    assert_eq!(
+        apply(&st.0, Release { revision: 2 }, T + 300)?.0["closed"],
+        false
+    );
+    assert_eq!(read(&st, &a)?["state"], "paused");
+    assert!(reserve(&st, &binding(&a, "task", &p)?, &p, "1", REQUEST, T + 300).is_err());
+    assert!(control(&st, &paused, "resume").is_ok());
+    assert_eq!(
+        st.0.query_row("SELECT count(*) FROM workflow_previews", [], |r| r
+            .get::<_, i64>(0))?,
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn emergency_stop_before_attach_does_not_claim_cancellation_or_resume_unknown() -> Result<()> {
+    use super::interlock::{apply, Request::*};
+    let st = fixture()?;
+    let a = start(&st, vec![spec("task", "agent", &[])])?;
+    let p = dispatch_first(&st, &a)?;
+    let (result, targets) = apply(&st.0, Halt { revision: 1 }, T + 300)?;
+    assert_eq!(result["outstanding"], 1);
+    assert_eq!(targets.len(), 1);
+    assert!(apply(&st.0, Release { revision: 2 }, T + 300).is_err());
+    assert!(attach_codex(
+        &st.0,
+        1,
+        1,
+        Some(REQUEST),
+        p["prompt"].as_str().unwrap(),
+        T + 300
+    )
+    .is_err());
+    assert_eq!(read(&st, &a)?["nodes"][0]["state"], "running");
+    receipt::startup(&st.0, T + 300)?;
+    assert_eq!(read(&st, &a)?["nodes"][0]["state"], "failed");
+    assert_eq!(
+        apply(&st.0, Release { revision: 2 }, T + 300)?.0["outstanding"],
+        0
+    );
+    assert_eq!(read(&st, &a)?["usedAgentTurns"], 1);
+    Ok(())
+}
+
+#[test]
+fn invalid_snapshot_cannot_defeat_the_workspace_stop() -> Result<()> {
+    use super::interlock::{apply, Request::*};
+    let st = fixture()?;
+    let f = start(&st, vec![spec("a", "human", &[])])?;
+    st.0.execute(
+        "UPDATE workflows SET snapshot='{}' WHERE id=?",
+        [f["id"].as_i64()],
+    )?;
+    let (result, _) = apply(&st.0, Halt { revision: 1 }, T + 300)?;
+    assert_eq!(result["closed"], true);
+    assert_eq!(result["active"], 1);
+    assert!(apply(&st.0, Release { revision: 2 }, T + 300).is_err());
+    Ok(())
+}
+
+mod governance;

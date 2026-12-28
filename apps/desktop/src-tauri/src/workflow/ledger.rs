@@ -61,6 +61,7 @@ impl Flow {
         {
             return Err(INVALID.into());
         }
+        super::routing::independent(&data.definition, &super::routing::history(db, id)?)?;
         let mut unsettled = 0;
         for (spec, node) in data.definition.nodes.iter().zip(&data.nodes) {
             if node.id != spec.id
@@ -171,6 +172,12 @@ impl Flow {
         let mut out = serde_json::to_value(&self.data)?;
         let fields = out.as_object_mut().ok_or(INVALID)?;
         fields.remove("stopRequested");
+        let closed = super::interlock::open(db).is_err();
+        fields.insert("suspended".into(), json!(closed));
+        let mut controls = self.controls();
+        if closed {
+            controls.retain(|c| !matches!(c, Control::Start | Control::Resume));
+        }
         fields.extend([
             ("id".into(), json!(self.id)),
             ("revision".into(), json!(self.revision)),
@@ -178,15 +185,30 @@ impl Flow {
             ("updatedAt".into(), json!(self.updated)),
             ("projectId".into(), json!(self.project)),
             ("name".into(), json!(self.data.definition.name)),
-            ("controls".into(), json!(self.controls())),
+            ("controls".into(), json!(controls)),
         ]);
+        let history = super::routing::history(db, self.id)?;
+        let catalog = super::routing::catalog(db, self.project)?;
         for (i, n) in out["nodes"]
             .as_array_mut()
             .ok_or(INVALID)?
             .iter_mut()
             .enumerate()
         {
-            n["allowed"] = json!(self.allowed(i));
+            let mut allowed = self.allowed(i);
+            if closed {
+                allowed.retain(|a| !matches!(a, Action::Dispatch));
+            }
+            if allowed.contains(&Action::Assign) {
+                n["routes"] = json!(self.candidates(i, &history, &catalog));
+            }
+            if allowed.contains(&Action::Rework) {
+                n["rework"] = json!(self.rework_options(i));
+            }
+            if !closed && self.may_propose(i) {
+                n["proposals"] = json!(self.proposals(i));
+            }
+            n["allowed"] = json!(allowed);
         }
         out["events"] = events(db, self.id, None)?;
         Ok(out)
@@ -236,6 +258,7 @@ pub(crate) fn attach_codex(
     if !prompt.trim().starts_with(super::HEADER) {
         return Ok(());
     }
+    super::interlock::open(db)?;
     let affected=db.execute(
         "UPDATE workflow_attempts SET turn_id=?1 WHERE agent='codex' AND session=?2 AND request=?3 AND proof=?4
          AND outcome='running' AND turn_id IS NULL AND started<=?5 AND EXISTS(

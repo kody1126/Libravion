@@ -105,7 +105,7 @@ def check_store(root, round_number):
                     "local answer<system-reminder>private marker</system-reminder>")
         if row != [expected] or conn.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise RuntimeError("Unexpected ledger after native UI run")
-        if conn.execute("PRAGMA user_version").fetchone() != (13,):
+        if conn.execute("PRAGMA user_version").fetchone() != (14,):
             raise RuntimeError("Workspace schema not migrated")
         if round_number > 1:
             revisions = conn.execute("""

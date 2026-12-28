@@ -1,0 +1,268 @@
+use super::*;
+
+fn assign(st: &Store, flow: &Value, node: &str, agent: &str) -> Result<Value> {
+    send(
+        st,
+        json!({"op":"node","action":"assign","nodeId":node,"flow":key(flow),"agent":agent,"text":"","evidence":[]}),
+        T + 300,
+    )
+}
+
+fn finish(st: &Store, flow: &Value, answer: Option<&str>) -> Result<Value> {
+    let p = dispatch_first(st, flow)?;
+    if answer.is_some() {
+        inject(st, 1, REQUEST, p["prompt"].as_str().unwrap(), answer)?;
+    }
+    let mut f = Flow::load(&st.0, 1, flow["id"].as_i64().unwrap())?;
+    f.settle(&st.0, None, 0, T + 300, answer.is_none())?;
+    f.advance(&st.0)?;
+    f.save(&st.0, T + 300)?;
+    f.view(&st.0)
+}
+
+#[test]
+fn audit_role_rejects_both_current_and_historical_contributors() -> Result<()> {
+    let st = fixture()?;
+    let mut review = spec("audit", "agent", &["report"]);
+    review["role"] = json!("auditor");
+    let mut first = spec("task", "agent", &[]);
+    first["fallback"] = json!("deepseek-harness");
+    let mut d = graph(vec![first, spec("report", "human", &["task"]), review]);
+    assert!(save(&st, d.clone()).is_err());
+    d["nodes"][2]["agent"] = Value::Null;
+    let f = control(&st, &save(&st, d)?, "start")?;
+    let f = finish(&st, &f, None)?;
+    let choice = &f["nodes"][0]["routes"][0];
+    assert_eq!(choice["agent"], "deepseek-harness");
+    assert_eq!(choice["preferred"], true);
+    let f = assign(&st, &f, "task", "deepseek-harness")?;
+    assert_eq!(f["usedAgentTurns"], 1);
+    assert_eq!(f["state"], "failed");
+    assert!(f["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["label"].as_str().unwrap().contains("启用备用")));
+    assert!(assign(&st, &f, "audit", "codex").is_err());
+    assert!(assign(&st, &f, "audit", "deepseek-harness").is_err());
+    let f = assign(&st, &f, "audit", "antigravity")?;
+    assert!(assign(&st, &f, "task", "antigravity").is_err());
+    assert!(assign(&st, &f, "audit", "cursor").is_err());
+    assert_eq!(read(&st, &f)?["usedAgentTurns"], 1);
+    Ok(())
+}
+
+#[test]
+fn paired_computation_requires_equal_sources_and_never_discloses_the_peer() -> Result<()> {
+    let st = fixture()?;
+    let first = spec("task", "agent", &[]);
+    let mut independent = first.clone();
+    independent["id"] = json!("blind");
+    independent["agent"] = json!("antigravity");
+    independent["role"] = json!("auditor");
+    independent["blindPeer"] = json!("task");
+    let d = graph(vec![
+        first,
+        independent,
+        spec("judge", "approval", &["task", "blind"]),
+    ]);
+    for (i, k, v) in [
+        (1, "dependsOn", json!(["task"])),
+        (0, "context", json!("risk")),
+        (1, "agent", json!("codex")),
+        (2, "dependsOn", json!(["task"])),
+        (1, "blindPeer", json!("blind")),
+        (0, "role", json!("coordinator")),
+        (1, "links", json!([])),
+    ] {
+        let mut bad = d.clone();
+        bad["nodes"][i][k] = v;
+        assert!(save(&st, bad).is_err(), "{k}");
+    }
+    let f = control(&st, &save(&st, d.clone())?, "start")?;
+    assert!(act(&st, &f, "task", "correct", "leak").is_err());
+    let first = preview(&st, &f, "task", "1")?;
+    let f = finish(&st, &f, Some("private answer of first participant"))?;
+    assert!(act(&st, &f, "judge", "approve", "").is_err());
+    let next = Flow::load(&st.0, 1, 1)?;
+    let (_, blind) = next.message(1)?;
+    assert_eq!(first["prompt"], blind);
+    assert!(!blind.contains("private answer") && !blind.contains("antigravity"));
+    assert_eq!(f["nodes"][2]["state"], "blocked");
+    let mut d = d;
+    d["nodes"][0]["agent"] = json!("antigravity");
+    d["nodes"][1]["agent"] = json!("codex");
+    let r = control(&st, &save(&st, d)?, "start")?;
+    assert!(preview(&st, &r, "blind", "1").is_err());
+    assert!(preview(&st, &r, "blind", "2").is_ok());
+    Ok(())
+}
+
+#[test]
+fn rework_invalidates_downstream_approvals_without_releasing_turns_or_resending() -> Result<()> {
+    for budget in [1, 2] {
+        let st = fixture()?;
+        let mut d = graph(vec![
+            spec("task", "agent", &[]),
+            spec("review", "human", &["task"]),
+            spec("sign", "approval", &["review"]),
+            spec("judge", "approval", &["sign"]),
+        ]);
+        d["policy"]["maxAgentTurns"] = json!(budget);
+        let f = control(&st, &save(&st, d)?, "start")?;
+        let f = finish(&st, &f, Some("old version"))?;
+        let f = act(&st, &f, "review", "complete", "Reviewed")?;
+        let f = act(&st, &f, "sign", "approve", "Old approval")?;
+        let f = act(&st, &f, "judge", "reject", "Correct deliverable")?;
+        if budget == 1 {
+            assert!(act(&st, &f, "judge", "rework", "task").is_err());
+            continue;
+        }
+        let r = act(&st, &f, "judge", "rework", "task")?;
+        assert_eq!(r["state"], "paused");
+        assert_eq!(r["usedAgentTurns"], 1);
+        assert!(r["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|n| n["result"] == "" && n["attempt"] == 1 && n["requestId"].is_null()));
+        assert!(r["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["result"] == "Old approval"));
+        let r = control(&st, &r, "resume")?;
+        assert_eq!(r["nodes"][3]["state"], "blocked");
+        let p = preview(&st, &r, "task", "2")?;
+        assert!(reserve(&st, &binding(&r, "task", &p)?, &p, "2", REQUEST, T + 300).is_err());
+        reserve(&st, &binding(&r, "task", &p)?, &p, "2", OTHER, T + 300)?;
+        assert_eq!(read(&st, &r)?["usedAgentTurns"], 2);
+    }
+    Ok(())
+}
+
+#[test]
+fn planner_proposals_are_local_bounded_and_need_current_human_approval() -> Result<()> {
+    let answer = r#"{"task":{"title":"交叉核查","goal":"查证结果","acceptance":"给出记录"}}"#;
+    for (enabled, budget, depth, text, allow) in [
+        (false, 2, 3, answer, false),
+        (true, 1, 3, answer, false),
+        (true, 2, 2, answer, false),
+        (
+            true,
+            2,
+            3,
+            r#"{"task":{"goal":"a","title":"t","acceptance":"ok","agent":"codex"}}"#,
+            false,
+        ),
+        (true, 2, 3, answer, true),
+    ] {
+        let st = fixture()?;
+        let mut d = graph(vec![
+            spec("task", "agent", &[]),
+            spec("review", "approval", &["task"]),
+        ]);
+        d["policy"]["maxAgentTurns"] = json!(budget);
+        d["policy"]["maxDepth"] = json!(depth);
+        d["policy"]["delegation"] = json!(enabled);
+        d["nodes"][0]["role"] = json!("planner");
+        let f = control(&st, &save(&st, d)?, "start")?;
+        let f = finish(&st, &f, Some(text))?;
+        let claim = &f["nodes"][0]["proposals"][0];
+        let cmd = |digest: &Value| json!({"op":"delegate","flow":key(&f),"parent":"task","before":"review","digest":digest});
+        assert!(send(&st, cmd(&json!("forged")), T + 300).is_err());
+        if !allow {
+            assert!(claim.is_null());
+            continue;
+        }
+        let req = cmd(&claim["digest"]);
+        let r = send(&st, req.clone(), T + 300)?;
+        assert_eq!(r["nodes"][1]["state"], "blocked");
+        assert_eq!(r["definition"]["nodes"][2]["agent"], Value::Null);
+        assert_eq!(r["definition"]["nodes"][2]["role"], "executor");
+        assert_eq!(r["definition"]["policy"]["maxAgentTurns"], budget);
+        assert_eq!(r["usedAgentTurns"], 1);
+        assert_eq!(r["nodes"][0]["proposals"], json!([]));
+        assert!(send(&st, req, T + 300).is_err());
+        assert!(act(&st, &r, "review", "approve", "").is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn v13_upgrade_preserves_legacy_run_pauses_and_rolls_back_on_invalid_tables() -> Result<()> {
+    use std::fs;
+    let root = crate::app_data::fixture_dir("workflow-v13");
+    let path = root.join("workspace.sqlite3");
+    {
+        let st = Store::open(&path)?;
+        st.0.execute_batch("INSERT INTO projects VALUES(1,'fixture'); UPDATE selection SET project=1,session=NULL WHERE id=1;")?;
+        let mut f = Flow::draft(
+            1,
+            serde_json::from_value(graph(vec![spec("input", "human", &[])]))?,
+        )?;
+        f.control(model::Control::Start, now_ms()?)?;
+        f.advance(&st.0)?;
+        f.save(&st.0, now_ms()?)?;
+        crate::store::prior_fixture(&st.0, 13)?;
+        st.0.execute_batch("UPDATE workflows SET snapshot=json_remove(snapshot,'$.definition.policy.delegation');
+            CREATE TABLE workflow_relay_history(evidence TEXT); INSERT INTO workflow_relay_history VALUES('preserve');")?;
+    }
+    assert!(Store::open(&path).is_err());
+    {
+        let db = Connection::open(&path)?;
+        assert!(!db.table_exists(None, "workflow_interlock")?);
+        assert_eq!(
+            db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
+            13
+        );
+        assert_eq!(
+            db.query_row("SELECT evidence FROM workflow_relay_history", [], |r| {
+                r.get::<_, String>(0)
+            })?,
+            "preserve"
+        );
+        db.execute_batch("DROP TABLE workflow_relay_history")?;
+    }
+    for _ in 0..2 {
+        let st = Store::open(&path)?;
+        let f = Flow::load(&st.0, 1, 1)?;
+        assert_eq!(f.revision, 2);
+        assert_eq!(f.state, Status::Paused);
+        assert!(!f.data.definition.policy.delegation);
+        assert!(interlock::open(&st.0).is_ok());
+    }
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn ordered_lists_use_explicit_dependencies_and_parallelism_is_only_a_draft() -> Result<()> {
+    let st = fixture()?;
+    for (prefix, parallel) in [
+        ("研究，分别并行", true),
+        ("禁止并行处理", false),
+        ("并行处理，修复代码", false),
+        ("并行处理，登录", false),
+    ] {
+        let goal = format!("{prefix}\n1. 汇总材料\n2) 查找反例\n3、来源核对");
+        let plan = send(&st, json!({"op":"propose","goal":goal}), T)?;
+        let def: Definition = serde_json::from_value(plan["definition"].clone())?;
+        let workers = def
+            .nodes
+            .iter()
+            .filter(|s| s.kind == model::Kind::Agent)
+            .collect::<Vec<_>>();
+        assert_eq!(workers.len(), 3);
+        assert_eq!(def.policy.parallel, if parallel { 2 } else { 1 });
+        assert_eq!(def.policy.max_agent_turns, 3);
+        assert!(!def.policy.delegation);
+        assert_eq!(workers[1].depends_on.contains(&workers[0].id), !parallel);
+        assert_eq!(workers[2].context, prefix);
+        assert_eq!(workers[2].goal, "来源核对");
+        assert!(workers.iter().all(|n| n.agent.is_none()));
+        assert_eq!(def.nodes.last().unwrap().depends_on.len(), 4);
+    }
+    assert_eq!(send(&st, json!({"op":"list"}), T)?, json!([]));
+    Ok(())
+}

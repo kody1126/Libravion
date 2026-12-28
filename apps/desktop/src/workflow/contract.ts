@@ -1,6 +1,12 @@
 // Versioned workflow boundary. The host, never the editor, owns observed state.
 export const agents = ['codex', 'deepseek-harness', 'antigravity', 'minimax-code', 'cursor', 'grok-build'] as const
 export type Agent = typeof agents[number]
+export const roleNames = { planner: '规划者', coordinator: '协调者', executor: '执行者', auditor: '复核者', integrator: '整合者' } as const
+export type Role = keyof typeof roleNames
+export type Route = {
+  agent: Agent; protocol: string; replies: number; failures: number; active: number; unknown: number
+  preferred: boolean; meanMs: number | null; blocked: string | null
+}
 export type NodeKind = 'human' | 'approval' | 'agent' | 'checkpoint'
 export type NodeState = 'pending' | 'running' | 'waiting' | 'done' | 'failed' | 'blocked' | 'unknown' | 'stopped'
 export type RunState = 'draft' | 'active' | 'paused' | 'stopping' | 'stopped' | 'done' | 'failed' | 'unknown'
@@ -9,6 +15,9 @@ export type NodeSpec = {
   title: string
   kind: NodeKind
   agent: Agent | null // agent only, null means ask for assignment
+  role?: Role | undefined
+  fallback?: Agent | null | undefined
+  blindPeer?: string | undefined
   dependsOn: string[]
   goal: string
   context: string // human reviewed, node-local
@@ -22,9 +31,10 @@ export type Policy = {
   maxRetries: number // per node 0..3
   ttlMinutes: number // 5..10080
   maxDepth: number // 1..16
+  delegation?: boolean
 }
 export type Definition = { name: string; goal: string; nodes: NodeSpec[]; policy: Policy }
-export type Action = 'complete' | 'approve' | 'reject' | 'retry' | 'assign' | 'correct' | 'dispatch' | 'reconcile' | 'stop'
+export type Action = 'complete' | 'approve' | 'reject' | 'retry' | 'rework' | 'assign' | 'correct' | 'dispatch' | 'reconcile' | 'stop'
 export type NodeRun = {
   id: string
   state: NodeState
@@ -35,6 +45,9 @@ export type NodeRun = {
   sessionId: string | null
   requestId: string | null
   allowed: Action[]
+  routes?: Route[]
+  rework?: Array<{ source: string; affected: string[] }>
+  proposals?: Array<{ before: string; digest: string; child: NodeSpec }>
 }
 export type WorkflowEvent = {
   seq: number; time: number; nodeId: string | null; label: string; state: NodeState | RunState
@@ -48,6 +61,7 @@ export type Flow = Summary & {
   nodes: NodeRun[]
   events: WorkflowEvent[]
   usedAgentTurns: number
+  suspended?: boolean
   expiresAt: number | null
   controls: Array<'start' | 'pause' | 'resume' | 'stop' | 'delete'>
 }
@@ -64,6 +78,7 @@ export type Command =
   | { op: 'save'; prior: Ref | null; definition: Definition }
   | { op: 'control'; flow: Ref; action: 'start' | 'pause' | 'resume' | 'stop' | 'delete' }
   | { op: 'node'; flow: Ref; nodeId: string; action: Exclude<Action,'dispatch'>; text: string; evidence: string[]; agent: Agent | null }
+  | { op: 'delegate'; flow: Ref; parent: string; before: string; digest: string }
   | { op: 'preview'; flow: Ref; nodeId: string; sessionId: string; target?: Destination }
 export type SendSelection = {
   flow: Ref; nodeId: string; preview: DispatchPreview

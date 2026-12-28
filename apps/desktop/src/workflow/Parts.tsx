@@ -24,15 +24,19 @@ export function Stamp({ time }: { time: number }) {
   return Number.isFinite(date.getTime()) ? <time dateTime={date.toISOString()}>{localDate.format(date)}</time> : '时间未知'
 }
 
-export function AgentSelect({ value, onChange, disabled = false }: {
+export function AgentSelect({ value, onChange, disabled = false, label = '执行 Agent', blocked = [] }: {
+  label?: string
+  blocked?: Agent[]
   value: Agent | null
   onChange: (agent: Agent | null) => void
   disabled?: boolean
 }) {
-  return <label>执行 Agent
+  return <label>{label}
     <select value={value ?? ''} disabled={disabled} onChange={e => onChange((e.target.value || null) as Agent | null)}>
       <option value="">待指派</option>
-      {agents.map(id => <option key={id} value={id}>{agentName(id)}</option>)}
+      {agents.map(id => <option key={id} value={id} disabled={id === 'cursor' || id === 'grok-build' || blocked.includes(id)}>
+        {agentName(id)}{id === 'cursor' || id === 'grok-build' ? '（暂不可用）' : blocked.includes(id) ? '（不可选）' : ''}
+      </option>)}
     </select>
   </label>
 }
@@ -73,7 +77,7 @@ export function NodePicker({ nodes, runs, selected, choose }: PickerProps) {
       {group.map(node => {
         const run = runs?.find(item => item.id === node.id)
         const index = nodes.indexOf(node) + 1
-        return <button type="button" key={node.id} className="lr-row" aria-pressed={selected === node.id}
+        return <button tabIndex={0} type="button" key={node.id} className="lr-row" aria-pressed={selected === node.id}
           onClick={() => choose(node.id)}>
           <span className="wf-field">
             <strong>{index}. {node.title.trim() || '未命名节点'}</strong>

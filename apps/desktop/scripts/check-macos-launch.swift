@@ -15,7 +15,7 @@ func require(_ condition: Bool, _ message: String) {
 
 let args = CommandLine.arguments
 require(args.count == 4 || (args.count == 5 && args[3] == "migration"),
-        "Expected app-path, commit and scratch, migration [Build-288-or-314-path] or first-install")
+        "Expected app-path, commit and scratch, migration [Build-288-314-or-318-path] or first-install")
 let installed = args[3] == "first-install"
 let migration = args[3] == "migration"
 require(installed || migration || args[3] == "scratch", "Unknown profile")
@@ -44,16 +44,17 @@ var priorSchema = 11
 if let prior {
     // Only archived, independently pinned local artifacts may seed the scratch root.
     let v12 = Bundle(url: prior)?.infoDictionary?["LibravionSourceCommit"] as? String == "809783f15af5045ecc999fb765ffebc02f9c2617"
-    priorSchema = v12 ? 12 : 11
-    try verifyBundle(prior, commit: v12 ? "809783f15af5045ecc999fb765ffebc02f9c2617"
+    let v13 = Bundle(url: prior)?.infoDictionary?["LibravionSourceCommit"] as? String == "1f0def67a4bcb18a814612e4665c9c057e0e041d"
+    priorSchema = v13 ? 13 : v12 ? 12 : 11
+    try verifyBundle(prior, commit: v13 ? "1f0def67a4bcb18a814612e4665c9c057e0e041d" : v12 ? "809783f15af5045ecc999fb765ffebc02f9c2617"
                                        : "b536fcddececc6b2851413a70b8c8aeaad7766b1")
     let file = prior.appendingPathComponent("Contents/MacOS/Libravion")
     let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
     let sha = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-    let expected = v12 ? "6f0271674b6bfa4a386106ff47abbb69f83f96992d2e4d953e30489fbd50a363"
+    let expected = v13 ? "f728f2861b2a9e52ee856ddb21b14ab86d49ca27a176423cfb730dc45eb8f635" : v12 ? "6f0271674b6bfa4a386106ff47abbb69f83f96992d2e4d953e30489fbd50a363"
                        : "26b313c32118256b754fcec951d0f6b1e5ac0e9abc63ae15c53d4a59b520eb9f"
     require(prior.path != candidate.path && sha == expected, "Unexpected prior build")
-    print("prior=\(v12 ? 314 : 288) source_and_executable_pinned=true")
+    print("prior=\(v13 ? 318 : v12 ? 314 : 288) source_and_executable_pinned=true")
 }
 
 let scratch = URL(fileURLWithPath: "/private/tmp/libravion-launch-\(UUID().uuidString)")
@@ -80,7 +81,7 @@ func fileID(_ url: URL) throws -> UInt64 {
 }
 
 // Only touch a scratch root this process has just created. Use the archived
-// build when supplied, otherwise reconstruct v11 from an empty v13 schema.
+// build when supplied, otherwise reconstruct v11 from an empty v14 schema.
 // No existing profile, authorization or personal database is ever imported.
 func ownsFixture(_ path: URL) -> Bool {
     // Foundation may shorten /private/tmp to /tmp even when the path has no links.
@@ -117,7 +118,7 @@ func sql(_ path: URL, _ statement: String, writable: Bool = false) throws -> Str
 
 func verifyMigration(pass: Int) throws {
     if pass == 1 {
-        let extraCount = prior == nil || priorSchema == 12 ? """
+        let extraCount = prior == nil || priorSchema >= 12 ? """
             + (SELECT count(*) FROM project_local_resources) + (SELECT count(*) FROM local_cli_bindings)
             """ : ""
         let empty = try sql(database, """
@@ -127,6 +128,10 @@ func verifyMigration(pass: Int) throws {
             """)
         require(empty == "0\n", "Migration requires an empty scratch workspace")
         let reconstruct = prior == nil ? """
+            DROP TABLE workflow_relay_history;
+            DROP TABLE workflow_relay;
+            DROP TABLE workflow_interlock;
+            DROP INDEX workflow_recent_attempts;
             DROP TABLE workflow_previews;
             DROP TABLE workflow_attempts;
             DROP TABLE workflow_events;
@@ -136,8 +141,11 @@ func verifyMigration(pass: Int) throws {
             DROP TABLE project_local_resources;
             PRAGMA user_version=11;
             """ : ""
-        let v12Resource = priorSchema == 12 ? """
+        let v12Resource = priorSchema >= 12 ? """
             INSERT INTO project_local_resources VALUES(1,lower(hex(zeroblob(32))),lower(hex(zeroblob(32))),'');
+            """ : ""
+        let v13Run = priorSchema == 13 ? """
+            INSERT INTO workflows VALUES(1,1,1,'Review',1,'active','{"definition":{"name":"Review","goal":"Review","nodes":[{"id":"review","title":"Review","kind":"human","agent":null,"dependsOn":[],"goal":"Check","context":"","acceptance":"Record","priority":3,"links":[]}],"policy":{"parallel":1,"maxAgentTurns":0,"maxRetries":1,"ttlMinutes":5,"maxDepth":1}},"nodes":[{"id":"review","state":"waiting","detail":"Review","attempt":0,"result":"","evidence":[],"sessionId":null,"requestId":null}],"usedAgentTurns":0,"expiresAt":4102444800000,"stopRequested":false}');
             """ : ""
         let seeded = try sql(database, """
             PRAGMA foreign_keys=ON;
@@ -145,6 +153,7 @@ func verifyMigration(pass: Int) throws {
             \(reconstruct)
             INSERT INTO projects VALUES(1,'Cedar');
             \(v12Resource)
+            \(v13Run)
             INSERT INTO project_context_revisions VALUES
               (1,'11111111111111111111111111111111',1,'decision','保留','{"kind":"manual"}',10,0),
               (1,'11111111111111111111111111111111',2,'decision','接续','{"kind":"edited"}',11,0);
@@ -187,7 +196,7 @@ func verifyMigration(pass: Int) throws {
     let live = try sql(database, query)
     let suffix = "1|1\noffline|completed|1\n2\n"
     require(old == "ok\n\(priorSchema)\nCedar|兰花|问题|回答\npending|pending|未确认\n" + suffix, "Backup data mismatch")
-    require(live == "ok\n13\nCedar|兰花|问题|回答\npending|unknown|未确认\n" + suffix, "Migrated data mismatch")
+    require(live == "ok\n14\nCedar|兰花|问题|回答\npending|unknown|未确认\n" + suffix, "Migrated data mismatch")
     if pass == 2 && priorSchema == 11 {
         _ = try sql(database, """
             PRAGMA foreign_keys=ON;
@@ -207,16 +216,29 @@ func verifyMigration(pass: Int) throws {
         SELECT count(*) FROM google_desktop_client WHERE public_id='12345-synthetic.apps.googleusercontent.com';
         SELECT count(*) FROM sqlite_master WHERE name IN ('local_cli_bindings','project_local_resources');
         """)
-    let expectedBackup = "1|保留\n2|接续\n1\n\(priorSchema == 12 ? 2 : 0)\n"
+    let expectedBackup = "1|保留\n2|接续\n1\n\(priorSchema >= 12 ? 2 : 0)\n"
     require(backup == expectedBackup, "Backup does not retain the exact prior schema and project context")
-    if priorSchema == 12 {
+    if priorSchema >= 12 {
         let selection = try sql(saved[0], "SELECT count(*) FROM project_local_resources WHERE project_id=1 AND server_id='';")
         require(selection == "1\n", "Backup lost the prior project resource")
     }
     let tables = "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('workflows','workflow_previews','workflow_attempts','workflow_events','human_terminal_runs');"
     let priorTables = try sql(saved[0], tables)
     let currentTables = try sql(database, tables)
-    require(priorTables == "0\n" && currentTables == "5\n", "Incorrect workflow or terminal migration")
+    require(priorTables == (priorSchema == 13 ? "5\n" : "0\n") && currentTables == "5\n",
+            "Incorrect workflow or terminal migration")
+    if priorSchema == 13 {
+        let run = "SELECT state,revision,json_extract(snapshot,'$.definition.name') FROM workflows WHERE id=1;"
+        let before = try sql(saved[0], run)
+        let after = try sql(database, run)
+        require(before == "active|1|Review\n" && after == "paused|2|Review\n", "Original run lost or restarted")
+    }
+    let gate = try sql(database, """
+        SELECT closed,revision FROM workflow_interlock WHERE id=1;
+        SELECT count(*) FROM workflow_relay;
+        SELECT count(*) FROM workflow_relay_history;
+        """)
+    require(gate == "0|1\n0\n0\n", "Unexpected relay or interlock state")
     let resources = try sql(database, """
         SELECT count(*) FROM project_local_resources WHERE project_id=1 AND server_id='';
         SELECT count(*) FROM local_cli_bindings;
@@ -229,7 +251,7 @@ var dbID: UInt64?
 var markerID: UInt64?
 for pass in 1...(migration ? 3 : 2) {
     let app = pass == 1 ? (prior ?? candidate) : candidate
-    let schema = pass == 1 && prior != nil ? priorSchema : 13
+    let schema = pass == 1 && prior != nil ? priorSchema : 14
     let config = NSWorkspace.OpenConfiguration()
     config.activates = false
     config.createsNewApplicationInstance = true

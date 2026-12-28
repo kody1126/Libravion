@@ -1,0 +1,70 @@
+# 个人工作台需求与验收矩阵
+
+工程集成 **HOLD**，日常使用 **BLOCKED**。以 [#55](https://github.com/waynewayne893/Libravion/pull/55) 固定提交和 [#49](https://github.com/waynewayne893/Libravion/issues/49) 复核为准。此页是接续表，随可审查增量维护。各行只陈述已测范围。主机运行窗口、合成协议、真实登录与真实工程验收分别记录。
+
+## 依据和复核锚点
+
+- [原计划 v0.2](https://github.com/waynewayne893/Libravion/blob/3741ee8cccd3ef680b5fca32dd9b692409d94b54/docs/planning/LIBRAVION-STABLE-TRANSITION-PLAN.md) 的 02–05 为表中编号来源。[个人版目标](../GOAL.md)、[Windows 历史交付](WINDOWS-PERSONAL-ALPHA.md)、[使用反馈](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8117456598) 和 Human 提供的 Ultimate Product Delivery & Autonomous Engineering Goal（原件 SHA-256 `5c9d7aa07870fdc565ff78ae2082e74e5f1e31dfce2a9b7f657ae5c65eaae237`）补充统一工作流与工程要求。阶段号本身不授权外发。
+- 308 · `540dc55c93e97a6433e84b9193b9c453b3ba6cc7`，#52 合入 `a96aa91b6ac25ba6c38860958d84385b6aa65582`。[独立回执](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8123995641) 前端 503/503，配置 3/3，F-03/F-04 延迟测试 5/5，SQLite v12 约束与回滚通过。沿用该范围，不外推。
+- 314 · `809783f15af5045ecc999fb765ffebc02f9c2617`。[独立增量核验](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8126378742) CONDITIONAL_PASS 仅限三项 P1。[原生 CI](https://github.com/waynewayne893/Libravion/actions/runs/52140632106) Mac 720 通过、7 忽略，Windows 428 通过、3 忽略。
+- 318 · `1f0def67a4bcb18a814612e4665c9c057e0e041d`。[CI](https://github.com/waynewayne893/Libravion/actions/runs/52152122364) Windows 原生 441 通过、3 忽略，Mac 托管运行器未获分配，作业取消，整体失败。见[固定回执](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8135535646)。[316 的两项回归](https://github.com/waynewayne893/Libravion/actions/runs/52151424183) 涉及迁移版号和工作流折叠时输入框挂载，`2a018f7eaefc2151ec113a97cbe0f09c8dbb9125` 保留切换断言并增加 v13 表校验。本地专项 53/53，前端 541/541，相关 Rust 172 通过、2 忽略。ARM64 DMG 0.2.0-preview.4 摘要 `350a48b2b57479f205938d73148a068e623d0531028be532e80bfce0fe9b969c`。本机隔离启动和从 288、314 的合成库升级均通过。
+- [#56 脱敏 Task Relay](https://github.com/waynewayne893/Libravion/blob/f79b1dc2ad4564d3fde26ad33ab6e1c3db74393c/research/agent-system/task-relay/SKILL.md) 已取得。对照 [工程反馈](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8133200501) 和 [Asuka 离线复核](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8133237471) 采用有限建议、同一输入独立复算、未知保留占用和人工接续原则。未安装 Skill，未合入研究分支或重跑其 Python 实验。来源仓库根未见独立再分发许可，使用原生自有实现。
+- 缺口 · 未取得完整 37 项审计和上一份 Complete Personal Product & Workflow Goal。公开材料未能确认 R2-A、R2-B 与完整 P0/P1/P2 的逐条映射。按 Human 指示以公开证据继续，保留未核对状态。不能将摘要、旧协议或同名工具当作原件。收到原件后先比对差异和复用许可。
+- 代码路径相对 `apps/desktop/src` 和 `apps/desktop/src-tauri/src`，JS 测试相对 `apps/desktop/test`。历史真实记录仅说明当时版本。Windows 以单 Agent 回归为限，保留 Job Object，未在 Windows GUI 运行本轮候选。
+
+## 日常工作与平台对齐
+
+| 来源与通过条件 | Windows / macOS 实现 | 验证依据与当前状态 | 依赖及下一步 |
+| --- | --- | --- | --- |
+| 02.1–2 独立会话和项目可切换，新建后准确定位 | 共用 Desktop、unifiedSession 与 session_lifecycle | 308、318 · stage02-project-session-tree、desktop-form-context 离线验证 | Human 需在连接后切换两种会话 |
+| 02.3 仅展示公开增量、计划、工具与审批 | 共用 executionVisibilityModel、events、native_preview，按真实协议返回 | 318 · stage02-exec-visibility 离线验证 | 检查不同服务不支持或中断时的展示，不推断隐藏推理 |
+| 02.4 后台活动可定位、停止、核对 | 共用活动视图，Windows 进程控制与 Mac 进程组各自结算 | 318 · stage02-global-activity-model、stage02-workbench-activity 离线验证 | 并行长跑、断网和进程离组仍待验证 |
+| 02.5–6 实际身份、订阅和模型一致 | 见下表，产品 Google 身份与供应商授权独立 | 314、318 · agent-account、quota、provider-driver 离线验证 | 登录、换号、余额与计费待 Human 验收 |
+| 02.7–8 搜索、移动、归档、恢复、输入和设置 | 共用生命周期与交互，独立设置窗口受限 | 318 · stage02-session-search、桌面与设置回归离线验证 | 与 MiniMax [#54](https://github.com/waynewayne893/Libravion/pull/54) 独立，待联合视觉复核 |
+| 02.9、05 实际日用、稳定准入 | 两端均保留开发候选，未发布 | 318 · 阻塞 | 真实设备、独立审计、Human 验收 |
+| 03.1、03.5 项目只读 GitHub 与 MCP 回传 | 共用 github_mcp、ProjectGithubMcpCard，Mac 逐次核准。Issue、PR、分支、提交列表 | 308、318 · project-github-mcp-card、github_mcp 离线验证 | 真实调用受限，任意 MCP 进程与凭据导入未开放 |
+| 03.2、03.8–9 目录和工作区权限、真实改写与命令 | project_folder、engineering，Mac 独立目录绑定，Windows 原路径保留 | 318 · 目录与拒绝路径离线验证，Agent 工程写入阻塞 | 逐项复核、撤权、真实项目验收需独立授权 |
+| 03.3 Git 状态、差异及工作树中断恢复 | Mac project_git、ProjectGitPanel，Windows 不使用 Mac 写路径 | 314 · project-git、project_git::，P1-03 独立增量通过 | 验证外部竞争与掉电。提交、推送不继承工作树许可 |
+| 03.4、04.3 Human 终端隔离与清理 | Mac human_terminal、darwin_pty 与独立账本。Windows 保留 Job Object | 318 · human-terminal、human_terminal::，无进程 PTY 离线验证 | Human PTY 启动关闭。进程组空不能证明全部后代已退出 |
+| 03.6–7、04.5 本地 Skill 与资产选择 | Mac local_resources 解析所选声明，存项目指纹。Windows 保留原能力 | 308、318 · local-resources 离线验证 | 会话投递、真实兼容性待验。先核对 DSH 插件来源和许可 |
+| 04.1–2 ARM64 构建、独立启动和退出 | Mac DMG 与 Windows 原生 CI 分开 | 318 · 本机隔离窗口真实验证，未替换 Applications | 临时签名仅作完整性核验，无 Developer ID、公证或分发承诺 |
+| 04.4 迁移前备份、异常回滚、重启恢复 | 共用 store、app_data；v11→12→13→14 | 318 · 真实应用配合成数据，备份保持、未决为 UNKNOWN、quick_check 通过 | 正式库未打开。降版须用匹配旧版本的可核验独立备份 |
+| 04.6–7 重新授权、更新、签名与兼容 | agent_auth、updates、software-update，双平台各自检查 | 314、318 · 互锁离线验证，签名更新阻塞 | 不复制账户。待批准可信签名和目标版本后验证升级及中止 |
+
+## Agent 与安全
+
+| 对象与通过条件 | 可核查实现与来源 | 当前证据和限制 |
+| --- | --- | --- |
+| Codex · 原生持续对话，订阅与账户一致 | [App Server](https://developers.openai.com/codex/app-server/)，Mac 审核版 0.179.0，Windows 保留原生宿主 | 314、318 · native/chat、agent_account。历史 Windows 实机证据不外推至当前 Mac。新版本须重新审核组件与签名 |
+| Antigravity · 第二条独立 ACP 路径 | [官方接口](https://antigravity.google/docs/ide/extensions/acp/)、[固定发行索引](https://github.com/agentclientprotocol/registry/blob/main/antigravity-acp/agent.json)，mac_environment/antigravity、native_preview/mac_antigravity | 318 · 1.6.2 官方 ARM64 包、摘要与 Google 签名静态核验。未安装或运行。真实身份、隔离、订阅与退出阻塞 |
+| DeepSeek Harness · 验证会话和资产 | [官方项目](https://github.com/deepseek-ai/deepseek-harness)，dsh_acp、dsh_live | 318 · Windows 有历史证据，Mac 合成 ACP。未引入第三方代码或自动启用插件 |
+| MiniMax Code · 授权和事件 | [官方项目](https://github.com/MiniMax-AI/minimax-code)，native_preview | 318 · 仅沿用受限协议。Mac 无已验收的程序信任、认证和计费路径 |
+| Cursor、Grok Build · 分别从独立入口接入 | 历史 cursor-agent 记录保留，[Grok CLI](https://docs.grok.com/build/cli/headless-scripting) | 318 · 混合历史不能证明产品身份。新派发不使用历史别名，独立准入未完成 |
+| P1-01 更新互锁 | native_preview、provider_driver、updates | 314 · 状态观察不启动进程，单次重连须重新准入；318 复跑相关路径 |
+| P1-02 消费上限 | agent_account、runtime、native/chat | 314 · 双端拒绝工作区不符、任一上限或不明确订阅。未做付费实验 |
+| 安全边界 | [AGENTS](../../AGENTS.md)，[ACP 身份说明](https://agentclientprotocol.com/protocol/v1/authentication) | AUTH-B3 REJECTED，AUTH-B4-T1A HOLD。展示名不能证明计费身份。没有自动续期或新增真实请求预算 |
+
+## 智能工作流与协作
+
+| 目标与验收口径 | 实现、专项和锚点 | 状态及后续依赖 |
+| --- | --- | --- |
+| 创建、编辑、复用、任务依赖、人工审批和纠偏 | WorkflowPanel、workflow/engine、validation，workflow-panel 与 workflow::，318 | 离线验证，待独立审计。暂停只关闭新派发 |
+| 真实状态、证据和同项目跨 Agent 交接 | workflow/dispatch、receipt、provider_driver、native_preview/workflow_access。318 的 mac_b1_workflow_across_two_synthetic_transports | 合成 App Server → ACP 端到端，真实双 Provider 阻塞。须验证分配、工程执行、审批、停止和重启 |
+| 规划、角色、队列与路由可解释可复核 | workflow/planner、agent_adapter/registry、workflow/routing 与 workflow/estimate，v14 | 离线验证。草稿支持明确清单、分工与资源估算，按项目回执和当前会话建议。费用未知不作免费处理。未证明真实模型规划或可计费路由。 |
+| 有限委派、故障转移和紧急停止 | workflow/engine、workflow_attempts、workflow/interlock，v14 | 离线验证。人工接收一项建议、备用改派和整改均不增加预算。全局暂停关闭工作流派发，只对匹配的请求登记取消，UNKNOWN 阻止解除。未验证真实进程停止。 |
+| 上下文与记忆按来源、版本、项目控制 | project_context、transfer、workflow/dispatch，318 | 项目资料和直接依赖离线验证。跨设备记忆未验证，未引入 PowerContext 或未经核验的 Skill |
+| 任务领取、租约、证据交付与对账 | continuity、agent_adapter、GitHub 半自动交接 | 318 · 核心原型可复用。产品端外部领取与真实异地接续未验证，无常驻监听 |
+| Venture Engine 通用项目 | workflow/templates、planner，318 | 工程、研究、内容与通用交付草稿离线验证。实际项目验收受限，不含支付、推广或 SaaS 部署 |
+
+### v14 变更与回退
+
+- 旧的 v13 工作流默认不允许接收追加任务。首次打开新版本前备份。新表记录全局暂停，并为项目接续卡保留独立记录和历史。未完成流程重启后不续发。勿把包含新字段的快照交给旧版。校验备份后，仅在另一独立目录由 Human 选择匹配旧版恢复。
+- 工作流普通复核会读前置结果。独立复算使用两个输入相同的节点、全新会话与不同 Provider，两个执行者都完成后才能汇合。草稿和实际派发均检查历史贡献者，拒绝重派造成的自我复核。这只约束应用内传递，无法证明外部资料来源、人员或模型真正独立。
+- [#54 的键盘建议](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8132708184) 仅在 Kody 负责的工作流、终端和 Git 面板声明焦点顺序。采纳[终端措辞建议](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8131828649)，保持退出不明提示。未切换、合入或发布视觉候选。
+- 专项入口为 `workflow/tests/governance.rs`、`workflow/interlock.rs`、`test/workflow-panel.test.mjs`、`test/workflow-safety.test.mjs`。固定 SHA、日志摘要和重现命令随 [#49](https://github.com/waynewayne893/Libravion/issues/49) 增量更新。
+
+### 复验最短路径
+
+1. 从 PR 选择同一固定 head，核对 tree、[CI 工作流](../../.github/workflows/personal-stable.yml) 和 [#49](https://github.com/waynewayne893/Libravion/issues/49) 的命令、退出码与镜像摘要。同一批测试不叠加计数。
+2. 用独立数据根和测试项目打开候选。创建独立会话、项目会话、通用交付，人工提交证据、拒绝、纠正、再审批。重启检查历史、权限、状态。未知请求先核对，切勿重发。
+3. 仅在满足身份、隔离、工具和预算条件且 Human 单独授权后，验证两个真实服务及新会话、换号、恢复、异常取消与跨设备回执。正式安装、用户数据、合并和发布另行决定。Gatekeeper 拦截即停。

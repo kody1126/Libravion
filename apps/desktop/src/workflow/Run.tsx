@@ -34,19 +34,19 @@ function Controls({ flow, disabled, change, onEdit }: Edit & {
   return <div className="wf-stack">
     <div className="lr-toolbar">
       {draft && <>
-        <button type="button" className="wf-primary" disabled={!can('start') || !enough} onClick={() => control('start')}>启动工作流</button>
-        <button type="button" disabled={disabled}
+        <button tabIndex={0} type="button" className="wf-primary" disabled={!can('start') || !enough} onClick={() => control('start')}>启动工作流</button>
+        <button tabIndex={0} type="button" disabled={disabled}
           onClick={() => onEdit({ definition, prior: reference(flow), reasons: [] })}>编辑草稿</button>
       </>}
-      {state === 'active' && <button type="button" disabled={!can('pause')} onClick={() => control('pause')}>暂停</button>}
-      {state === 'paused' && <button type="button" className="wf-primary" disabled={!can('resume')} onClick={() => control('resume')}>继续运行</button>}
+      {state === 'active' && <button tabIndex={0} type="button" disabled={!can('pause')} onClick={() => control('pause')}>暂停</button>}
+      {state === 'paused' && <button tabIndex={0} type="button" className="wf-primary" disabled={!can('resume')} onClick={() => control('resume')}>继续运行</button>}
       {['active', 'paused', 'failed', 'stopping', 'unknown'].includes(state) &&
-        <button type="button" className="wf-danger" disabled={!can('stop')} onClick={() => setConfirm('stop')}>停止工作流</button>}
-      <button type="button" disabled={disabled || state === 'unknown'} onClick={copy}>复制为草稿</button>
-      {draft && <button type="button" className="wf-danger" disabled={!can('delete')} onClick={() => setConfirm('delete')}>删除草稿</button>}
+        <button tabIndex={0} type="button" className="wf-danger" disabled={!can('stop')} onClick={() => setConfirm('stop')}>停止工作流</button>}
+      <button tabIndex={0} type="button" disabled={disabled || state === 'unknown'} onClick={copy}>复制为草稿</button>
+      {draft && <button tabIndex={0} type="button" className="wf-danger" disabled={!can('delete')} onClick={() => setConfirm('delete')}>删除草稿</button>}
     </div>
     {draft && <small>{!enough ? 'Agent 轮次少于节点数，请编辑草稿并调整预算。' :
-      '启动后不能改写定义。满足依赖的本地快照会自动生成，Agent 任务需逐次确认。'}</small>}
+      '启动后保留预算和依赖。满足条件的本地快照会自动生成，Agent 任务需逐次确认。'}</small>}
     {state === 'active' && <small>暂停只阻止后续调度，不会中断已发出的请求。</small>}
     {state === 'paused' && <small>流程已暂停，已发出的请求仍可能运行。核对节点后手动继续。</small>}
     {state === 'unknown' && <p className="wf-note">有请求的结果尚未确认，请选择状态未知的节点核对。即使停止派发，也需等所有在途请求有回执后才会显示已停止。</p>}
@@ -55,8 +55,8 @@ function Controls({ flow, disabled, change, onEdit }: Edit & {
       <p>{confirm === 'delete' ? '删除此草稿后无法恢复。' :
         '将停止整个工作流的新派发。已发出的请求仍可能消耗额度，请到关联会话取消或核对。'}</p>
       <div className="lr-toolbar">
-        <button type="button" onClick={() => setConfirm(null)}>取消</button>
-        <button type="button" className="wf-danger" disabled={!can(confirm)}
+        <button tabIndex={0} type="button" onClick={() => setConfirm(null)}>取消</button>
+        <button tabIndex={0} type="button" className="wf-danger" disabled={!can(confirm)}
           onClick={() => control(confirm)}>{confirm === 'delete' ? '确认删除草稿' : '确认停止工作流'}</button>
       </div>
     </div>}
@@ -94,14 +94,14 @@ function History({ flow, selected, sessions, onOpenSession }: HistoryProps) {
         {event.requestId && <small>请求 <code>{event.requestId}</code></small>}
         {event.sessionId && <div className="wf-line">
           <small>会话 {event.sessionId}</small>
-          <button type="button" disabled={!session} onClick={() => session && onOpenSession(session.agent, session.id)}>
+          <button tabIndex={0} type="button" disabled={!session} onClick={() => session && onOpenSession(session.agent, session.id)}>
             打开当时的会话
           </button>
         </div>}
         {event.evidence.length > 0 && <Evidence items={event.evidence} />}
       </div>
     })}
-    {events.length > limit && <button type="button" onClick={() => setLimit(limit + 20)}>查看更早记录</button>}
+    {events.length > limit && <button tabIndex={0} type="button" onClick={() => setLimit(limit + 20)}>查看更早记录</button>}
   </section>
 }
 
@@ -119,8 +119,8 @@ export function Run(props: RunProps & Edit) {
 
   return <div className="wf-stack">
     <div className="wf-line">
-      <button type="button" disabled={writing} onClick={props.onBack}>返回列表</button>
-      <button type="button" disabled={reading} onClick={refresh}>刷新状态</button>
+      <button tabIndex={0} type="button" disabled={writing} onClick={props.onBack}>返回列表</button>
+      <button tabIndex={0} type="button" disabled={reading} onClick={refresh}>刷新状态</button>
     </div>
     {readError && <p className="wf-error" role="alert">{readError}{flow && ' 下方为上次读取的记录。'}</p>}
     {error && <p className="wf-error" role="alert">{error} 请刷新状态并核对记录。</p>}
@@ -140,6 +140,7 @@ export function Run(props: RunProps & Edit) {
         </div>
         <small>Agent 并发上限 {policy.parallel} · 每节点重试上限 {policy.maxRetries} · 最多 {policy.maxDepth} 层
           {' · '}{flow.expiresAt === null ? '时限 ' + policy.ttlMinutes + ' 分钟' : <>截止 <Stamp time={flow.expiresAt} /></>}</small>
+        {flow.suspended && <p className="wf-note" role="status">已暂停所有项目的工作流派发。请从「活动」核对在途请求，再解除全局暂停。</p>}
         <Controls key={flow.revision} flow={flow} disabled={disabled} change={change} onEdit={props.onEdit} />
       </div>
       <div className="wf-columns">

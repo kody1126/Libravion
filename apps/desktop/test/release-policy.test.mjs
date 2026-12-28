@@ -165,7 +165,12 @@ test('repository version fields, schema constant and local preflight agree', () 
   const schema = parseWorkspaceSchemaVersion(
     readFileSync(join(repoRoot, 'apps/desktop/src-tauri/src/store.rs'), 'utf8'),
   )
-  assert.equal(schema, 13)
+  assert.equal(schema, 14)
+  const safety = readFileSync(join(repoRoot, 'apps/desktop/src-tauri/src/workflow_v14.sql'), 'utf8')
+  assert.match(safety, /PRAGMA user_version=14;\s*$/)
+  for (const name of ['workflow_interlock', 'workflow_relay', 'workflow_relay_history']) {
+    assert.ok(safety.includes('CREATE TABLE ' + name + '('), name)
+  }
   const migration = readFileSync(join(repoRoot, 'apps/desktop/src-tauri/src/workflow_v13.sql'), 'utf8')
   assert.match(migration, /PRAGMA user_version=13;\s*$/)
   for (const name of ['workflows', 'workflow_events', 'workflow_attempts', 'workflow_previews']) {
