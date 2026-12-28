@@ -386,6 +386,7 @@ pub(crate) enum CliCheck {
     Arm64,
     Verified,
     AntigravityBound,
+    NotFound,
 }
 
 fn acceptable_mode(mode: u32) -> bool {
@@ -476,10 +477,23 @@ fn choose_file(agent: LocalAgent) -> crate::Ipc<Option<PathBuf>> {
     }
 }
 
+// No renderer-supplied path and no shell/PATH execution. The explicit
+// "reuse existing official CLI" action selects exactly the same immutable
+// install location as the file picker. It still goes through the full pin,
+// signature, permission, and profile checks below.
+fn known_cli(agent: LocalAgent) -> Option<PathBuf> {
+    match agent {
+        LocalAgent::Codex => crate::native::chat::standalone_bin().map(|bin| bin.join("codex")),
+        LocalAgent::Antigravity => antigravity::install_dir().map(|bin| bin.join("agy")),
+        _ => None,
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn choose_local_cli(
     window: tauri::WebviewWindow,
     agent: LocalAgent,
+    automatic: Option<bool>,
 ) -> crate::Ipc<CliCheck> {
     crate::only_main_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -497,14 +511,34 @@ pub(crate) async fn choose_local_cli(
             Ok(())
         };
         allowed()?;
-        let (send, receive) = std::sync::mpsc::sync_channel(1);
-        window
-            .run_on_main_thread(move || {
-                let _ = send.send(choose_file(agent));
-            })
-            .map_err(|_| "picker")?;
-        let Some(path) = receive.recv().map_err(|_| "picker")?? else {
-            return Ok(CliCheck::Cancelled);
+        let path = if automatic == Some(true) {
+            // An absent or unreviewed candidate must not silently fall back
+            // to a different installation or open the picker unexpectedly.
+            let Some(path) = known_cli(agent).filter(|p| p.is_file()) else {
+                return Ok(CliCheck::NotFound);
+            };
+            let (send, receive) = std::sync::mpsc::sync_channel(1);
+            let detail = format!("将核验并保存以下官方安装位置：\n{}\n更改绑定会使旧连接许可失效。不会登录、启动 Agent 或发送请求。", path.display());
+            window.run_on_main_thread(move || {
+                let _ = send.send(crate::mac_desktop::dialog(
+                    "复用本机 CLI？", &detail, Some("核验并绑定"),
+                ));
+            }).map_err(|_| "picker")?;
+            if !receive.recv().map_err(|_| "picker")? {
+                return Ok(CliCheck::Cancelled);
+            }
+            path
+        } else {
+            let (send, receive) = std::sync::mpsc::sync_channel(1);
+            window
+                .run_on_main_thread(move || {
+                    let _ = send.send(choose_file(agent));
+                })
+                .map_err(|_| "picker")?;
+            let Some(path) = receive.recv().map_err(|_| "picker")?? else {
+                return Ok(CliCheck::Cancelled);
+            };
+            path
         };
         allowed()?;
         if agent == LocalAgent::Antigravity {
@@ -567,6 +601,7 @@ pub(crate) fn snapshot(core: Option<&crate::Core>) -> Value {
     }
     json!({"offline":false,"personal":personal,"package":package,
         "antigravity":antigravity::report(core),
+        "agyCandidate":known_cli(LocalAgent::Antigravity).is_some_and(|p| p.is_file()),
         "installerBound":personal && installer_pin().is_some(),
         "selected":selected, "standalone":crate::native::chat::standalone_bin().is_some(),
         "enabled":crate::native::personal_mac_b1_chat_enabled(),
@@ -686,6 +721,14 @@ mod tests {
             "tmp/codex/0.179.0/bin/codex",
         ] {
             assert!(read(path).is_none());
+        }
+    }
+
+    #[test]
+    fn automatic_binding_never_selects_unreviewed_providers() {
+        for agent in [LocalAgent::DeepSeekHarness, LocalAgent::MiniMaxCode,
+                      LocalAgent::Cursor, LocalAgent::GrokBuild] {
+            assert!(known_cli(agent).is_none());
         }
     }
 

@@ -32,6 +32,7 @@ type Inspection = {
   selected?: boolean
   antigravity?: 'unbound' | 'bound' | 'changed' | 'unavailable'
   standalone?: boolean
+  agyCandidate?: boolean
   permitted?: boolean
   enabled?: boolean
   approved?: boolean
@@ -48,7 +49,7 @@ function validReport(value: Inspection) {
   const ids = new Set(ACCOUNT_AGENT_FACTS.map(item => item.id))
   return value?.offline === false && typeof value.personal === 'boolean' &&
     (value.antigravity === undefined || ['unbound', 'bound', 'changed', 'unavailable'].includes(value.antigravity)) &&
-    [value.installerBound, value.selected, value.standalone].every(flag => flag === undefined || typeof flag === 'boolean') &&
+    [value.installerBound, value.selected, value.standalone, value.agyCandidate].every(flag => flag === undefined || typeof flag === 'boolean') &&
     typeof value.permitted === 'boolean' && typeof value.enabled === 'boolean' && typeof value.approved === 'boolean' &&
     ['missing', 'verified', 'rejected'].includes(value.package ?? '') &&
     !!tools && Array.isArray(tools.agents) && tools.agents.length === ids.size &&
@@ -126,10 +127,11 @@ export async function revealCodexInstaller() {
 
 // Native AppKit supplies the choice. The renderer never handles a filesystem
 // path, receives executable contents, or substitutes its own launch target.
-export async function chooseMacCli(id: AccountAgentId) {
+export async function chooseMacCli(id: AccountAgentId, automatic = false) {
   try {
-    const result = await invoke<unknown>('choose_local_cli', { agent: id })
+    const result = await invoke<unknown>('choose_local_cli', automatic ? { agent: id, automatic: true } : { agent: id })
     switch (result) {
+      case 'notFound': return { checked: true, message: '常用官方安装位置未找到可核验的程序。请重新检查或手动选择。' }
       case 'cancelled': return { checked: false, message: '已取消选择。' }
       case 'wrongName': return { checked: false, message: '文件名与此 Agent 的命令行工具不符，请检查选择。' }
       case 'unsafe': return { checked: false, message: '文件类型、路径或权限不符合要求。请选择原始可执行文件。' }

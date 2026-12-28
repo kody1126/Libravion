@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: ${{ github.head_ref == 'integration/alpha-unified-candidate' && '0' || '1' }}
+          fetch-depth: ${{ contains(fromJSON('["integration/alpha-unified-candidate","integration/mac-local-agent-candidate"]'), github.head_ref) && '0' || '1' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
@@ -53,10 +53,10 @@ jobs:
       - name: Check source identity and test-only entry points
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} apps/desktop/scripts/check-release-boundary.py
       - name: Alpha unified package configuration checks
-        if: runner.os == 'macOS' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integration/alpha-unified-candidate'
+        if: runner.os == 'macOS' && github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["integration/alpha-unified-candidate","integration/mac-local-agent-candidate"]'), github.head_ref)
         run: python3 -B apps/desktop/scripts/test-alpha-package.py
       - name: Build exact Alpha ARM64 app-only candidate and check mounted image
-        if: runner.os == 'macOS' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integration/alpha-unified-candidate'
+        if: runner.os == 'macOS' && github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["integration/alpha-unified-candidate","integration/mac-local-agent-candidate"]'), github.head_ref)
         env:
           ALPHA_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -65,7 +65,7 @@ jobs:
           git checkout --detach "$ALPHA_HEAD"
           python3 -B apps/desktop/scripts/package-alpha-app-only.py "$RUNNER_TEMP/libravion-alpha"
       - name: Capture native WKWebView fixture surfaces (no Provider)
-        if: runner.os == 'macOS' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integration/alpha-unified-candidate'
+        if: runner.os == 'macOS' && github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["integration/alpha-unified-candidate","integration/mac-local-agent-candidate"]'), github.head_ref)
         working-directory: apps/desktop
         run: |
           out="$RUNNER_TEMP/libravion-alpha/native-fixtures"
@@ -79,7 +79,7 @@ jobs:
           # Retain actual results even if runner GUI support is unavailable.
           exit 0
       - name: Retain Alpha candidate and checksums (not a Release)
-        if: runner.os == 'macOS' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integration/alpha-unified-candidate'
+        if: runner.os == 'macOS' && github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["integration/alpha-unified-candidate","integration/mac-local-agent-candidate"]'), github.head_ref)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: libravion-alpha-macos-arm64

@@ -110,7 +110,7 @@ export function accountSummaryDetail(row: AccountRow): string {
   }
 }
 
-type MacOperation = 'activate' | 'read' | 'login' | 'cancel' | 'reconnect' | 'disconnect' | 'select' | 'installer'
+type MacOperation = 'activate' | 'read' | 'login' | 'cancel' | 'reconnect' | 'disconnect' | 'select' | 'autoBind' | 'installer'
 type MacTask = { agent: AccountAgentId; operation: MacOperation }
 
 function MacAgentCard({ row, status, host, local, admitted, offline, task, waiting, account, notice, onOperation }: {
@@ -164,10 +164,14 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
   const needsInstall = codex && !connected && (report?.package === 'missing' || report?.package === 'rejected')
   const canReveal = needsInstall && report.personal && report.installerBound === true && !report.standalone && !report.selected
   const active = task?.agent === row.id ? task.operation : null
+  const autoBind = !connected && report?.personal === true && !report.offline &&
+    (codex ? report.standalone === true && report.permitted === true && report.package !== 'verified' && !report.selected
+      : agy && report.agyCandidate === true && report.antigravity === 'unbound')
   const state = offline || report?.offline ? '已暂停'
+    : active === 'autoBind' ? '核验已有程序中'
     : active === 'select' ? '选择文件中'
     : active === 'installer' ? '校验安装包中'
-    : !codex ? checking ? '检查中' : localStatus
+    : !codex ? checking ? '检查中' : report === null ? '连接异常' : '暂不支持'
     : row.loginWaiting ? '等待登录'
     : active === 'disconnect' ? '正在断开'
     : active === 'read' ? '正在读取'
@@ -199,7 +203,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
     : report === null ? '检查失败后仍可手动选择本机命令行工具。'
     : !report?.permitted ? '本次运行不允许连接。'
     : report.package === 'rejected' ? '独立包校验失败。请重新选择可信版本。'
-    : report.package === 'missing' && report.standalone ? '发现本机 Codex 目录。请选择 bin/codex 核验版本和签名。'
+    : report.package === 'missing' && report.standalone ? '发现本机 Codex 目录。可直接核验并复用，或选择 bin/codex 核验版本和签名。'
     : report.package === 'missing' ? '连接需要经核验的 Codex 0.179.0 独立包。'
     : !admitted ? activation?.blocker || (activation?.available
       ? '已核验独立版 0.179.0。连接后可使用官方账号登录。'
@@ -234,6 +238,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
     className={main ? 'primary' : 'control-link'} disabled={!canSwitch}
     onClick={() => { if (canSwitch && latest.current === token) setConfirmEpoch(runtime?.epoch ?? null) }}>切换账号</button>
   const primary = offline || report?.offline ? null
+    : autoBind ? action('autoBind', '核验并复用已有 CLI', userBusy || checking, true)
     : !codex ? select(true)
     : row.loginWaiting ? action('cancel', CANCEL_LOGIN_LABEL, false, true)
     : canReveal ? action('installer', '在 Finder 中显示安装包', userBusy, true)
@@ -258,6 +263,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
         </div>
         <span className={'agent-account-state' + (state === '可对话' || state === '可连接' ? ' ready' : '')}>{state}</span>
       </div>
+      {!codex && !offline && !checking && <p className="agent-account-meta">安装 · {localStatus}</p>}
       {message && <p className="agent-account-meta">{message}</p>}
       {codex && host.loginRefresh && needsLogin && <p className="agent-account-meta">登录后将自动重新连接，刷新模型和额度。</p>}
       {notice && <p role="status" className="agent-account-notice">{notice}</p>}
@@ -265,12 +271,16 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
       {needsInstall && <details className="mac-package-guide">
         <summary>{report?.package === 'rejected' ? '修复安装' : '安装指引'}</summary>
         <p>已有官方独立版时，点「选择本机 CLI…」核验 bin/codex。通过核验后无需重装。</p>
-        <p>如需安装，在 Libravion 安装映像的 Codex 文件夹中打开 Libravion-Codex-0.179.0-arm64.pkg。
+        {report?.installerBound ? <p>如需安装，在 Libravion 安装映像的 Codex 文件夹中打开 Libravion-Codex-0.179.0-arm64.pkg。
           仅在确认来源后通过系统安装器安装。若系统拦截，请停止安装。完成后点「重新检查」。</p>
+          : <p>此安装映像仅含 Libravion，不附带 Codex 安装包。若没有已核验的官方独立版，请使用
+            官方发行渠道，
+            当前连接仅支持经审核的 0.179.0。不要用桌面内嵌程序、非官方包或替换认证文件。</p>}
         <p>此独立包用于核对版本、签名和安装位置。不会导入其他客户端的凭据。</p>
       </details>}
       {(primary || (codex && !offline)) && <div className="agent-account-actions">
         {primary}
+        {autoBind && select()}
         {codex && !offline && <button tabIndex={0} type="button" className="control-link"
           aria-label={`${expanded ? '收起操作' : '更多操作'}（${row.displayName}）`} aria-expanded={expanded}
           onClick={() => { setExpanded(!expanded); setConfirmEpoch(null) }}>{expanded ? '收起操作' : '更多操作'}</button>}
@@ -284,7 +294,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
               action('read', '重新读取账号与额度', !canUse || status.lockRead)}
             {host.onDisconnectAgent && action('disconnect', '断开连接', userBusy || runtime?.blocked !== false)}
           </>}
-          {!connected && (!needsInstall || canReveal) && report !== null && select()}
+          {!connected && !autoBind && (!needsInstall || canReveal) && report !== null && select()}
         </div>
         <dl className="agent-connection-facts">
           <div><dt>安装</dt><dd>{localStatus}</dd></div>
@@ -523,8 +533,8 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
 
   async function performMacOperation(operation: MacOperation, agent: AccountAgentId) {
     if (!mac || offline || inFlight.current || activeRender.current !== render ||
-      (agent !== 'codex' && operation !== 'select') ||
-      (!b1 && operation !== 'activate' && operation !== 'select' && operation !== 'installer')) return
+      (agent !== 'codex' && operation !== 'select' && !(agent === 'antigravity' && operation === 'autoBind')) ||
+      (!b1 && operation !== 'activate' && operation !== 'select' && operation !== 'autoBind' && operation !== 'installer')) return
     inFlight.current = true
     setNotice('')
     setNoticeAgent(agent)
@@ -538,8 +548,9 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
           if (generation === permissionGeneration.current) setNotice(result)
           break
         }
+        case 'autoBind':
         case 'select': {
-          const result = await chooseMacCli(agent)
+          const result = await chooseMacCli(agent, operation === 'autoBind')
           // A native binding persists even if the account tab has closed.
           // Retire the desktop's earlier consent first, without reopening it.
           if (result.bound && agent === 'codex') props.onCliBound?.()

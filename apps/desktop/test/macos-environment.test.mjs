@@ -292,3 +292,29 @@ test('denied ACP permission remains visible independently of turn completion and
   assert.match(status, /已拒绝工具权限请求/)
   assert.doesNotMatch(status, /已停止|已执行/)
 })
+
+test('reuse the exact discovered official CLI without a renderer path or automatic startup', async () => {
+  let changed = 0
+  const data = { ...fixture(), package: 'missing', standalone: true, agyCandidate: true, antigravity: 'unbound' }
+  data.tools.agents.find(item => item.id === 'antigravity').cli = true
+  answer = () => structuredClone(data)
+  await update({ onCliBound: () => { changed++ } })
+  const button = agent => root().findByProps({ id: 'agent-account-autoBind-' + agent })
+  assert.equal(root().findAllByProps({ id: 'agent-account-autoBind-cursor' }).length, 0)
+  choice = () => 'cancelled'
+  await act(async () => button('codex').props.onClick())
+  assert.equal(changed, 0)
+  choice = () => 'notFound'
+  await act(async () => button('codex').props.onClick())
+  assert.match(textOf(root()), /常用官方安装位置未找到/)
+  choice = () => { data.package = 'verified'; data.selected = true; return 'verified' }
+  await act(async () => button('codex').props.onClick())
+  assert.equal(changed, 1)
+  assert.equal(root().findAllByProps({ id: 'agent-account-autoBind-codex' }).length, 0)
+  choice = () => { data.antigravity = 'bound'; return 'antigravityBound' }
+  await act(async () => button('antigravity').props.onClick())
+  assert.equal(changed, 1)
+  assert.match(textOf(root()), /尚未确认进程隔离、账号与计费/)
+  assert.deepEqual(chosen, ['codex', 'codex', 'codex', 'antigravity'].map(agent => ({ agent, automatic: true })))
+  assert.ok(calls.every(name => ['desktop_environment', 'choose_local_cli'].includes(name)))
+})
