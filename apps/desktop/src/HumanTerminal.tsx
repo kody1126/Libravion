@@ -7,7 +7,7 @@ import {
 import './humanTerminal.css'
 
 const label = {
-  ready: '可打开', running: '运行中', stopping: '正在停止', unknown: '进程待核对',
+  ready: '可打开', running: '运行中', stopping: '正在停止', unknown: '待确认',
   offline: '离线工作区', restricted: '尚未开放', unbound: '未绑定目录', elsewhere: '其他项目有未决终端',
 } as const
 
@@ -15,13 +15,13 @@ function ExitFacts({ view }: { view: Session }) {
   const { exitCode, signal, groupEmpty } = view.observed
   return <div className="human-terminal-facts" role="status">
     {view.stale && <p>项目目录身份已变化，已停止接收输入。</p>}
-    <p>{exitCode !== null ? `系统 shell 已退出，退出码 ${exitCode}。` :
-      signal !== null ? `系统 shell 收到信号 ${signal} 后退出。` : '尚未确认系统 shell 是否已退出。'}
-      {groupEmpty === false ? '原进程组中仍有进程。' :
-        groupEmpty === true ? '原进程组已清空，其他后代进程状态未知。' : '后代进程状态未知。'}</p>
-    {view.residualSeen ? <p>检查时仍有子进程存在。请先保存工作。</p> :
-      view.forkSeen && <p>本次运行期间曾检测到 shell 创建子进程。</p>}
-    <p>{view.canRecover ? '已检测到系统重启。核对后可解除互锁，请另行检查之前的文件改动。' :
+    <p>{exitCode !== null ? `终端已退出，退出码 ${exitCode}。` :
+      signal !== null ? `终端收到信号 ${signal} 后退出。` : '还没确认终端是否已退出。'}
+      {groupEmpty === false ? '还有程序在运行。' :
+        groupEmpty === true ? '终端内已没有运行中的程序，其他后台程序的状态还不确定。' : '后台程序的状态还不确定。'}</p>
+    {view.residualSeen ? <p>还有程序没结束。请先保存你的工作。</p> :
+      view.forkSeen && <p>这次运行里还启动过额外的后台程序。</p>}
+    <p>{view.canRecover ? '检测到 Mac 重启过。核对后可以解除限制。请再检查之前改过的文件。' :
       '旧记录会阻止再次打开终端、更换此项目目录和安装更新。保存工作并重启 Mac 后，回到这里核对。'}</p>
   </div>
 }
@@ -163,11 +163,11 @@ function ProjectTerminal({ project, port }: { project: number; port: TerminalPor
 
   return <section className="alpha2-card human-terminal" aria-label="本地终端">
     <div className="alpha2-card-row">
-      <button className="human-terminal-toggle" aria-expanded={expanded} onClick={() => {
+      <button tabIndex={0} type="button" className="human-terminal-toggle" aria-expanded={expanded} onClick={() => {
         setExpanded(!expanded)
         if (!expanded && !busy) void status(true)
       }}><Terminal size={16} /> 本地终端 <small>{view ? label[view.phase] : '核对状态'}</small></button>
-      {active && <button className="outline" disabled={stopping || run.phase === 'stopping'}
+      {active && <button tabIndex={0} type="button" className="outline" disabled={stopping || run.phase === 'stopping'}
         onClick={() => void perform({ op: 'stop', request: run.request })}>停止终端</button>}
     </div>
     {expanded && <>
@@ -180,7 +180,7 @@ function ProjectTerminal({ project, port }: { project: number; port: TerminalPor
       </p>}
       {view?.phase === 'ready' && <>
         <p>初始目录 <bdi>{view.cwd}</bdi></p>
-        <button className="outline" disabled={busy || locked}
+        <button tabIndex={0} type="button" className="outline" disabled={busy || locked}
           onClick={() => void perform({ op: 'open', bound: view.bound })}>打开本地终端</button>
       </>}
       {run && (active || !!run.text) && <pre ref={output} role="log" aria-label="本地终端输出" dir="ltr" tabIndex={0}
@@ -215,24 +215,24 @@ function ProjectTerminal({ project, port }: { project: number; port: TerminalPor
                 send({ kind: 'key', key: 'eof' })
               }
             }} />
-          <button type="submit" className="outline" disabled={!canInput}>确认发送</button>
+          <button tabIndex={0} type="submit" className="outline" disabled={!canInput}>确认发送</button>
         </form>
         <div className="human-terminal-actions">
-          <button disabled={!canInput} onClick={() => send({ kind: 'interrupt' })}>Ctrl+C</button>
-          <button disabled={!canInput} onClick={() => send({ kind: 'key', key: 'eof' })}>Ctrl+D</button>
-          <button disabled={!canInput} onClick={() => send({ kind: 'key', key: 'backspace' })}>退格</button>
-          <button disabled={!canInput} onClick={() => send({ kind: 'key', key: 'clearLine' })}>Ctrl+U</button>
-          <button disabled={!canInput} onClick={fit}>适配面板</button>
+          <button tabIndex={0} type="button" disabled={!canInput} onClick={() => send({ kind: 'interrupt' })}>Ctrl+C</button>
+          <button tabIndex={0} type="button" disabled={!canInput} onClick={() => send({ kind: 'key', key: 'eof' })}>Ctrl+D</button>
+          <button tabIndex={0} type="button" disabled={!canInput} onClick={() => send({ kind: 'key', key: 'backspace' })}>退格</button>
+          <button tabIndex={0} type="button" disabled={!canInput} onClick={() => send({ kind: 'key', key: 'clearLine' })}>Ctrl+U</button>
+          <button tabIndex={0} type="button" disabled={!canInput} onClick={fit}>适应面板大小</button>
           <small>{run.cols} × {run.rows}</small>
         </div>
         <small>按键直接送往前台程序。只显示最近的纯文本行，未换行的输出可能延后显示。收起面板不会停止终端。</small>
       </>}
       {run?.phase === 'unknown' && <ExitFacts view={run} />}
-      {run?.canRecover && <button className="outline" disabled={busy || locked}
+      {run?.canRecover && <button tabIndex={0} type="button" className="outline" disabled={busy || locked}
         onClick={() => void perform({ op: 'recover', request: run.request })}>核对系统重启</button>}
       {error && <p role="alert">{error}</p>}
       <div className="human-terminal-actions">
-        <button className="outline" disabled={busy} onClick={() => void status(true)}>刷新终端</button>
+        <button tabIndex={0} type="button" className="outline" disabled={busy} onClick={() => void status(true)}>刷新终端</button>
       </div>
     </>}
   </section>

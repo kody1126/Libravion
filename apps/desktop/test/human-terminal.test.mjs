@@ -140,8 +140,8 @@ test('stop remains reachable during pending confirmation and discards its late r
   await act(async () => { finish() })
   assert.deepEqual(actions(calls).map(a => a.op), ['input', 'stop'])
   assert.match(textOf(renderer.root), /退出码 0/)
-  assert.match(textOf(renderer.root), /后代进程状态未知/)
-  assert.match(textOf(renderer.root), /创建子进程/)
+  assert.match(textOf(renderer.root), /后台程序的状态还不确定/)
+  assert.match(textOf(renderer.root), /还启动过额外的后台程序/)
   assert.doesNotMatch(textOf(renderer.root), /打开本地终端|核对系统重启/)
 })
 
@@ -152,7 +152,7 @@ test('reopening a lost session only shows observed state and manual reboot recov
     return { project, phase: 'unknown', request: id, observed, canRecover: true }
   })
   await toggle()
-  assert.match(textOf(renderer.root), /尚未确认系统 shell/)
+  assert.match(textOf(renderer.root), /还没确认终端是否已退出/)
   assert.deepEqual(actions(calls), [])
   assert.equal(renderer.root.findAllByType('input').length, 0)
   await click('核对系统重启')
