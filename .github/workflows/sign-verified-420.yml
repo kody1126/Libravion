@@ -1,0 +1,67 @@
+name: Sign verified Build 420
+on:
+  push:
+    branches: [codex/mac-personal-runtime-49]
+    paths: ['.github/workflows/sign-verified-420.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: libravion-49-mac-preview
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    if: github.repository == 'waynewayne893/Libravion' && github.ref == 'refs/heads/codex/mac-personal-runtime-49'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SOURCE: 14c1a298dda995436fd87c9bf46012ad1caf5cfd
+      ARCHIVE_SHA256: 8865b75c35e9ac4222c64577943ca25f8cabba1d7c2c4fc0ba021866f7f3e183
+      VERSION: 0.2.0-preview.6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check build identity and install pinned Tauri CLI
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-list --count HEAD)" = 420
+          test "$(node -p 'require("./apps/desktop/src-tauri/tauri.conf.json").version')" = "$VERSION"
+          npm ci --prefix apps/desktop/scripts/signing --ignore-scripts --no-audit --no-fund
+      - name: Fetch the verified ARM64 archive without running its contents
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/mac"
+          cd "$RUNNER_TEMP/mac"
+          gh api -H 'Accept: application/octet-stream' repos/waynewayne893/Libravion/releases/assets/959150878 > Libravion.app.tar.gz
+          printf '%s  %s\n' "$ARCHIVE_SHA256" Libravion.app.tar.gz | sha256sum -c -
+      - name: Sign only the fixed archive and version
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          archive="$RUNNER_TEMP/mac/Libravion.app.tar.gz"
+          printf '%s  %s\n' "$ARCHIVE_SHA256" "$archive" | sha256sum -c -
+          apps/desktop/scripts/signing/node_modules/.bin/tauri signer sign --app-version "$VERSION" "$archive" </dev/null >/dev/null
+      - name: Generate manifest for independent verification on Apple Silicon
+        run: |
+          archive="$RUNNER_TEMP/mac/Libravion.app.tar.gz"
+          node apps/desktop/scripts/generate-latest-json.mjs --channel preview --version "$VERSION" \
+            --commit "$SOURCE" --mac-build 420 --installer "$archive" --signature "$archive.sig" \
+            --notes-file .github/mac-preview-request.md --output "$RUNNER_TEMP/mac/latest.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mac-preview-${{ env.SOURCE }}
+          path: ${{ runner.temp }}/mac/
+          if-no-files-found: error
+          retention-days: 7
