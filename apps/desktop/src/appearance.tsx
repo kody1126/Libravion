@@ -15,6 +15,10 @@ export const isAppearance = (value: unknown): value is Appearance =>
 export const nativeMac = () => typeof window !== 'undefined' &&
   (window as Window & { __LIBRAVION_MAC__?: boolean }).__LIBRAVION_MAC__ === true
 
+// Display hint only. Native startup and IPC independently enforce the boundary.
+export const imagePreview = () => nativeMac() &&
+  (window as Window & { __LIBRAVION_IMAGE_PREVIEW__?: boolean }).__LIBRAVION_IMAGE_PREVIEW__ === true
+
 const key = 'libravion.theme'
 const systemAppearance = () => typeof window !== 'undefined' ? window.matchMedia?.('(prefers-color-scheme: light)') : undefined
 function readPreference(): Appearance {

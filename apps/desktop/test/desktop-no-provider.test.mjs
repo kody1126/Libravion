@@ -210,3 +210,35 @@ for (const mode of ['offline', 'unknown', 'isolated', 'unavailable']) {
     }
   })
 }
+
+test('mounted Mac image clearly scopes the session and never offers personal folders or update discovery', async () => {
+  const { ProjectFolderCard } = await loadDesktopModule('/src/ProjectFolderCard.tsx')
+  const { UpdateAvailabilityConnected } = await loadDesktopModule('/src/SoftwareUpdateConnected.tsx')
+  const start = commandCalls.length
+  window.__LIBRAVION_MAC__ = true
+  window.__LIBRAVION_IMAGE_PREVIEW__ = true
+  try {
+    await act(async () => {
+      mounted = TestRenderer.create(React.createElement(React.Fragment, null,
+        React.createElement(Desktop),
+        React.createElement(ProjectFolderCard, { projectId: 2 }),
+        React.createElement(UpdateAvailabilityConnected)), {
+        createNodeMock: () => ({ showModal() {}, close() {}, scrollIntoView() {}, focus() {} }),
+      })
+    })
+    await tick(40)
+    const text = textOf(mounted.root)
+    assert.match(text, /离线预览/)
+    assert.match(text, /退出后不保留本次内容/)
+    assert.match(text, /预览时无法关联本地目录/)
+    const folder = mounted.root.findByProps({ 'aria-label': '项目本地文件夹' })
+    assert.equal(folder.findAllByType('button').length, 0)
+    assert.equal(mounted.root.findAllByType('button').filter(button =>
+      /更换文件夹|选择文件夹/.test(textOf(button))).length, 0)
+    assert.deepEqual(commandCalls.slice(start).filter(name =>
+      /^(updater_|read_project_folder|pick_project_folder|connect$|send_text$)/.test(name)), [])
+  } finally {
+    delete window.__LIBRAVION_IMAGE_PREVIEW__
+    delete window.__LIBRAVION_MAC__
+  }
+})

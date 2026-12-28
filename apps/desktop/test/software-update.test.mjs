@@ -299,3 +299,34 @@ test('the simplified update view shows current version and check until an update
   assert.ok(!text.includes(DIGEST))
   await act(async () => r.unmount())
 })
+
+test('mounted preview shows the embedded Build but never checks or applies an update', async () => {
+  for (const [build, preview] of [['331', true], ['331', false], ['untrusted', true]]) {
+    const calls = []
+    const api = { status: async () => {
+      calls.push('status')
+      return baseStatus({ currentBuild: build })
+    } }
+    let panel
+    try {
+      await act(async () => {
+        panel = TestRenderer.create(React.createElement(SoftwareUpdatePanel, {
+          api, mode: 'simple', macHost: true, imagePreview: preview,
+        }))
+      })
+      const text = textOf(panel.root)
+      assert.match(text, /0\.2\.0-preview\.1/)
+      if (build === '331') assert.match(text, /Build 331/)
+      else assert.doesNotMatch(text, /untrusted|Build /)
+      if (preview) {
+        assert.match(text, /离线预览不检查或安装更新/)
+        assert.equal(panel.root.findAllByType('button').length, 0)
+      } else {
+        assert.match(text, /检查更新/)
+      }
+      assert.deepEqual(calls, ['status'])
+    } finally {
+      await act(async () => panel?.unmount())
+    }
+  }
+})

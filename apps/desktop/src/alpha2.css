@@ -99,6 +99,19 @@
   min-height: 0;
 }
 
+.alpha2-image-preview {
+  flex: none;
+  padding: 6px 16px;
+  background: var(--brand-accent-soft);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.alpha2-image-preview strong { margin-inline-end: 10px; }
+
 .alpha2-topbar {
   height: var(--alpha2-topbar);
   flex: 0 0 var(--alpha2-topbar);

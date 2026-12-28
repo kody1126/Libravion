@@ -51,7 +51,7 @@ def verify_dependency(package, expected, scratch):
     dependency["verify_tree"](expanded / "Payload")
 
 
-def build_binary(commit, package_digest):
+def build_binary(commit, package_digest, build_number):
     # Exclude runtime credentials, app overrides, probe flags and developer paths.
     env = {k: os.environ[k] for k in (
         "HOME", "PATH", "TMPDIR", "LANG", "CARGO_HOME", "RUSTUP_HOME", "CARGO_TARGET_DIR",
@@ -59,7 +59,8 @@ def build_binary(commit, package_digest):
     ) if k in os.environ}
     target = Path(env.get("CARGO_TARGET_DIR", HOST / "target"))
     require(target.is_absolute(), "Use an absolute Cargo target directory")
-    env.update(LIBRAVION_BUILD_SHA=commit, LIBRAVION_CODEX_PKG_SHA256=package_digest, CARGO_NET_OFFLINE="true")
+    env.update(LIBRAVION_BUILD_SHA=commit, LIBRAVION_BUILD_NUMBER=build_number,
+               LIBRAVION_CODEX_PKG_SHA256=package_digest, CARGO_NET_OFFLINE="true")
     for args in (["npm", "ci", "--offline", "--ignore-scripts", "--no-audit", "--no-fund"],
                  ["npm", "run", "typecheck"], ["npm", "run", "build"]):
         subprocess.run(args, check=True, cwd=REPO, env=env)
@@ -89,7 +90,7 @@ def icon(scratch, resources):
     output("/usr/bin/iconutil", "--convert", "icns", "--output", resources / "Libravion.icns", iconset)
 
 
-def bundle(volume, scratch, exe, commit):
+def bundle(volume, scratch, exe, commit, build_number):
     config = json.loads((HOST / "tauri.conf.json").read_text())
     mac = json.loads((HOST / "tauri.macos.conf.json").read_text())
     version = config["version"]
@@ -111,7 +112,7 @@ def bundle(volume, scratch, exe, commit):
         "CFBundleIconFile": "Libravion.icns", "CFBundleInfoDictionaryVersion": "6.0",
         "CFBundleIdentifier": mac["identifier"], "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": version.split("-")[0],
-        "CFBundleVersion": output("git", "rev-list", "--count", "HEAD"),
+        "CFBundleVersion": build_number,
         "LSMinimumSystemVersion": mac["bundle"]["macOS"]["minimumSystemVersion"],
         "LSApplicationCategoryType": "public.app-category.developer-tools",
         "NSHighResolutionCapable": True, "NSSupportsAutomaticGraphicsSwitching": True,
@@ -131,15 +132,18 @@ def build(destination, package, expected):
     require(os.getuid() != 0, "Build as a normal user")
     require(REPO not in destination.resolve().parents, "Choose a new folder outside the checkout")
     commit = sources()
-    print("CLEAN_SOURCE=" + commit, flush=True)
+    require(output("git", "rev-parse", "--is-shallow-repository") == "false", "Full history needed for Build")
+    build_number = output("git", "rev-list", "--count", commit)
+    require(re.fullmatch("[1-9][0-9]{0,9}", build_number), "Invalid build number")
+    print("CLEAN_SOURCE=" + commit + " BUILD=" + build_number, flush=True)
     destination.mkdir(parents=True, exist_ok=False)
     volume = destination / "volume"
     volume.mkdir()
     with tempfile.TemporaryDirectory(prefix="libravion-build-") as temp:
         scratch = Path(temp)
         verify_dependency(package, expected, scratch)
-        exe = build_binary(commit, expected)
-        bundle(volume, scratch, exe, commit)
+        exe = build_binary(commit, expected, build_number)
+        bundle(volume, scratch, exe, commit, build_number)
     (volume / "Applications").symlink_to("/Applications", target_is_directory=True)
     optional = volume / "Codex"
     optional.mkdir()
@@ -147,6 +151,10 @@ def build(destination, package, expected):
     require(sha(optional / PACKAGE) == expected, "Dependency copy mismatch")
     (volume / "使用说明.txt").write_text(
         "Libravion · Apple Silicon · 本机版\n\n"
+        f"Build {build_number} · 本机临时签名，未公证。若系统拦截，请停止。\n\n"
+        "先完全退出已打开的 Libravion。只想查看新版时，从此只读磁盘映像双击 Libravion。\n"
+        "确认主窗口标有「离线预览」。此模式不使用个人工作区，不能登录、关联本地目录或更新应用。\n"
+        "可用示例文字试建项目和工作流。退出后不保留预览内容，异常退出可能留下临时文件。请勿输入私人资料。\n\n"
         "首次安装时，把 Libravion 拖入 Applications。已有同名应用时，先完全退出旧版。\n"
         "升级前请完整备份 ~/Library/Application Support/com.libravion.desktop.personal，并另存旧应用。不要移动或重建原数据目录。\n"
         "确认备份后再替换应用，推出磁盘，从「应用程序」打开。升级提示中点「取消」可安全退出。\n"

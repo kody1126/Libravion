@@ -8,7 +8,7 @@ import type { ContextUsage } from './providers/contextUsage'
 
 import { useLayoutEffect, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { nativeMac, type Appearance } from './appearance'
+import { imagePreview, nativeMac, type Appearance } from './appearance'
 import { WorkbenchEntry, IdentityPage, EmptyInbox } from './WorkbenchEntry'
 import { useProjectContext } from './ProjectContext'
 import { discardApproval, type ProjectHandoff } from './projectContextModel'
@@ -651,6 +651,9 @@ export function Alpha2App(props: Alpha2AppProps) {
           onToggleActivity={() => setActivityOpen(value => !value)}
         />
 
+        {imagePreview() && <div className="alpha2-image-preview" role="status">
+          <strong>离线预览</strong>不会打开个人工作区。退出后不保留本次内容。
+        </div>}
         <div className="alpha2-body">
           <main className="alpha2-content" ref={content} tabIndex={-1}>
             {props.navigationError && <p className="workspace-notice" role="alert">{props.navigationError}</p>}

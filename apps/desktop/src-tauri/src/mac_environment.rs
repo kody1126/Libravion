@@ -61,12 +61,16 @@ fn installer_pin() -> Option<&'static str> {
     })
 }
 
-fn on_image(file: &fs::File) -> bool {
+pub(crate) fn volume(file: &fs::File) -> std::io::Result<libc::statfs> {
     let mut data = std::mem::MaybeUninit::<libc::statfs>::uninit();
     if unsafe { libc::fstatfs(file.as_raw_fd(), data.as_mut_ptr()) } != 0 {
-        return false;
+        return Err(std::io::Error::last_os_error());
     }
-    let volume = unsafe { data.assume_init() };
+    Ok(unsafe { data.assume_init() })
+}
+
+fn on_image(file: &fs::File) -> bool {
+    let Ok(volume) = volume(file) else { return false };
     let flags = (libc::MNT_RDONLY | libc::MNT_LOCAL) as u32;
     let field = |bytes: &[libc::c_char], expected: &[u8]| {
         bytes.get(expected.len()) == Some(&0)

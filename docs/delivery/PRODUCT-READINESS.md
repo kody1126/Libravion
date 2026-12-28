@@ -23,6 +23,8 @@
 - 328 · `ffed7247eacb12f74fa3ad7a51bde892cc023279`，仓库内引用核对。329 · 会话资源选择。本机相关原生 165 通过、2 个在线测试忽略，前端 160 与桌面配置 3 通过。类型、构建及 Windows gnullvm 交叉检查通过。
 - [Asuka 复核至 327](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8137786051) 确认 P1-04 离线回归及 D-04 规划层通过。L04 当时仅源码与前端有条件通过，待核原生结果。真实路径与后续增量不在该结论内。
 - 329 · `733dd6ef5ced65cb63b4e59abd240c8e080cc9bd`。330 · 核验期间的额度通知先在两条合成路径复现误发（exit 101）。修复后本机原生 139 通过、1 项真实探针忽略，前端 185 与配置 3 通过，类型、构建和 Windows gnullvm 交叉检查通过。
+- [327 双端 CI 与回执](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8138290600) 已回读。Mac 前端 559、原生 801 通过、7 忽略，Windows 原生 480 通过、3 忽略，两端配置各 3 通过。L04 的独立原生结论等 Asuka 回传。
+- 330 · `105c56da1c88caf34c6aa34c14daa792958c7b60`。331 · 只读映像入口与 Build 显示。离线相关原生 88 通过、1 项本机元数据读取忽略，前端 178 与配置 3 通过。Swift 类型检查、打包入口检查、前端构建和 Windows 交叉编译通过。固定镜像与启动结果单列在 #49。
 - 缺口 · 未取得完整 37 项审计和上一份 Complete Personal Product & Workflow Goal。公开材料未能确认 R2-A、R2-B 与完整 P0/P1/P2 的逐条映射。按 Human 指示以公开证据继续，保留未核对状态。不能将摘要、旧协议或同名工具当作原件。收到原件后先比对差异和复用许可。
 - 代码路径相对 `apps/desktop/src` 和 `apps/desktop/src-tauri/src`，JS 测试相对 `apps/desktop/test`。历史真实记录仅说明当时版本。Windows 以单 Agent 回归为限，保留 Job Object，未在 Windows GUI 运行本轮候选。
 
@@ -41,7 +43,7 @@
 | 03.3 Git 状态、差异及工作树中断恢复 | Mac project_git、ProjectGitPanel，Windows 不使用 Mac 写路径 | 314 · project-git、project_git::，P1-03 独立增量通过 | 验证外部竞争与掉电。提交、推送不继承工作树许可 |
 | 03.4、04.3 Human 终端隔离与清理 | Mac human_terminal、darwin_pty 与独立账本。Windows 保留 Job Object | 318 · human-terminal、human_terminal::，无进程 PTY 离线验证 | Human PTY 启动关闭。进程组空不能证明全部后代已退出 |
 | 03.6–7、04.5 本地 Skill 与资产选择 | Mac local_resources/handoff、project_context、ProjectSessionResources。项目收藏与一次性会话选择分开，绑定文件版本。Windows 保留原能力 | 329 · project-context、project_context::tests::resources、mac_b1_resources_across_two_synthetic_transports 离线通过。两个合成端点分别收到指定的 Skill 正文和 MCP 声明，不含未选内容、禁用工具和配置字段 | 只交付引用资料，不代表安装、执行 Skill 或启动外部 MCP。真实 Agent 收取、原生插件许可与授权的只读调用待验 |
-| 04.1–2 ARM64 构建、独立启动和退出 | Mac DMG 与 Windows 原生 CI 分开 | 318 · 本机隔离窗口真实验证，未替换 Applications | 临时签名仅作完整性核验，无 Developer ID、公证或分发承诺 |
+| 04.1–2 ARM64 构建、独立启动和退出 | Mac DMG 与 Windows 原生 CI 分开。mac_desktop/image、SoftwareUpdate、check-macos-launch | 318–326 · 本机隔离窗口真实验证。331 · 新增只读卷自动隔离，未替换 Applications | 临时签名仅作完整性核验，无 Developer ID、公证或分发承诺 |
 | 04.4 迁移前备份、异常回滚、重启恢复 | 共用 store、app_data；v11→12→13→14 | 318 · 真实应用配合成数据，备份保持、未决为 UNKNOWN、quick_check 通过 | 正式库未打开。降版须用匹配旧版本的可核验独立备份 |
 | 04.6–7 重新授权、更新、签名与兼容 | agent_auth、updates、software-update，双平台各自检查 | 314、318 · 互锁离线验证，签名更新阻塞 | 不复制账户。待批准可信签名和目标版本后验证升级及中止 |
 
@@ -96,6 +98,13 @@
 - 工作流普通复核会读前置结果。独立复算使用两个输入相同的节点、全新会话与不同 Provider，两个执行者都完成后才能汇合。草稿和实际派发均检查历史贡献者，拒绝重派造成的自我复核。复算前还须逐轮核对共用输入、前置材料、外部文件是否含有另一方答案，确认仅对当前预览有效。共用上游 Agent 的结论只算一份证据，即使中途经过人工节点。约束限于应用内传递，无法证明共享文件、外部工具、云端记忆及人员真正独立。
 - [#54 的键盘建议](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8132708184) 仅在 Kody 负责的工作流、终端和 Git 面板声明焦点顺序。采纳[终端措辞建议](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8131828649)，保持退出不明提示。未切换、合入或发布视觉候选。
 - 专项入口为 `workflow/tests/governance.rs`、`workflow/interlock.rs`、`test/workflow-panel.test.mjs`、`test/workflow-safety.test.mjs`。固定 SHA、日志摘要和重现命令随 [#49](https://github.com/waynewayne893/Libravion/issues/49) 增量更新。
+
+### Mac 本机查看与安装
+
+1. 在 #49 找到对应 Build、提交和镜像 SHA-256。核对摘要后先退出旧应用。保持 Gatekeeper 开启，遇拦截即停。只读磁盘映像里的应用使用本机临时签名，未做 Apple 公证。无需为本地预览购买开发者会员。
+2. 只查看时双击映像内的 Libravion。确认主窗有“离线预览”并在软件更新中核对版本和 Build。只用示例文字建项目、会话和工作流。不会打开个人工作区、连接 Provider、关联目录或检查更新。退出后重新打开为空白工作区。异常退出、目录身份改变或检测到外部文件时，临时数据可能留在本机。不要输入敏感资料。
+3. 准备使用个人版时，先关闭应用并备份整个个人数据目录和旧版应用。勿移动或重建原数据目录。仅由 Human 决定将应用拖入 Applications、推出磁盘、打开已安装版本并在系统提示核对升级。旧库升级可取消。备份失败时保留现场，切勿让旧版打开 v14。
+4. 仅由 Human 点击“Agent 与账户”核对 Codex 版本、登录归属、模型、订阅与额度。确认费用边界后，用无敏感信息的新会话验证两轮、停止、重开与历史。不要重复安装已核验的组件。第二家服务、工程执行和终端仍须另行准入，只登录不能解锁这些功能。
 
 ### 复验最短路径
 

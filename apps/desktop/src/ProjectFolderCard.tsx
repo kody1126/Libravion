@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useRef, useState } from 'react'
 import { ProjectGitPanel } from './ProjectGitPanel'
+import { imagePreview } from './appearance'
 
 type GitState = 'not_git' | 'unsupported_gitdir' | 'inaccessible' | 'unborn_or_unresolved' | 'branch' | 'detached'
 const markerLabels = {
@@ -80,6 +81,11 @@ function parseBinding(value: unknown, projectId: number): BoundFolder | null {
 
 export function ProjectFolderCard({ projectId }: { projectId: number | null }) {
   if (projectId === null || !Number.isSafeInteger(projectId) || projectId <= 0) return null
+  if (imagePreview()) return <section className="alpha2-card" aria-label="项目本地文件夹">
+    <div className="alpha2-card-row"><div><strong>本地文件夹</strong>
+      <small>从磁盘映像预览时无法关联本地目录。安装后可在此选择文件夹。</small>
+    </div></div>
+  </section>
   // Different project means a different selection lifetime, including A → B → A.
   return <ProjectFolderSelection key={projectId} projectId={projectId} />
 }

@@ -23,6 +23,7 @@ export type LastOutcome = {
 }
 
 export type UpdaterStatus = {
+  currentBuild?: string
   schemaVersion: number
   currentVersion: string
   currentCommit: string
@@ -110,7 +111,8 @@ function outcomeLabel(outcome: LastOutcome | null) {
   }
 }
 
-export function SoftwareUpdatePanel({ api, mode = 'diagnostics', macHost = false }: {
+export function SoftwareUpdatePanel({ api, mode = 'diagnostics', macHost = false, imagePreview = false }: {
+  imagePreview?: boolean
   api: SoftwareUpdateApi
   mode?: 'simple' | 'diagnostics'
   macHost?: boolean
@@ -255,6 +257,17 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics', macHost = false
 
   const installBlocked = updating || activeTasks.length > 0 || !signedReady
 
+  const build = status?.currentBuild
+  const versionLabel = <>v{status?.currentVersion ?? '…'}{build && /^[1-9][0-9]{0,9}$/.test(build) ? ' · Build ' + build : ''}</>
+  if (imagePreview) return (
+    <div className="software-update software-update-simple" aria-label="Libravion 软件更新">
+      <div className="alpha2-card software-update-card"><div className="alpha2-card-row">
+        <div><strong>当前版本</strong><small>离线预览不检查或安装更新。</small></div>
+        <span className="control-chip is-static">{versionLabel}</span>
+      </div></div>
+    </div>
+  )
+
   if (mode === 'simple') {
     const available = check?.status === 'available' && check.update ? check.update : null
     const simpleProgress = progressText.replace('签名与 SHA-256 完整性', '更新包完整性').replace(/SHA-256/g, '更新包')
@@ -266,7 +279,7 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics', macHost = false
               <strong>当前版本</strong>
               {macHost && <small>Apple 芯片 · {status?.channel === 'stable' ? '稳定通道' : status?.channel === 'preview' ? '预览通道' : '正在检查本机信息'}</small>}
             </div>
-            <span className="control-chip is-static">v{status?.currentVersion ?? '…'}</span>
+            <span className="control-chip is-static">{versionLabel}</span>
           </div>
         </div>
         <div className="software-update-actions">
@@ -373,7 +386,7 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics', macHost = false
             <strong>当前版本</strong>
             <small>更新不会更换软件入口；版本由应用包与发布标签共同标识。</small>
           </div>
-          <span className="control-chip is-static">v{status?.currentVersion ?? '…'}</span>
+          <span className="control-chip is-static">{versionLabel}</span>
         </div>
         <div className="alpha2-card-row">
           <div>

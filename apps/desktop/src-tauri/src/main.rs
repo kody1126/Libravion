@@ -167,6 +167,7 @@ async fn pick_project_folder(
     }
     #[cfg(target_os = "macos")]
     {
+        mac_desktop::installed_only()?;
         use std::sync::atomic::{AtomicBool, Ordering};
         static PICKING: AtomicBool = AtomicBool::new(false);
         struct PickerLease;
@@ -479,6 +480,10 @@ fn updater_status_value(app: &tauri::AppHandle) -> Ipc<Value> {
     let object = value
         .as_object_mut()
         .ok_or_else(|| "无法读取更新状态".to_owned())?;
+    #[cfg(target_os = "macos")]
+    if let Some(build) = option_env!("LIBRAVION_BUILD_NUMBER") {
+        object.insert("currentBuild".into(), json!(build));
+    }
     object.insert(
         "activeTasks".into(),
         serde_json::to_value(collect_update_tasks(app)).map_err(|_| "无法读取任务状态".to_owned())?,
@@ -493,6 +498,8 @@ fn updater_status(app: tauri::AppHandle) -> Ipc<Value> {
 
 #[tauri::command]
 fn updater_set_channel(app: tauri::AppHandle, channel: String) -> Ipc<Value> {
+    #[cfg(target_os = "macos")]
+    mac_desktop::installed_only()?;
     let channel = updates::Channel::parse(&channel)?;
     app.state::<Core>().updates.set_channel(channel)?;
     updater_status_value(&app)
@@ -500,6 +507,8 @@ fn updater_set_channel(app: tauri::AppHandle, channel: String) -> Ipc<Value> {
 
 #[tauri::command]
 async fn updater_check(app: tauri::AppHandle, channel: String) -> Ipc<updates::CheckResult> {
+    #[cfg(target_os = "macos")]
+    mac_desktop::installed_only()?;
     let channel = updates::Channel::parse(&channel)?;
     let service = app.state::<Core>().updates.clone();
     Ok(service.check_update(&app, channel).await)
@@ -585,6 +594,8 @@ async fn updater_install(
     version: String,
     events: Channel<Value>,
 ) -> Ipc<Value> {
+    #[cfg(target_os = "macos")]
+    mac_desktop::installed_only()?;
     let channel = updates::Channel::parse(&channel)?;
     let service = app.state::<Core>().updates.clone();
     let active = collect_update_tasks(&app);
@@ -616,6 +627,8 @@ async fn updater_rollback(
     version: String,
     events: Channel<Value>,
 ) -> Ipc<Value> {
+    #[cfg(target_os = "macos")]
+    mac_desktop::installed_only()?;
     let service = app.state::<Core>().updates.clone();
     {
         let status = service.status();
@@ -915,6 +928,14 @@ fn main() {
                 .hidden_title(true)
                 .traffic_light_position(tauri::LogicalPosition::new(14.0, 16.0))
                 .initialization_script("Object.defineProperty(window,'__LIBRAVION_MAC__',{value:true})");
+            #[cfg(target_os = "macos")]
+            let window_builder = if mac_desktop::image_preview() {
+                window_builder.initialization_script(
+                    "Object.defineProperty(window,'__LIBRAVION_IMAGE_PREVIEW__',{value:true})",
+                )
+            } else {
+                window_builder
+            };
             window_builder
                 .data_directory(data_dir)
                 .title("Libravion")
@@ -967,6 +988,7 @@ fn main() {
                 if let Some(window) = _app.get_webview_window("main") {
                     let _ = close_workspace(&window);
                 }
+                mac_desktop::finish_preview();
             }
         });
 }

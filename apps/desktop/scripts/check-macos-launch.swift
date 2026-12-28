@@ -14,13 +14,14 @@ func require(_ condition: Bool, _ message: String) {
 }
 
 let args = CommandLine.arguments
-require(args.count == 4 || (args.count == 5 && args[3] == "migration"),
-        "Expected app-path, commit and scratch, migration [Build-288-314-or-318-path] or first-install")
+let image = args.count == 5 && args[3] == "image"
+require(image || args.count == 4 || (args.count == 5 && args[3] == "migration"),
+        "Expected app-path, commit and scratch, image <executable-sha256>, migration [prior app] or first-install")
 let installed = args[3] == "first-install"
 let migration = args[3] == "migration"
-require(installed || migration || args[3] == "scratch", "Unknown profile")
+require(installed || migration || image || args[3] == "scratch", "Unknown profile")
 let candidate = URL(fileURLWithPath: args[1]).standardizedFileURL
-let prior = args.count == 5 ? URL(fileURLWithPath: args[4]).standardizedFileURL : nil
+let prior = migration && args.count == 5 ? URL(fileURLWithPath: args[4]).standardizedFileURL : nil
 let fm = FileManager.default
 let id = "com.libravion.desktop.personal"
 let existing = NSRunningApplication.runningApplications(withBundleIdentifier: id)
@@ -40,6 +41,13 @@ func verifyBundle(_ app: URL, commit: String) throws {
     require(signature.terminationStatus == 0, "Invalid local seal")
 }
 try verifyBundle(candidate, commit: args[2])
+if image {
+    let binary = candidate.appendingPathComponent("Contents/MacOS/Libravion")
+    let volume = try binary.resourceValues(forKeys: [.volumeIsReadOnlyKey])
+    let bytes = try Data(contentsOf: binary, options: .mappedIfSafe)
+    let sha = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    require(volume.volumeIsReadOnly == true && sha == args[4], "Expected a pinned read-only image")
+}
 var priorSchema = 11
 if let prior {
     // Only archived, independently pinned local artifacts may seed the scratch root.
@@ -263,7 +271,7 @@ for pass in 1...(migration ? 3 : 2) {
     config.promptsUserIfNeeded = false
     var env = ["LIBRAVION_GUI_NO_PROVIDER": "1"]
     if !installed {
-        env["LIBRAVION_DATA_ROOT"] = root.path
+        env["LIBRAVION_DATA_ROOT"] = image ? "" : root.path
         env["HOME"] = scratch.path
     }
     config.environment = env
@@ -279,6 +287,32 @@ for pass in 1...(migration ? 3 : 2) {
           instance.bundleIdentifier == id else {
         require(false, "Launch not confirmed for the selected bundle")
         break
+    }
+    if image {
+        // Restrict observations to the verified child. No global profile lookup,
+        // external root override, uninstall, provider or accessibility operation.
+        let prefix = "libravion-image-\(instance.processIdentifier)-"
+        let live = until(32, { instance.isTerminated || instance.isFinishedLaunching })
+        if live && !instance.isTerminated { RunLoop.current.run(until: Date(timeIntervalSinceNow: 3)) }
+        let dirs = try fm.contentsOfDirectory(atPath: "/private/tmp").filter { $0.hasPrefix(prefix) }
+        let preview = dirs.count == 1 ? URL(fileURLWithPath: "/private/tmp/\(dirs[0])") : nil
+        let isolated = preview.map { folder in
+            let path = folder.appendingPathComponent(id)
+            var attrs = stat()
+            return lstat(folder.path, &attrs) == 0 && attrs.st_uid == geteuid() &&
+                (attrs.st_mode & S_IFMT) == S_IFDIR && (attrs.st_mode & 0o777) == 0o700 &&
+                fm.fileExists(atPath: path.appendingPathComponent("workspace-v1/workspace.sqlite3").path) &&
+                fm.fileExists(atPath: path.appendingPathComponent(".libravion-personal").path) &&
+                !fm.fileExists(atPath: path.appendingPathComponent("providers").path)
+        } ?? false
+        let ready = live && instance.isFinishedLaunching && !instance.isTerminated
+        require(instance.terminate() && until(25, { instance.isTerminated }), "Preview exit not confirmed")
+        require(ready && isolated && !fm.fileExists(atPath: root.path) &&
+                !fm.fileExists(atPath: scratch.appendingPathComponent("Library/Application Support/\(id)").path),
+                "Isolated preview not confirmed")
+        require(preview.map { !fm.fileExists(atPath: $0.path) } == true, "Preview cleanup not confirmed")
+        print("launch=\(pass) mode=image read_only=true fresh_workspace=true provider_directory=absent normal_exit=true cleanup=true")
+        continue
     }
     let ready = until(32, {
         instance.isTerminated || (instance.isFinishedLaunching && fm.fileExists(atPath: database.path))
