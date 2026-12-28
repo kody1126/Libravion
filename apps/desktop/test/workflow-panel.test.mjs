@@ -860,9 +860,24 @@ test('handoff form binds the project, never grants network access and ignores a 
   assert.equal(ui.calls.filter(c => c.request.request?.op==='create').length,1)
 })
 
+function pendingReceipt() {
+  const {list,record,info,card,digest} = exchange()
+  card.events.push({actor:'bob',at:time,previous:'f'.repeat(64),action:{kind:'claim',nonce:'b'.repeat(32)}},
+    {actor:'alice',at:time,previous:'d'.repeat(64),action:{kind:'confirm',comment:issueUrl+'#issuecomment-50'}})
+  const packet=JSON.stringify({protocol:'libravion.task.v1',card,digest})
+  const pending = {...record,packet,allowed:['deliver'],info:{...info,revision:3,status:{...info.status,state:'claimed',confirmed:true}}}
+  return {list,pending}
+}
+async function stopReview(ui) {
+  await ui.input('原实例状态','exited')
+  await ui.input('下游状态','none')
+  await ui.input('副作用核对','none')
+  await ui.input('停止证据类型','hostExit')
+  await ui.input('本次停止核对评论地址',issueUrl+'#issuecomment-60')
+}
+
 test('an edit after confirming a handoff invalidates the acknowledgment and cannot mark completion by default', async t => {
-  const {list,record,info} = exchange()
-  const pending = {...record,allowed:['deliver'],info:{...info,status:{...info.status,state:'claimed',confirmed:true}}}
+  const {list,pending}=pendingReceipt()
   const ui = await mount(t, req => {
     if (req.op==='list') return []
     if (req.request.op==='list') return {...list,items:[pending.info]}
@@ -881,6 +896,11 @@ test('an edit after confirming a handoff invalidates the acknowledgment and cann
   await ui.input(checks[1],true)
   assert.ok(ui.button('保存本次记录').props.disabled)
   await ui.input('原实例和下游停止依据','退出证明待核对')
+  assert.equal(checks[1].props.checked,false)
+  await stopReview(ui)
+  await ui.input(checks[1],true)
+  assert.ok(ui.button('保存本次记录').props.disabled)
+  await ui.input('原实例和下游停止依据','已核对退出回执，无下游任务')
   assert.equal(checks[1].props.checked,false)
   await ui.input(checks[1],true)
   assert.ok(!ui.button('保存本次记录').props.disabled)
@@ -1056,4 +1076,90 @@ test('common agent evidence is marked as shared and the editor excludes either s
   await ui.input(sessionSelect(ui),session.id)
   await ui.click('预览交接内容')
   assert.match(ui.text(),/共同结论不能算两份独立证据/)
+})
+
+test('a checked receipt carries claim-specific, non-reusable stop evidence and uses the new packet version', async t => {
+  const {list,pending} = pendingReceipt()
+  let sent
+  const ui=await mount(t, req=>{
+    if (req.op==='list') return []
+    switch(req.request.op) {
+      case 'list': return {...list,items:[pending.info]}
+      case 'read': return pending
+      case 'change': {
+        sent=req.request.action
+        const card={...pending.card,events:[...pending.card.events,{actor:'bob',previous:pending.digest,at:time,action:sent}]}
+        const info={...pending.info,revision:4,status:{...pending.info.status,state:'delivered'}}
+        const digest='3'.repeat(64)
+        return {...pending,info,card,allowed:[],digest,packet:JSON.stringify({protocol:'libravion.task.v2',digest,card})}
+      }
+    }
+  })
+  await ui.click(/^工作流/)
+  await ui.click('任务接续卡')
+  await ui.click(/^核对布局/)
+  await ui.click('交付或交还')
+  await ui.input('交付摘要与未解决问题','未完成，交还')
+  await ui.input('已经发生的操作','没有写操作')
+  await ui.input('同库证据（每行一个）','https://github.com/example/demo/pull/14')
+  await ui.input('原实例和下游停止依据','已核对退出码和下游清单')
+  const acknowledge=()=>ui.all('input').filter(n=>n.props.type==='checkbox')[1]
+  await ui.input(acknowledge(),true)
+  assert.ok(ui.button('保存本次记录').props.disabled)
+  await stopReview(ui)
+  for (const [key,wrong,ok] of [
+    ['本次停止核对评论地址',issueUrl+'#issuecomment-50',issueUrl+'#issuecomment-60'],
+    ['下游状态','','none'],['原实例状态','neverStarted','exited'],
+    ['原实例和下游停止依据','下游仍在运行','已退出，无下游任务'],['已经发生的操作','尚未确认','没有操作']
+  ]) {
+    await ui.input(key,wrong)
+    await ui.input(acknowledge(),true)
+    assert.equal(ui.button('保存本次记录').props.disabled,true)
+    await ui.input(key,ok)
+    assert.equal(acknowledge().props.checked,false)
+  }
+  await ui.input(acknowledge(),true)
+  await ui.click('保存本次记录')
+  assert.deepEqual(sent.check,{claim:'b'.repeat(32),comment:issueUrl+'#issuecomment-60',instance:'exited',downstream:'none',effects:'none',source:'hostExit'})
+  assert.equal(sent.complete,false)
+  assert.match(ui.text(),/宿主退出回执/)
+  await ui.click('查看传递文本')
+  const packet=ui.all('textarea').find(e=>e.props.readOnly)
+  assert.equal(JSON.parse(packet.props.value).protocol,'libravion.task.v2')
+})
+
+test('legacy delivery can only record a supplement, never silently release an unverified stop',async t=>{
+  const {list,pending}=pendingReceipt()
+  const card={...pending.card,events:[...pending.card.events,{actor:'bob',at:time,previous:pending.digest,action:{
+    kind:'deliver',summary:'旧记录',complete:true,stopped:'未知',effects:'待查',evidence:[issueUrl+'#issuecomment-45']
+  }}]}
+  const info={...pending.info,revision:4,status:{...pending.info.status,state:'delivered',uncertain:true,complete:true}}
+  const digest='9'.repeat(64)
+  const old={...pending,info,card,digest,allowed:['verifyStop'],packet:JSON.stringify({protocol:'libravion.task.v1',digest,card})}
+  let action
+  const ui=await mount(t, req=>{
+    if(req.op==='list') return []
+    if(req.request.op==='list') return {...list,items:[info]}
+    if(req.request.op==='read') return old
+    action=req.request.action
+    const updated={...card,events:[...card.events,{actor:'bob',at:time,previous:digest,action}]}
+    const next={...info,revision:5,status:{...info.status,uncertain:false}}
+    return {...old,info:next,allowed:[],digest:'0'.repeat(64),card:updated,
+      packet:JSON.stringify({protocol:'libravion.task.v2',card:updated,digest:'0'.repeat(64)})}
+  })
+  await ui.click(/^工作流/)
+  await ui.click('任务接续卡')
+  await ui.click(/^核对布局/)
+  assert.match(ui.text(),/停止待核对，保留占用/)
+  assert.doesNotMatch(ui.text(),/退回或改派|登记验收/)
+  await ui.click('补充停止核对')
+  await stopReview(ui)
+  await ui.input('原实例和下游停止依据','已退出，无下游任务')
+  await ui.input('已经发生的操作','没有副作用')
+  await ui.input(ui.all('input').find(e=>e.props.type==='checkbox'),true)
+  await ui.click('保存本次记录')
+  assert.equal(action.kind,'verifyStop')
+  assert.equal(action.check.claim,'b'.repeat(32))
+  assert.match(ui.text(),/宿主退出回执/)
+  assert.doesNotMatch(ui.text(),/停止待核对，保留占用/)
 })

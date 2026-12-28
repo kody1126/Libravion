@@ -1,6 +1,9 @@
 //! Human-mediated exchange through a project Issue. No transport, provider,
 //! execution, account, clipboard or credential API is reachable from here.
+#[cfg(test)]
+mod legacy_tests;
 mod protocol;
+mod stop;
 mod storage;
 
 use super::{hash, interlock};
@@ -133,6 +136,9 @@ impl Desk<'_> {
 
     fn receive(&self, packet: &str, review: Option<(&str, i64)>) -> Result<Value> {
         let card = protocol::parse(packet)?;
+        // A legacy delivery may be read as pending verification. An old
+        // issuer decision alone cannot release it in this application.
+        card.check_incoming()?;
         let s = card.replay(&self.repo)?;
         ensure(card.updated() <= self.now)?;
         let local = self.local(&card.uid)?;
@@ -202,6 +208,9 @@ impl Desk<'_> {
         let s = l.card.replay(&self.repo)?;
         if self.version(&l)? != version || !self.available(&l, &s).contains(&action.name()) {
             return Err(CONFLICT.into());
+        }
+        if matches!(action, Action::Deliver { check: None, .. }) {
+            return Err("请逐项核对原实例、下游、操作和停止记录。".into());
         }
         if action.grants_turn() {
             interlock::open(self.db)?

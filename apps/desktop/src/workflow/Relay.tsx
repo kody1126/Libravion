@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import * as api from './relayProtocol'
+import { StopReceipt } from './StopReview'
 import { Decision, Offer } from './RelayForms'
 import { Stamp, TextField } from './Parts'
 import { problem } from './host'
@@ -24,17 +25,20 @@ function Detail({ view }: { view: api.Preview | api.RecordView }) {
         {a.kind === 'claim' && <p>领取编号 <code>{a.nonce}</code></p>}
         {(a.kind === 'confirm' || a.kind === 'accept') && <code>{a.comment}</code>}
         {a.kind === 'uncertain' && <p className="wf-text">{a.detail}</p>}
-        {a.kind === 'deliver' && <>
-          <p className="wf-text">{a.complete ? '提交验收' : '交还未完成'} · {a.summary}</p>
+        {(a.kind === 'deliver' || a.kind === 'verifyStop') && <>
+          {a.kind === 'deliver' && <p className="wf-text">{a.complete ? '提交验收' : '交还未完成'} · {a.summary}</p>}
+          {a.check ? <StopReceipt check={a.check} /> : <small>旧版文字记录，未包含分项停止核对。</small>}
           <p className="wf-text">已发生的操作 · {a.effects}</p>
           <p className="wf-text">停止依据 · {a.stopped}</p>
-          {a.evidence.map(url => <code key={url}>{url}</code>)}
+          {a.kind === 'deliver' && a.evidence.map(url => <code key={url}>{url}</code>)}
         </>}
         {a.kind === 'return' && <p className="wf-text">改派给 @{a.receiver} · {a.next}</p>}
         {a.kind === 'close' && <p className="wf-text">{a.reason}</p>}
       </div>
     })}
     <small>内容摘要 <code>{view.digest}</code></small>
+    {i.status.state === 'delivered' && i.status.uncertain && <p className="wf-note">请由原接收人补充停止证据。核清前不可验收、关闭或改派。</p>}
+    {!i.status.confirmed && ['returned','claimed'].includes(i.status.state) && i.status.uncertain && <p className="wf-note">请保留旧记录，在原 Issue 核清历史交付和下游状态，不要重新领取。</p>}
     {i.expired && <p className="wf-note">已到期。仅核对原尝试、回传证据或登记决定，不得继续执行。</p>}
   </div>
 }

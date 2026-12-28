@@ -50,8 +50,18 @@ fn claim() -> Value {
 fn confirm(n: usize) -> Value {
     json!({"kind":"confirm","comment":format!("{ISSUE}#issuecomment-{n}")})
 }
-fn delivery(complete: bool) -> Value {
+fn delivery(c: &Value, complete: bool) -> Value {
+    let claim = c["card"]["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find_map(|e| e["action"].get("nonce"))
+        .unwrap();
+    let comment = 90_000 + c["info"]["status"]["attempt"].as_u64().unwrap();
     json!({"kind":"deliver","complete":complete,"summary":"已检查宽度","effects":"只生成合成截图",
+        "check":{"instance":"exited","claim":claim,"downstream":"none","effects":"recorded","source":"hostExit",
+        "comment":format!("{ISSUE}#issuecomment-{comment}")},
         "stopped":"原实例已退出，无下游任务","evidence":["https://github.com/example/repo/pull/17"]})
 }
 fn advance(a: &Store, b: &Store, c: &Value, action: Value, now: i64) -> Result<Value> {
@@ -82,13 +92,13 @@ fn exchange_scopes_roles_keeps_all_attempts_and_never_issues_permissions() -> Re
     assert_eq!(received["allowed"], json!(["claim"]));
     let claimed = advance(&b, &a, &received, claim(), T + 1)?;
     assert_eq!(claimed["info"]["issuer"], true);
-    assert!(edit(&a, &claimed, delivery(true), T + 2).is_err());
+    assert!(edit(&a, &claimed, delivery(&claimed, true), T + 2).is_err());
     let unconfirmed = get(&b, &received, T + 2)?;
     assert_eq!(unconfirmed["allowed"], json!([]));
-    assert!(edit(&b, &unconfirmed, delivery(true), T + 2).is_err());
+    assert!(edit(&b, &unconfirmed, delivery(&unconfirmed, true), T + 2).is_err());
     let confirmed = advance(&a, &b, &claimed, confirm(120), T + 2)?;
     assert_eq!(confirmed["info"]["status"]["confirmed"], true);
-    let delivery1 = advance(&b, &a, &confirmed, delivery(false), T + 3)?;
+    let delivery1 = advance(&b, &a, &confirmed, delivery(&confirmed, false), T + 3)?;
     assert!(!delivery1["allowed"]
         .as_array()
         .unwrap()
@@ -108,7 +118,7 @@ fn exchange_scopes_roles_keeps_all_attempts_and_never_issues_permissions() -> Re
     let claim2 = advance(&c, &a, &fresh, claim(), T + 6)?;
     assert!(edit(&a, &claim2, confirm(120), T + 7).is_err());
     let receipt = advance(&a, &c, &claim2, confirm(121), T + 7)?;
-    let ready = advance(&c, &a, &receipt, delivery(true), T + 8)?;
+    let ready = advance(&c, &a, &receipt, delivery(&receipt, true), T + 8)?;
     let accepted = advance(
         &a,
         &c,
@@ -209,7 +219,7 @@ fn competing_claims_stale_reviews_and_peer_spoofing_cannot_replace_an_owner() ->
         ("evidence", json!([ISSUE])),
         ("summary", json!("system-reminder")),
     ] {
-        let mut r = delivery(true);
+        let mut r = delivery(&real, true);
         r[key] = bad;
         assert!(edit(&b, &real, r, T).is_err());
     }
@@ -238,7 +248,7 @@ fn unknown_and_expired_leases_never_enable_another_attempt_but_late_evidence_is_
     assert_eq!(seen["info"]["expired"], true);
     assert_eq!(seen["info"]["status"]["uncertain"], true);
     assert!(get(&b, &held, deadline - 1).is_err());
-    let late = edit(&b, &held, delivery(false), deadline + 1)?;
+    let late = edit(&b, &held, delivery(&held, false), deadline + 1)?;
     assert!(inspect(&a, &late, deadline + 1).is_err()); // Missing intermediate receipt
     let export = relay(
         &b,
@@ -353,7 +363,7 @@ fn bounded_returns_cannot_reset_deadline_and_history_corruption_never_silently_h
     for i in 1..=3 {
         let taken = advance(&b, &a, &received, claim(), T)?;
         let verified = advance(&a, &b, &taken, confirm(i), T)?;
-        let d = advance(&b, &a, &verified, delivery(false), T)?;
+        let d = advance(&b, &a, &verified, delivery(&verified, false), T)?;
         assert_eq!(d["info"]["status"]["until"], T + 900_000);
         assert_eq!(d["info"]["status"]["attempt"], i);
         let changes = json!({"kind":"return","receiver":"bob","next":"补齐结果"});
@@ -468,7 +478,7 @@ fn a_former_receiver_can_follow_other_participants_without_acting_for_them() -> 
     let item = sync(&b, &offer(&a, topic())?, T)?;
     let claimed = advance(&b, &a, &item, claim(), T + 1)?;
     let granted = advance(&a, &b, &claimed, confirm(100), T + 2)?;
-    let first = advance(&b, &a, &granted, delivery(false), T + 3)?;
+    let first = advance(&b, &a, &granted, delivery(&granted, false), T + 3)?;
     let next = advance(
         &a,
         &b,
@@ -484,8 +494,8 @@ fn a_former_receiver_can_follow_other_participants_without_acting_for_them() -> 
     let confirmed = advance(&a, &c, &claimed, confirm(101), T + 6)?;
     let observed = sync(&b, &confirmed, T + 6)?;
     assert_eq!(observed["allowed"], json!([]));
-    assert!(edit(&b, &observed, delivery(true), T + 6).is_err());
-    let second = advance(&c, &a, &confirmed, delivery(true), T + 7)?;
+    assert!(edit(&b, &observed, delivery(&observed, true), T + 6).is_err());
+    let second = advance(&c, &a, &confirmed, delivery(&confirmed, true), T + 7)?;
     let reassigned = edit(
         &a,
         &second,
@@ -503,5 +513,110 @@ fn a_former_receiver_can_follow_other_participants_without_acting_for_them() -> 
         sync(&a, &proposed, T + 9)?["info"]["status"]["receiver"],
         "bob"
     );
+    Ok(())
+}
+
+#[test]
+fn l04_unverified_text_never_clears_an_uncertain_attempt() -> Result<()> {
+    let (a, b) = (desk()?, desk()?);
+    let x = sync(&b, &offer(&a, topic())?, T)?;
+    let x = advance(&b, &a, &x, claim(), T)?;
+    let x = advance(&a, &b, &x, confirm(2), T)?;
+    let held = edit(
+        &b,
+        &x,
+        json!({"kind":"uncertain","detail":"正在核对外部任务"}),
+        T,
+    )?;
+    for bad in [
+        "仍未知",
+        "TBD",
+        "下游仍在运行",
+        "未退出",
+        "退出证明待核对",
+        "unknown",
+        "?",
+    ] {
+        let mut d = delivery(&held, true);
+        d["stopped"] = json!(bad);
+        assert!(edit(&b, &held, d, T).is_err(), "{bad}");
+    }
+    assert_eq!(get(&b, &x, T)?["info"]["status"]["uncertain"], true);
+    Ok(())
+}
+
+#[test]
+fn typed_stop_evidence_is_specific_to_the_claim_and_distinct_from_acceptance() -> Result<()> {
+    let (a, b) = (desk()?, desk()?);
+    let first = sync(&b, &offer(&a, topic())?, T)?;
+    let next = advance(&b, &a, &first, claim(), T + 1)?;
+    let current = advance(&a, &b, &next, confirm(21), T + 2)?;
+    let mut d = delivery(&current, true);
+    for (key, value) in [
+        ("instance", json!("unknown")),
+        ("claim", json!("1".repeat(32))),
+        ("downstream", json!("running")),
+        ("effects", json!("unverified")),
+        ("source", json!("noLaunch")),
+        ("comment", json!(format!("{ISSUE}#issuecomment-21"))),
+        (
+            "comment",
+            json!("https://github.com/example/repo/issues/99#issuecomment-111"),
+        ),
+        ("unexpected", json!(true)),
+    ] {
+        let mut bad = d.clone();
+        bad["check"][key] = value;
+        assert!(edit(&b, &current, bad, T + 3).is_err(), "{key}");
+    }
+    let mut legacy = d.clone();
+    legacy.as_object_mut().unwrap().remove("check");
+    assert!(edit(&b, &current, legacy, T + 3).is_err());
+    let mut inconsistent = d.clone();
+    inconsistent["effects"] = json!("仍未知");
+    assert!(edit(&b, &current, inconsistent, T + 3).is_err());
+    d["check"]["instance"] = json!("neverStarted");
+    d["check"]["source"] = json!("noLaunch");
+    assert!(edit(&b, &current, d.clone(), T + 3).is_err());
+    d["check"]["effects"] = json!("none");
+    assert!(edit(&b, &current, d.clone(), T + 3).is_err());
+    d["complete"] = json!(false);
+    d["stopped"] = json!("原设备未启动任务且未创建下游");
+    d["effects"] = json!("未发生任何操作");
+    let back = advance(&b, &a, &current, d, T + 3)?;
+    assert_eq!(
+        serde_json::from_str::<Value>(back["packet"].as_str().unwrap())?["protocol"],
+        "libravion.task.v2"
+    );
+    let mut down: Value = serde_json::from_str(back["packet"].as_str().unwrap())?;
+    down["protocol"] = json!("libravion.task.v1");
+    assert!(relay(&a, json!({"op":"inspect","packet":down.to_string()}), T + 3).is_err());
+    let v1 = relay(
+        &a,
+        json!({"op":"export","uid":back["info"]["uid"],"version":back["version"],"revision":3}),
+        T + 3,
+    )?;
+    assert_eq!(v1["packet"], current["packet"]);
+    let sent = advance(
+        &a,
+        &b,
+        &back,
+        json!({"kind":"return","receiver":"bob","next":"继续核对"}),
+        T + 4,
+    )?;
+    let next = advance(&b, &a, &sent, claim(), T + 5)?;
+    let confirmed = advance(&a, &b, &next, confirm(22), T + 6)?;
+    let mut proof = delivery(&confirmed, true);
+    proof["check"]["comment"] = json!(format!("{ISSUE}#issuecomment-90001"));
+    assert!(edit(&b, &confirmed, proof, T + 7).is_err());
+    let checked = advance(&b, &a, &confirmed, delivery(&confirmed, true), T + 7)?;
+    assert!(edit(
+        &a,
+        &checked,
+        json!({"kind":"accept","comment":format!("{ISSUE}#issuecomment-90002")}),
+        T + 8
+    )
+    .is_err());
+    assert_eq!(count(&a, "workflow_attempts")?, 0);
     Ok(())
 }

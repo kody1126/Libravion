@@ -12,6 +12,7 @@ pub(super) const CONFLICT: &str =
     "接续卡已变更或出现分歧。请保留两个版本，先在原 Issue 核对，不能覆盖旧记录。";
 pub(super) const LIMIT: usize = 65_536;
 const PROTOCOL: &str = "libravion.task.v1";
+const CHECKED: &str = "libravion.task.v2";
 const MAX_ATTEMPTS: usize = 3;
 const LAST_TIME: i64 = 8_640_000_000_000_000;
 
@@ -74,6 +75,13 @@ pub(crate) enum Action {
         effects: String,
         stopped: String,
         evidence: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        check: Option<super::stop::Check>,
+    },
+    VerifyStop {
+        effects: String,
+        stopped: String,
+        check: super::stop::Check,
     },
     Return {
         receiver: String,
@@ -126,7 +134,7 @@ fn actor(value: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
 }
 
-fn comment_of(url: &str, issue: &str) -> bool {
+pub(super) fn comment_of(url: &str, issue: &str) -> bool {
     url.strip_prefix(issue)
         .and_then(|s| s.strip_prefix("#issuecomment-"))
         .is_some_and(|s| {
@@ -173,6 +181,12 @@ impl State {
     pub fn allowed(&self, issuer: bool, receiver: bool, live: bool) -> Vec<&'static str> {
         let mut out = vec![];
         match self.state {
+            "returned" | "claimed" if self.uncertain && !self.confirmed => {}
+            "delivered" if self.uncertain => {
+                if receiver && !issuer {
+                    out.push("verifyStop")
+                }
+            }
             "offered" | "returned" if issuer => out.push("close"),
             "offered" | "returned" if receiver && live => out.push("claim"),
             "claimed" if issuer && !self.confirmed => {
@@ -210,6 +224,7 @@ impl Action {
             Self::Confirm { .. } => "confirm",
             Self::Uncertain { .. } => "uncertain",
             Self::Deliver { .. } => "deliver",
+            Self::VerifyStop { .. } => "verifyStop",
             Self::Return { .. } => "return",
             Self::Accept { .. } => "accept",
             Self::Close { .. } => "close",
@@ -230,12 +245,76 @@ impl Card {
     pub fn revision(&self) -> usize {
         self.events.len() + 1
     }
+    fn protocol(&self) -> &'static str {
+        if self.events.iter().any(|e| {
+            matches!(
+                e.action,
+                Action::Deliver { check: Some(_), .. } | Action::VerifyStop { .. }
+            )
+        }) {
+            CHECKED
+        } else {
+            PROTOCOL
+        }
+    }
+    pub(super) fn used_comment(&self, url: &str) -> bool {
+        self.events.iter().any(|e| match &e.action {
+            Action::Confirm { comment } | Action::Accept { comment } => comment == url,
+            Action::Deliver {
+                check: Some(check), ..
+            }
+            | Action::VerifyStop { check, .. } => check.comment == url,
+            _ => false,
+        })
+    }
+    fn legacy_delivery(&self) -> bool {
+        matches!(
+            self.events.last().map(|e| &e.action),
+            Some(Action::Deliver { check: None, .. })
+        )
+    }
+    fn follows_unchecked_delivery(&self) -> bool {
+        matches!(
+            self.events.as_slice(),
+            [
+                ..,
+                Event {
+                    action: Action::Deliver { check: None, .. },
+                    ..
+                },
+                Event {
+                    action: Action::Return { .. } | Action::Accept { .. } | Action::Close { .. },
+                    ..
+                }
+            ]
+        )
+    }
+    fn unchecked_attempt(&self) -> bool {
+        self.events
+            .iter()
+            .rev()
+            .find_map(|e| match &e.action {
+                Action::Deliver { check, .. } => Some(check.is_none()),
+                Action::VerifyStop { .. } => Some(false),
+                _ => None,
+            })
+            .unwrap_or(false)
+    }
+    pub(super) fn check_incoming(&self) -> Result<()> {
+        if self.follows_unchecked_delivery()
+            || self.unchecked_attempt()
+                && self.events.last().is_some_and(|e| e.action.grants_turn())
+        {
+            return Err("旧版交付没有停止核对，请让原接收人先补传核对记录。".into());
+        }
+        Ok(())
+    }
     pub fn digest(&self) -> Result<String> {
-        hash((PROTOCOL, self))
+        hash((self.protocol(), self))
     }
     pub fn packet(&self) -> Result<Packet> {
         Ok(Packet {
-            protocol: PROTOCOL.into(),
+            protocol: self.protocol().into(),
             card: self.clone(),
             digest: self.digest()?,
         })
@@ -250,7 +329,7 @@ impl Card {
             id(&self.uid, 32)
                 && self.created > 0
                 && self.created <= LAST_TIME - 604_800_000
-                && self.events.len() <= MAX_ATTEMPTS * 5,
+                && self.events.len() <= MAX_ATTEMPTS * 5 + 1,
         )?;
         let mut s = State {
             state: "offered",
@@ -274,8 +353,12 @@ impl Card {
                     && e.at <= LAST_TIME
                     && (issuer || e.actor == s.receiver)
                     && e.previous == prefix.digest()?
-                    && s.allowed(issuer, e.actor == s.receiver, e.at < s.until)
-                        .contains(&e.action.name()),
+                    && (s
+                        .allowed(issuer, e.actor == s.receiver, e.at < s.until)
+                        .contains(&e.action.name())
+                        || (prefix.legacy_delivery()
+                            && e.actor == s.receiver
+                            && matches!(e.action, Action::VerifyStop { .. }))),
             )?;
             match &e.action {
                 Action::Claim { nonce } => {
@@ -288,8 +371,7 @@ impl Card {
                     s.state = "claimed";
                 }
                 Action::Confirm { comment } => {
-                    ensure(comment_of(comment,&t.issue) && !prefix.events.iter().any(|v|
-                        matches!(&v.action,Action::Confirm{comment:old} if comment==old)))?;
+                    ensure(comment_of(comment, &t.issue) && !prefix.used_comment(comment))?;
                     s.confirmed = true;
                 }
                 Action::Uncertain { detail } => {
@@ -302,7 +384,15 @@ impl Card {
                     effects,
                     stopped,
                     evidence,
+                    check,
                 } => {
+                    if let Some(check) = check {
+                        check.verify(&prefix, stopped, effects)?;
+                        ensure(!*complete || check.launched())?;
+                        ensure(!evidence.contains(&check.comment))?;
+                    } else {
+                        ensure(prefix.protocol() == PROTOCOL)?;
+                    }
                     text(summary, 512, false)?;
                     text(effects, 256, false)?;
                     text(stopped, 256, false)?;
@@ -318,9 +408,20 @@ impl Card {
                     s.uncertain = false;
                     s.state = "delivered";
                 }
+                Action::VerifyStop {
+                    check,
+                    stopped,
+                    effects,
+                } => {
+                    text(stopped, 256, false)?;
+                    text(effects, 256, false)?;
+                    check.verify(&prefix, stopped, effects)?;
+                    s.complete &= check.launched();
+                    ensure(matches!(prefix.events.last().map(|e|&e.action),
+                        Some(Action::Deliver{check:None,evidence,..}) if !evidence.contains(&check.comment)))?;
+                }
                 Action::Accept { comment } => {
-                    ensure(comment_of(comment,&t.issue) && !prefix.events.iter().any(|v|
-                        matches!(&v.action,Action::Confirm{comment:old} if comment==old)))?;
+                    ensure(comment_of(comment, &t.issue) && !prefix.used_comment(comment))?;
                     s.state = "accepted";
                 }
                 Action::Return { receiver, next } => {
@@ -340,6 +441,15 @@ impl Card {
             }
             prefix.events.push(e.clone());
         }
+        // Historical v1 chains still replay for local inspection. At the
+        // current head an unverified delivery cannot release any authority.
+        if self.legacy_delivery()
+            || (!s.confirmed
+                && self.unchecked_attempt()
+                && matches!(s.state, "returned" | "claimed"))
+        {
+            s.uncertain = true;
+        }
         Ok(s)
     }
 }
@@ -347,6 +457,6 @@ impl Card {
 pub(super) fn parse(raw: &str) -> Result<Card> {
     ensure(raw.len() <= LIMIT)?;
     let p: Packet = serde_json::from_str(raw).map_err(|_| BAD)?;
-    ensure(p.protocol == PROTOCOL && p.card.digest()? == p.digest)?;
+    ensure(p.protocol == p.card.protocol() && p.card.digest()? == p.digest)?;
     Ok(p.card)
 }

@@ -5,11 +5,16 @@ export type Topic = {
   issue: string; title: string; inputSha: string; goal: string; criteria: string
   limits: string; next: string; issuer: string; receiver: string; ttlMinutes: number
 }
+export type StopCheck = {
+  claim: string; comment: string; instance: 'exited' | 'neverStarted'; downstream: 'exited' | 'none'
+  effects: 'recorded' | 'none'; source: 'hostExit' | 'externalExit' | 'noLaunch'
+}
 export type Change =
   | { kind: 'claim'; nonce: string }
   | { kind: 'confirm' | 'accept'; comment: string }
   | { kind: 'uncertain'; detail: string }
-  | { kind: 'deliver'; complete: boolean; summary: string; effects: string; stopped: string; evidence: string[] }
+  | { kind: 'deliver'; complete: boolean; summary: string; effects: string; stopped: string; evidence: string[]; check?: StopCheck }
+  | { kind: 'verifyStop'; effects: string; stopped: string; check: StopCheck }
   | { kind: 'return'; receiver: string; next: string }
   | { kind: 'close'; reason: string }
 export type Operation = Change['kind']
@@ -37,7 +42,7 @@ type Request =
 
 export const operations: Record<Operation, string> = {
   claim: '申请领取', confirm: '确认领取人', uncertain: '报告状态未知', deliver: '交付或交还',
-  return: '退回或改派', accept: '登记验收', close: '关闭任务',
+  verifyStop: '补充停止核对', return: '退回或改派', accept: '登记验收', close: '关闭任务',
 }
 const stages: Record<Phase, string> = {
   offered: '待领取', claimed: '等待确认领取人', delivered: '待验收', accepted: '已登记验收',
@@ -48,6 +53,8 @@ export function label(item: Summary) {
   let title = stages[s.state]
   if (s.state === 'claimed' && s.confirmed) title = s.uncertain ? '状态未知，保留占用' : '已确认领取，执行情况待回传'
   if (s.state === 'delivered' && !s.complete) title = '已交还，未完成'
+  if (s.state === 'delivered' && s.uncertain) title = '停止待核对，保留占用'
+  if ((s.state === 'returned' || (s.state === 'claimed' && !s.confirmed)) && s.uncertain) title = '旧版退回，暂停领取'
   return item.expired && !['closed','accepted'].includes(s.state) ? '已到期 · ' + title : title
 }
 
@@ -62,10 +69,18 @@ const call = <T>(projectId: number, request: Request) =>
 function summary(i: Summary, repo: string) {
   const s = i.status
   valid(exact(i.uid, 32) && plain(i.title) && i.issue.startsWith('https://github.com/' + repo + '/issues/') &&
-    /^[1-9]\d*$/.test(i.issue.split('/').at(-1) ?? '') && positive(i.revision) && i.revision <= 16 &&
+    /^[1-9]\d*$/.test(i.issue.split('/').at(-1) ?? '') && positive(i.revision) && i.revision <= 17 &&
     login(i.actor) && login(s.receiver) && Object.hasOwn(stages, s.state) &&
     positive(i.updatedAt) && positive(s.until) && positive(s.attempt) && s.attempt <= 3 &&
     [i.issuer, i.expired, s.confirmed, s.uncertain, s.complete].every(b => typeof b === 'boolean'))
+}
+
+function checkStop(check: StopCheck) {
+  valid(check && exact(check.claim, 32) && plain(check.comment) &&
+    (check.effects === 'none' || check.effects === 'recorded') &&
+    (check.downstream === 'none' || check.downstream === 'exited') &&
+    ((check.instance === 'exited' && ['hostExit','externalExit'].includes(check.source)) ||
+      (check.instance === 'neverStarted' && check.source === 'noLaunch' && check.downstream === 'none' && check.effects === 'none')))
 }
 
 function event(e: Event) {
@@ -75,7 +90,12 @@ function event(e: Event) {
     case 'claim': return valid(exact(a.nonce, 32))
     case 'confirm': case 'accept': return valid(plain(a.comment))
     case 'uncertain': return valid(plain(a.detail))
-    case 'deliver': return valid([a.summary, a.effects, a.stopped].every(plain) && typeof a.complete === 'boolean' &&
+    case 'verifyStop':
+      checkStop(a.check)
+      return valid(plain(a.effects) && plain(a.stopped))
+    case 'deliver':
+      if (a.check !== undefined) checkStop(a.check)
+      return valid([a.summary, a.effects, a.stopped].every(plain) && typeof a.complete === 'boolean' &&
       Array.isArray(a.evidence) && a.evidence.length && a.evidence.length <= 4 && a.evidence.every(plain))
     case 'return': return valid(login(a.receiver) && plain(a.next))
     case 'close': return valid(plain(a.reason))
@@ -104,7 +124,9 @@ function same(a: unknown, b: unknown): boolean {
 
 function envelope(value: string, digest: string, card: Card) {
   valid(plain(value) && new TextEncoder().encode(value).length <= 65536)
-  valid(same(JSON.parse(value), { protocol: 'libravion.task.v1', digest, card }))
+  const verified = card.events.some(({ action }) => action.kind === 'verifyStop' ||
+    (action.kind === 'deliver' && action.check !== undefined))
+  valid(same(JSON.parse(value), { protocol: verified ? 'libravion.task.v2' : 'libravion.task.v1', digest, card }))
 }
 
 export async function list(projectId: number) {
@@ -134,6 +156,11 @@ export async function apply(projectId: number, repo: string, request: Write) {
   overview(result, repo)
   valid(exact(result.version) && positive(result.first) && result.first <= result.info.revision &&
     Array.isArray(result.allowed) && result.allowed.every(a => Object.hasOwn(operations, a)))
+  if (result.info.status.state === 'delivered' && result.info.status.uncertain) {
+    valid(result.allowed.every(kind => kind === 'verifyStop' && !result.info.issuer))
+  }
+  const status = result.info.status
+  if (status.uncertain && !status.confirmed && ['returned','claimed'].includes(status.state)) valid(!result.allowed.length)
   envelope(result.packet, result.digest, result.card)
   if ('uid' in request) valid(request.uid === result.card.uid)
   if (request.op === 'import') envelope(request.packet, result.digest, result.card)

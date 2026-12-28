@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { checkedStop, StopReview, type DraftCheck } from './StopReview'
 import { TextField } from './Parts'
 import { lengthOf, lines } from './model'
 import { operations, type Change, type Operation, type RecordView, type Topic } from './relayProtocol'
@@ -46,6 +47,7 @@ const tips: Record<Operation, string> = {
   claim: '核对目标、边界与输入后，把申请交给发起人。在原 Issue 确认唯一领取人前请勿开始。',
   confirm: '请在原 Issue 核对领取人、领取编号、授权和其他设备的状态，确保没有第二个领取人。',
   uncertain: '原进程、下游或副作用仍未核清时，请保持占用。不要在别处重试。',
+  verifyStop: '旧版记录没有分项核对。请按原领取编号补证，不确定时请保持占用。',
   deliver: '先核对原实例与下游都已停止。尚不确定时请保留占用。交还不会被记为完成。',
   return: '核对旧尝试已停止、已产生的副作用和剩余预算后再指定领取人。最多三次尝试，截止时间不变。',
   accept: '请先按原判据核对交付证据，再填写本次独立的验收评论地址。',
@@ -59,18 +61,19 @@ export function Decision({ view, kind, disabled, onSave, back }: {
   const [receiver, setReceiver] = useState(view.info.status.receiver)
   const [effects, setEffects] = useState('')
   const [stopped, setStopped] = useState('')
+  const [form, setForm] = useState<DraftCheck>({})
   const [links, setLinks] = useState('')
   const [complete, setComplete] = useState(false)
   const [checked, setChecked] = useState(false)
   const comment = kind === 'confirm' || kind === 'accept'
-  const labels = { claim:'', confirm:'领取登记评论地址', accept:'验收评论地址', uncertain:'未核清的事项',
+  const labels = { claim:'', verifyStop:'', confirm:'领取登记评论地址', accept:'验收评论地址', uncertain:'未核清的事项',
     deliver:'交付摘要与未解决问题', return:'下一步与整改要求', close:'关闭原因' }
   const limit = kind === 'deliver' ? 512 : 256
   const evidence = lines(links.split('\n')).map(normalize)
   function value(): Change | null {
     if (kind === 'claim') return { kind, nonce: '' }
     const text = main.trim()
-    if (!text || lengthOf(main) > limit) return null
+    if (kind !== 'verifyStop' && (!text || lengthOf(main) > limit)) return null
     if (kind === 'accept' || kind === 'confirm') {
       const prefix = view.card.topic.issue + '#issuecomment-'
       const address = normalize(text)
@@ -80,8 +83,12 @@ export function Decision({ view, kind, disabled, onSave, back }: {
     if (kind === 'return') return login(normalize(receiver)) && normalize(receiver) !== view.card.topic.issuer
       ? { kind, receiver: normalize(receiver), next: text } : null
     if (kind === 'close') return { kind, reason: text }
-    if (![effects, stopped].every(s => !!s.trim() && lengthOf(s) <= 256) || !evidence.length || evidence.length > 4) return null
-    return { kind, summary: text, effects: effects.trim(), stopped: stopped.trim(), evidence, complete }
+    const check = checkedStop(view, form, stopped, effects)
+    if (!check || ![effects, stopped].every(s => !!s.trim() && lengthOf(s) <= 256)) return null
+    if (kind === 'verifyStop') return { kind, check, effects: effects.trim(), stopped: stopped.trim() }
+    if (!evidence.length || evidence.length > 4 || evidence.includes(check.comment) ||
+        (check.instance === 'neverStarted' && complete)) return null
+    return { kind, check, summary: text, effects: effects.trim(), stopped: stopped.trim(), evidence, complete }
   }
   const data = value()
   const revise = <T,>(write: (next: T) => void) => (next: T) => { setChecked(false); write(next) }
@@ -89,11 +96,15 @@ export function Decision({ view, kind, disabled, onSave, back }: {
     <legend>{operations[kind]}</legend>
     <p>{tips[kind]}</p>
     {kind === 'return' && <TextField label="下一位领取人" value={receiver} onChange={revise(setReceiver)} limit={39} />}
-    {kind !== 'claim' && <TextField label={labels[kind]} value={main} onChange={revise(setMain)} limit={limit}
+    {kind !== 'claim' && kind !== 'verifyStop' && <TextField label={labels[kind]} value={main} onChange={revise(setMain)} limit={limit}
       {...(comment ? { hint: view.card.topic.issue + '#issuecomment-…' } : { rows: 2 })} />}
-    {kind === 'deliver' && <>
+    {(kind === 'deliver' || kind === 'verifyStop') && <>
+      <StopReview form={form} change={revise(setForm)} />
       <TextField label="已经发生的操作" value={effects} onChange={revise(setEffects)} rows={2} limit={256} />
       <TextField label="原实例和下游停止依据" value={stopped} onChange={revise(setStopped)} rows={2} limit={256} />
+      {!data && <small>请核对三项状态和证据类型，提供单独的停止核对评论及明确说明。未启动的任务只能交还。</small>}
+    </>}
+    {kind === 'deliver' && <>
       <TextField label="同库证据（每行一个）" value={links} onChange={revise(setLinks)} rows={3} hint="1–4 条 PR、提交、其他 Issue 或原 Issue 的评论地址" />
       <label className="wf-line"><input type="checkbox" checked={complete} onChange={e => revise(setComplete)(e.target.checked)} />
         已完成，提交验收（不选则交还未完成的任务）</label>
