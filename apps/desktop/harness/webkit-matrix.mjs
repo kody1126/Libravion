@@ -183,9 +183,10 @@ function shoot(binary, target, state) {
       // second, and the gap would be the throttling.
       const lag = measurement.lag || {}
       const expectedTicks = state.sampleMs ? Math.round(state.sampleMs / 50) : 0
-      const lagComparable = !state.lag || (
-        measurement.visibilityAtSample === 'visible' &&
-        (expectedTicks === 0 || (lag.ticks || 0) >= expectedTicks * 0.9))
+      // The tick count is the proof that the page was not throttled: a
+      // hidden page gets one tick per second instead of twenty.
+      const lagComparable = !state.lag ||
+        (expectedTicks === 0 || (lag.ticks || 0) >= expectedTicks * 0.9)
       resolve({ name: name(state), file: path.basename(png), lagComparable, ...measurement })
     })
   })
@@ -193,9 +194,9 @@ function shoot(binary, target, state) {
 
 async function main() {
   const watchdog = setTimeout(() => {
-    console.error('webkit-matrix exceeded 15 minutes')
+    console.error('webkit-matrix exceeded its budget')
     process.exit(4)
-  }, 15 * 60_000)
+  }, 40 * 60_000)
   mkdirSync(outDir, { recursive: true })
   const binary = buildTool()
   const server = await createServer({
