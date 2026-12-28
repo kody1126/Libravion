@@ -26,6 +26,29 @@ pub(crate) struct Server {
 }
 
 impl Server {
+    pub(in crate::local_resources) fn declaration(&self, id: &str) -> Option<String> {
+        if !self.selectable(Some(id)) {
+            return None;
+        }
+        // A declaration supplies neither credentials nor actual capabilities.
+        // Do not export excluded tool names or make assumptions when absent.
+        let names: Vec<_> = self
+            .tools
+            .iter()
+            .filter(|name| !self.excluded_tools.contains(name))
+            .map(String::as_str)
+            .collect();
+        let tools = if names.is_empty() {
+            "未列出".to_owned()
+        } else {
+            names.join("、")
+        };
+        Some(format!(
+            "MCP 声明 · {}\n声明的工具名：{}\n未确认连接与可用性，未授权调用。",
+            self.name, tools
+        ))
+    }
+
     pub(super) fn selectable(&self, id: Option<&str>) -> bool {
         id == Some(&self.id) && self.disabled != Some(true) && self.transport != "unknown"
     }

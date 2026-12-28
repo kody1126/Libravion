@@ -367,7 +367,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       else if (mode === 'isolated-string') startResp.isolatedDynamicTools = 'true'
       else if (mode !== 'legacy-omit-isolated') startResp.isolatedDynamicTools = true
       respond(startResp)
-      if (mode === 'b1-stream' || mode === 'workflow-stream') emit({ method: 'thread/started', params: { thread: startResp.thread } })
+      if (mode === 'b1-stream' || mode === 'workflow-stream' || mode === 'resource-stream') emit({ method: 'thread/started', params: { thread: startResp.thread } })
       break
     }
     case 'turn/interrupt':
@@ -407,7 +407,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       assert.deepEqual(params.sandboxPolicy,{type:'readOnly',networkAccess:false})
       if (engineering) assert.equal(params.approvalsReviewer,'user')
       else assert.deepEqual(params.environments, [])
-      if (mode==='b1-stream' || mode==='workflow-stream') {
+      if (mode==='b1-stream' || mode==='workflow-stream' || mode==='resource-stream') {
         assert.equal(params.summary, 'auto')
         assert.equal(params.serviceTierForTurn, 'default')
         if (mode === 'workflow-stream') {
@@ -416,6 +416,13 @@ for await (const line of createInterface({ input: process.stdin })) {
           assert.match(params.input[0].text, /^【Libravion · 工作流任务 v1】/)
           assert.match(params.input[0].text, /完成任务 task/)
           assert.doesNotMatch(params.input[0].text, /PRIVATE/)
+        } else if (mode === 'resource-stream') {
+          assert.equal(started, 1)
+          assert.equal(params.input.length, 1)
+          assert.match(params.input[0].text, /^【Libravion · 项目交接 v1】/)
+          assert.match(params.input[0].text, /\n> Skill protocol sample\n/)
+          assert.match(params.input[0].text, /check the format$/)
+          assert.doesNotMatch(params.input[0].text, /read_notes|not-for-export|private-args|MCP|fixture-only/)
         } else assert.equal(params.input[0].text, '中文流式测试')
         const turn = { id: turnId, status: 'inProgress' }
         const send = (method, extra) => emit({ method, params: { threadId, turnId, ...extra } })

@@ -18,6 +18,9 @@
 - [#56 脱敏 Task Relay](https://github.com/waynewayne893/Libravion/blob/f79b1dc2ad4564d3fde26ad33ab6e1c3db74393c/research/agent-system/task-relay/SKILL.md) 已取得。对照 [工程反馈](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8133200501) 和 [Asuka 离线复核](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8133237471) 采用有限建议、同一输入独立复算、未知保留占用和人工接续原则。未安装 Skill，未合入研究分支或重跑其 Python 实验。来源仓库根未见独立再分发许可，使用原生自有实现。
 - 327 · `5804f6eeccf589204d1947e28fce23b25d783e46`，接续停止凭据回归本机原生 92 通过、2 个在线测试忽略，前端相关 107、配置 3 通过。保留已完成旧版历史，未结算的文字核对须补证。
 - 328 · 只用已开放的 GitHub 列表。相关离线测试本机原生 120 通过、2 个在线测试忽略，前端 129、配置 3 通过。命令与对应远端 CI 按 [#55](https://github.com/waynewayne893/Libravion/pull/55) 的 Build 分开记录。
+- [Human 范围澄清](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8137279999) 优先本机真实接入、可操作的工作流、工程工作台和安装验收。保留已有功能，封存 #56 研究，不继续扩展动态团队、分布式调度或其他非必要基础设施。独立视觉候选 #54 保留原分支和审计边界。
+- [326 双平台固定回执](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8137688743) 已核。Mac 原生 798 通过、7 忽略，前端 557 通过，Windows 原生 477 通过、3 忽略。两端桌面配置各 3 通过。[327 CI](https://github.com/waynewayne893/Libravion/actions/runs/52215687931) 单列。
+- 328 · `ffed7247eacb12f74fa3ad7a51bde892cc023279`，仓库内引用核对。329 · 会话资源选择。本机相关原生 165 通过、2 个在线测试忽略，前端 160 与桌面配置 3 通过。类型、构建及 Windows gnullvm 交叉检查通过。
 - 缺口 · 未取得完整 37 项审计和上一份 Complete Personal Product & Workflow Goal。公开材料未能确认 R2-A、R2-B 与完整 P0/P1/P2 的逐条映射。按 Human 指示以公开证据继续，保留未核对状态。不能将摘要、旧协议或同名工具当作原件。收到原件后先比对差异和复用许可。
 - 代码路径相对 `apps/desktop/src` 和 `apps/desktop/src-tauri/src`，JS 测试相对 `apps/desktop/test`。历史真实记录仅说明当时版本。Windows 以单 Agent 回归为限，保留 Job Object，未在 Windows GUI 运行本轮候选。
 
@@ -35,7 +38,7 @@
 | 03.2、03.8–9 目录和工作区权限、真实改写与命令 | project_folder、engineering，Mac 独立目录绑定，Windows 原路径保留 | 318 · 目录与拒绝路径离线验证，Agent 工程写入阻塞 | 逐项复核、撤权、真实项目验收需独立授权 |
 | 03.3 Git 状态、差异及工作树中断恢复 | Mac project_git、ProjectGitPanel，Windows 不使用 Mac 写路径 | 314 · project-git、project_git::，P1-03 独立增量通过 | 验证外部竞争与掉电。提交、推送不继承工作树许可 |
 | 03.4、04.3 Human 终端隔离与清理 | Mac human_terminal、darwin_pty 与独立账本。Windows 保留 Job Object | 318 · human-terminal、human_terminal::，无进程 PTY 离线验证 | Human PTY 启动关闭。进程组空不能证明全部后代已退出 |
-| 03.6–7、04.5 本地 Skill 与资产选择 | Mac local_resources 解析所选声明，存项目指纹。Windows 保留原能力 | 308、318 · local-resources 离线验证 | 会话投递、真实兼容性待验。先核对 DSH 插件来源和许可 |
+| 03.6–7、04.5 本地 Skill 与资产选择 | Mac local_resources/handoff、project_context、ProjectSessionResources。项目收藏与一次性会话选择分开，绑定文件版本。Windows 保留原能力 | 329 · project-context、project_context::tests::resources、mac_b1_resources_across_two_synthetic_transports 离线通过。两个合成端点分别收到指定的 Skill 正文和 MCP 声明，不含未选内容、禁用工具和配置字段 | 只交付引用资料，不代表安装、执行 Skill 或启动外部 MCP。真实 Agent 收取、原生插件许可与授权的只读调用待验 |
 | 04.1–2 ARM64 构建、独立启动和退出 | Mac DMG 与 Windows 原生 CI 分开 | 318 · 本机隔离窗口真实验证，未替换 Applications | 临时签名仅作完整性核验，无 Developer ID、公证或分发承诺 |
 | 04.4 迁移前备份、异常回滚、重启恢复 | 共用 store、app_data；v11→12→13→14 | 318 · 真实应用配合成数据，备份保持、未决为 UNKNOWN、quick_check 通过 | 正式库未打开。降版须用匹配旧版本的可核验独立备份 |
 | 04.6–7 重新授权、更新、签名与兼容 | agent_auth、updates、software-update，双平台各自检查 | 314、318 · 互锁离线验证，签名更新阻塞 | 不复制账户。待批准可信签名和目标版本后验证升级及中止 |
@@ -81,6 +84,7 @@
 
 - 旧的 v13 工作流默认不允许接收追加任务。首次打开新版本前备份。新表记录全局暂停，并为项目接续卡保留独立记录和历史。未完成流程重启后不续发。勿把包含新字段的快照交给旧版。校验备份后，仅在另一独立目录由 Human 选择匹配旧版恢复。
 - 在工作流草稿中选取 Agent 节点，点“引用项目资料”再查找。每个节点至多 8 条，选首句或展开确认全文。24 KiB 资料预算计入 32 KiB 消息上限。只保存项目内版本和指纹，保存、启动、预览、登记和原生预检结束时核对。资料变更时保留旧流程和既有尝试，核清后复制草稿重新选择。已发送的内容不能从对方历史撤回。会话摘录保留原交接流程。Git 与 Markdown 是已保存的快照，重新校验目录绑定，不代表工作区现状。
+- 在 Mac 本地资源中预览并选入项目，回到这个项目的新会话，写好任务，在“项目上下文”点“选择项目 Skill 或 MCP”。查看公开信息后可选 Skill 说明、正文或指定的 MCP 服务声明。系统提示只读取这次选择的内容，预览完整首条消息后仍须确认、手动发送。附加最多 4 项、24 KiB，总消息 32 KiB。超限不截断，可改为仅说明。项目切换、文件替换、移出项目后重新预览。发送后的文本会进入本机会话和所选服务，撤销收藏不能收回这些内容。
 - 工作流普通复核会读前置结果。独立复算使用两个输入相同的节点、全新会话与不同 Provider，两个执行者都完成后才能汇合。草稿和实际派发均检查历史贡献者，拒绝重派造成的自我复核。复算前还须逐轮核对共用输入、前置材料、外部文件是否含有另一方答案，确认仅对当前预览有效。共用上游 Agent 的结论只算一份证据，即使中途经过人工节点。约束限于应用内传递，无法证明共享文件、外部工具、云端记忆及人员真正独立。
 - [#54 的键盘建议](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8132708184) 仅在 Kody 负责的工作流、终端和 Git 面板声明焦点顺序。采纳[终端措辞建议](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8131828649)，保持退出不明提示。未切换、合入或发布视觉候选。
 - 专项入口为 `workflow/tests/governance.rs`、`workflow/interlock.rs`、`test/workflow-panel.test.mjs`、`test/workflow-safety.test.mjs`。固定 SHA、日志摘要和重现命令随 [#49](https://github.com/waynewayne893/Libravion/issues/49) 增量更新。

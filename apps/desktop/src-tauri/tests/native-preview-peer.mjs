@@ -332,6 +332,13 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', line =
       recordPrompt()
       pendingPrompt = id
       const text = p.prompt?.[0]?.text ?? ''
+      if (scenario === 'resource-stream') {
+        if (agent !== 'dsh' || promptCount !== 1 || p.prompt.length !== 1 ||
+            !text.startsWith('【Libravion · 项目交接 v1】') || !text.includes('MCP 声明 · docs') ||
+            !text.includes('read_notes') || !text.endsWith('review the result') ||
+            /Skill protocol|edit_notes|private-args|fixture-only|not-for-export|unselected/.test(text)) process.exit(49)
+        return finishPrompt(update, 'end_turn', ['declaration received'])
+      }
       if (scenario === 'dual-runtime' && agent === 'dsh') {
         // Make overlap observable at the peer, and withhold the second chunk
         // until the test sees Codex's process-tree stop proof.

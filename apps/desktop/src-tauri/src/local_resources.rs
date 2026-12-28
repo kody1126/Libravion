@@ -1,6 +1,7 @@
 //! Scans are metadata-only. A separate, explicit request may project public
 //! fields from one revision of a fixed file. Project choices are bookmarks,
 //! never permission for a provider to execute or transmit anything.
+pub(crate) mod handoff;
 mod preview;
 mod projects;
 
@@ -388,6 +389,16 @@ pub(crate) async fn local_resource_request(
         let mut store = core.db().map_err(|_| "busy")?;
         if !permitted() {
             return Err("restricted".into());
+        }
+        if change.is_some() {
+            // Revoke before mutation. A removal followed by selecting the same
+            // revision must not resurrect an earlier grant, on either host.
+            crate::project_context::revoke_for_binding(
+                &store,
+                &window.state::<crate::native_preview::Host>(),
+                project_id,
+            )
+            .map_err(|_| "busy")?;
         }
         let items = projects::apply(&mut store, project_id, change).map_err(|_| "project")?;
         Ok(Reply::Project { project_id, items })

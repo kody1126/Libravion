@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import type { ProjectResource } from './localResourcesModel'
 import type { AgentId } from './agentCapability'
 
 export const categories = {
@@ -32,10 +33,11 @@ export type Entry = ContextRef & {
 export type ContextFolder = { path: string; boundAtMs: number; current: boolean }
 export type ProjectRecords = {
   projectId: number; name: string; entries: Entry[]
-  transfers: boolean; folder: ContextFolder | null
+  transfers: boolean; folder: ContextFolder | null; sessionResources?: boolean
 }
-export type Destination = { agentId: AgentId; modelId: string; text: string }
-export type ProjectScope = Omit<Destination, 'agentId'> & { agentId: AgentId | null; projectId: number | null; scope: string }
+export type SessionResource = { item: ProjectResource; portion: 'description' | 'markdown' | 'declaration' }
+export type Destination = { agentId: AgentId; modelId: string; text: string; resources?: SessionResource[] }
+export type ProjectScope = Omit<Destination, 'agentId' | 'resources'> & { agentId: AgentId | null; projectId: number | null; scope: string }
 export type ContextPreview = { ticket: string; preview: string }
 export type ProjectHandoff = ContextPreview & {
   projectId: number

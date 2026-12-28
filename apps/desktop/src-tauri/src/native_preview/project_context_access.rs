@@ -8,6 +8,7 @@ const CHANGED: &str = "会话不可用或归属已改变，请重新选择。";
 pub(super) struct Grant {
     project: i64,
     fingerprint: Vec<u8>,
+    resource_check: Option<Vec<u8>>,
     issued: Instant,
 }
 
@@ -150,6 +151,7 @@ impl Host {
         session: &str,
         model: &str,
         text: &str,
+        resource_check: Option<Vec<u8>>,
     ) -> Result<(), String> {
         let inner = self.inner.try_lock().map_err(|_| HANDOFF_INVALID)?;
         let row = fresh(&inner, project, agent, session, model)?;
@@ -168,6 +170,7 @@ impl Host {
         *slot = Some(Grant {
             project,
             fingerprint: proof,
+            resource_check,
             issued: Instant::now(),
         });
         Ok(())
@@ -198,7 +201,8 @@ impl Host {
         if grant.fingerprint != proof || grant.issued.elapsed() > Duration::from_secs(600) {
             return Err(HANDOFF_INVALID.into());
         }
-        Ok(())
+        crate::project_context::recheck_resources(grant.resource_check.as_deref())
+            .map_err(|_| HANDOFF_INVALID.into())
     }
 }
 

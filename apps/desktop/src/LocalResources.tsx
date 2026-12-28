@@ -4,20 +4,15 @@ import { Search, Star, EyeOff, Eye, RefreshCw, FileText, Plug } from 'lucide-rea
 import { LocalResourcePreview } from './LocalResourcesPreview'
 import { ProjectChoices, useProjectChoices, type Project } from './LocalResourcesProject'
 import {
-  filterResources, parseLocalResources, parseResourcePreferences, sources, toggleResourceMark,
+  filterResources, parseLocalResources, preferenceKey, readPreferences, sources, toggleResourceMark,
   type LocalResource, type ResourceFilter, type ResourceInventory, type ResourceMark, type ResourcePreferences,
   type ResourcePreview,
 } from './localResourcesModel'
 import './localResources.css'
 
-const preferenceKey = 'libravion.localResources.v1'
 const filters: [ResourceFilter, string][] = [
   ['all', '全部'], ['skill', 'Skills'], ['mcp', 'MCP 配置'], ['favorite', '收藏'], ['hidden', '已隐藏'],
 ]
-
-function readPreferences(): ResourcePreferences {
-  try { return parseResourcePreferences(localStorage.getItem(preferenceKey)) } catch { return new Map() }
-}
 
 function RevealResource({ item, label }: { item: LocalResource; label: string }) {
   const mounted = useRef(false)
@@ -139,7 +134,7 @@ function ResourceCatalog({ result, projects, project, onProject, preferences, ma
         </select>
       </label>}
       <ProjectChoices choices={choices} inventory={result.items} previews={previews} preferences={preferences} />
-      <p>{project ? '预览后可选入项目。选择仅保存在本机，不修改原文件、不载入对话或启动服务。'
+      <p>{project ? '预览后可选入项目。这里仅保存在本机，不修改原文件、不载入对话或启动服务。新建项目会话时，可在“项目上下文”单独选择本次附加的内容。'
         : projects.length ? '可直接预览。选择项目后可保存 Skill 和 MCP 服务器，也可使用 GitHub 只读工具。'
         : '可直接预览本机资源。在侧栏新建项目后，即可保存资源选择。'}</p>
     </div>

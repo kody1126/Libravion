@@ -171,3 +171,31 @@
   max-height: 20dvh;
   overflow-y: auto;
 }
+
+.pc-dialog .pc-session-resources {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  margin-block: 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.pc-dialog .pc-session-resources .pc-entry {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.pc-dialog .pc-session-resources label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+}
+.pc-dialog .pc-session-resources select {
+  max-width: 100%;
+}
+.pc-dialog .pc-session-resources :focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}

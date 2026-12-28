@@ -95,6 +95,22 @@ pub(crate) struct Destination {
     agent_id: String,
     model_id: String,
     text: String,
+    #[cfg(target_os = "macos")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    resources: Vec<crate::local_resources::handoff::Choice>,
+}
+
+impl Destination {
+    fn has_resources(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            !self.resources.is_empty()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -472,7 +488,18 @@ fn summary_text(rows: &[Entry]) -> Result<String> {
     Ok(text)
 }
 
-fn compose(rows: &[Entry], destination: &Destination) -> Result<String> {
+fn compose(
+    db: &Store,
+    host: &Host,
+    project: i64,
+    items: &[Reference],
+    destination: &Destination,
+) -> Result<(String, Option<Vec<u8>>)> {
+    let rows = if items.is_empty() && destination.has_resources() {
+        Vec::new()
+    } else {
+        selected(db, host, project, items, false)?
+    };
     if !matches!(
         destination.agent_id.as_str(),
         "codex" | "deepseek-harness" | "antigravity" | "minimax-code" | "cursor-agent"
@@ -498,10 +525,31 @@ fn compose(rows: &[Entry], destination: &Destination) -> Result<String> {
             body.replace('\n', "\n> ")
         ));
     }
+    #[cfg(target_os = "macos")]
+    let proof = if destination.has_resources() {
+        let (text, proof) =
+            crate::local_resources::handoff::project(&db.0, project, &destination.resources)?;
+        message.push_str(&text);
+        Some(proof)
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "macos"))]
+    let proof = None;
     message.push_str("\n本次任务\n");
     message.push_str(task);
     safe_text(&message, MAX_INPUT)?;
-    Ok(message)
+    Ok((message, proof))
+}
+
+pub(crate) fn recheck_resources(proof: Option<&[u8]>) -> Result<()> {
+    match proof {
+        None => Ok(()),
+        #[cfg(target_os = "macos")]
+        Some(bytes) => crate::local_resources::handoff::verify(bytes),
+        #[cfg(not(target_os = "macos"))]
+        Some(_) => Err(HANDOFF_INVALID.into()),
+    }
 }
 
 pub(crate) fn fingerprint(value: &impl Serialize) -> Result<Vec<u8>> {
@@ -519,12 +567,22 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
         "CREATE TEMP TABLE project_context_approvals(
            project_id INTEGER NOT NULL, stage TEXT NOT NULL, ticket TEXT NOT NULL UNIQUE,
            digest BLOB NOT NULL, issued INTEGER NOT NULL, floor INTEGER NOT NULL DEFAULT 0,
-           PRIMARY KEY(project_id,stage));",
+           resource_check BLOB, PRIMARY KEY(project_id,stage));",
     )?;
     Ok(())
 }
 
 fn issue(db: &Connection, project: i64, stage: &str, digest: &[u8]) -> Result<String> {
+    issue_checked(db, project, stage, digest, None)
+}
+
+fn issue_checked(
+    db: &Connection,
+    project: i64,
+    stage: &str,
+    digest: &[u8],
+    resource_check: Option<Vec<u8>>,
+) -> Result<String> {
     if stage == "codex" {
         db.execute(
             "DELETE FROM temp.project_context_approvals WHERE stage='codex'",
@@ -537,9 +595,9 @@ fn issue(db: &Connection, project: i64, stage: &str, digest: &[u8]) -> Result<St
         )?;
     }
     Ok(db.query_row(
-        "INSERT OR REPLACE INTO temp.project_context_approvals(project_id,stage,ticket,digest,issued)
-         VALUES(?,?,lower(hex(randomblob(24))),?,?) RETURNING ticket",
-        params![project,stage,digest,now()?], |r| r.get(0),
+        "INSERT OR REPLACE INTO temp.project_context_approvals(project_id,stage,ticket,digest,issued,resource_check)
+         VALUES(?,?,lower(hex(randomblob(24))),?,?,?) RETURNING ticket",
+        params![project,stage,digest,now()?,resource_check], |r| r.get(0),
     )?)
 }
 
@@ -549,17 +607,26 @@ fn spend(
     stage: &str,
     ticket: Option<&str>,
     digest: &[u8],
-) -> Result<i64> {
-    let row: Option<(i64, String, Vec<u8>, i64, i64)> = db
+) -> Result<(i64, Option<Vec<u8>>)> {
+    let row: Option<(i64, String, Vec<u8>, i64, i64, Option<Vec<u8>>)> = db
         .query_row(
             "DELETE FROM temp.project_context_approvals WHERE
             (?1 IS NOT NULL AND ticket=?1) OR (?1 IS NULL AND stage=?2)
-         RETURNING project_id,stage,digest,issued,floor",
+         RETURNING project_id,stage,digest,issued,floor,resource_check",
             params![ticket, stage],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
         )
         .optional()?;
-    let (owner, phase, proof, time, floor) = row.ok_or(HANDOFF_INVALID)?;
+    let (owner, phase, proof, time, floor, resource_check) = row.ok_or(HANDOFF_INVALID)?;
     if owner != project
         || phase != stage
         || proof != digest
@@ -567,7 +634,7 @@ fn spend(
     {
         return Err(HANDOFF_INVALID.into());
     }
-    Ok(floor)
+    Ok((floor, resource_check))
 }
 
 pub(crate) fn check_codex_dispatch(
@@ -589,14 +656,14 @@ pub(crate) fn check_codex_dispatch(
         )
         .optional()?
         .unwrap_or(-1);
-    spend(
+    let (_, resources) = spend(
         db,
         project,
         "codex",
         None,
         &fingerprint(&(session, model, text))?,
     )?;
-    Ok(())
+    recheck_resources(resources.as_deref())
 }
 
 fn request(db: &mut Store, host: &Host, project: i64, request: Request) -> Result<Value> {
@@ -695,7 +762,7 @@ fn request(db: &mut Store, host: &Host, project: i64, request: Request) -> Resul
             )
         }
         Preview { items, destination } => {
-            let preview = compose(&selected(db, host, project, &items, false)?, &destination)?;
+            let (preview, _) = compose(db, host, project, &items, &destination)?;
             let ticket = issue(
                 conn,
                 project,
@@ -712,7 +779,7 @@ fn request(db: &mut Store, host: &Host, project: i64, request: Request) -> Resul
         } => {
             let digest = fingerprint(&(&items, &destination, &preview))?;
             spend(conn, project, "preview", Some(&ticket), &digest)?;
-            if preview != compose(&selected(db, host, project, &items, false)?, &destination)? {
+            if preview != compose(db, host, project, &items, &destination)?.0 {
                 return Err(HANDOFF_INVALID.into());
             }
             // An existing, empty conversation with the same title must never
@@ -736,14 +803,14 @@ fn request(db: &mut Store, host: &Host, project: i64, request: Request) -> Resul
             preview,
             session_id,
         } => {
-            let floor = spend(
+            let (floor, _) = spend(
                 conn,
                 project,
                 "approved",
                 Some(&ticket),
                 &fingerprint(&(&items, &destination, &preview))?,
             )?;
-            let message = compose(&selected(db, host, project, &items, false)?, &destination)?;
+            let (message, resource_check) = compose(db, host, project, &items, &destination)?;
             if message != preview {
                 return Err(HANDOFF_INVALID.into());
             }
@@ -754,11 +821,12 @@ fn request(db: &mut Store, host: &Host, project: i64, request: Request) -> Resul
                      AND NOT EXISTS (SELECT 1 FROM session_lifecycle WHERE session=s.id)",
                     params![session_id,project,floor], |r| r.get(0),
                 ).optional()?.ok_or(HANDOFF_INVALID)?;
-                issue(
+                issue_checked(
                     conn,
                     project,
                     "codex",
                     &fingerprint(&(session, destination.model_id, &message))?,
+                    resource_check,
                 )?;
             } else {
                 host.approve_project_dispatch(
@@ -768,6 +836,7 @@ fn request(db: &mut Store, host: &Host, project: i64, request: Request) -> Resul
                     &session_id,
                     &destination.model_id,
                     &message,
+                    resource_check,
                 )?;
             }
             Ok(json!({"message":message}))
@@ -793,6 +862,27 @@ pub(crate) async fn project_context_request(
         let core = window.state::<Core>();
         let host = window.state::<Host>();
         let _guard = core.updates.begin_agent_operation()?;
+        #[cfg(target_os = "macos")]
+        if let Request::Preview { destination, .. }
+        | Request::Confirm { destination, .. }
+        | Request::Redeem { destination, .. } = &request
+        {
+            if destination.has_resources() {
+                if crate::provider_stats::no_provider_mode()
+                    || crate::mac_desktop::root().is_none()
+                    || core.control.requested().unwrap_or(true)
+                {
+                    return Err("当前模式无法附加本地资源。".into());
+                }
+                if matches!(&request, Request::Preview { .. }) {
+                    crate::local_resources::handoff::confirm_read(
+                        &window,
+                        project_id,
+                        &destination.resources,
+                    )?;
+                }
+            }
+        }
         #[cfg(target_os = "macos")]
         if let Request::Transfer {
             bound_at_ms,
@@ -828,7 +918,20 @@ pub(crate) async fn project_context_request(
             None
         };
         let mut db = core.db()?;
-        self::request(&mut db, &host, project_id, request).map_err(public_error)
+        #[cfg(target_os = "macos")]
+        let listing = matches!(&request, Request::List);
+        let result = self::request(&mut db, &host, project_id, request).map_err(public_error)?;
+        #[cfg(target_os = "macos")]
+        if listing {
+            let mut result = result;
+            result["sessionResources"] = json!(
+                !crate::provider_stats::no_provider_mode()
+                    && crate::mac_desktop::root().is_some()
+                    && !core.control.requested().unwrap_or(true)
+            );
+            return Ok(result);
+        }
+        Ok(result)
     })
     .await
     .map_err(|_| "未能确认项目记录操作的结果，请刷新后核对。".to_owned())?
@@ -844,11 +947,22 @@ fn public_error(error: Box<dyn std::error::Error + Send + Sync>) -> String {
     }
 }
 
+#[cfg(all(test, target_os = "macos"))]
+mod resource_pair;
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use resource_pair::exercise_resource_transports;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::{Edit, WORKSPACE_SCHEMA_VERSION};
     use std::{fs, path::PathBuf};
+
+    #[cfg(target_os = "macos")]
+    mod resources {
+        use super::*;
+        include!("project_context/resource_tests.rs");
+    }
 
     #[cfg(target_os = "macos")]
     mod transfers {
@@ -1067,8 +1181,10 @@ mod tests {
     fn failed_v10_upgrade_stays_at_v10_with_data_untouched() -> Result<()> {
         let f = Fixture::new()?;
         crate::store::prior_fixture(&f.db.0, 10)?;
-        f.db.0.execute_batch("CREATE TABLE project_context_revisions(old TEXT);
-            INSERT INTO project_context_revisions VALUES('keep me');")?;
+        f.db.0.execute_batch(
+            "CREATE TABLE project_context_revisions(old TEXT);
+            INSERT INTO project_context_revisions VALUES('keep me');",
+        )?;
         let root = f.root.clone();
         let path = f.path.clone();
         drop(f);

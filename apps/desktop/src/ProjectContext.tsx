@@ -9,12 +9,16 @@ import './projectContext.css'
 // The send handler and the visible control must use the same approval. Keep it
 // separate from reusable text drafts and invalidate on the first scope change.
 export function useProjectContext(target: ProjectScope, onNewInProject?: () => void) {
-  const [open, setOpen] = useState(false)
+  const [openedOn, setOpenedOn] = useState<ProjectScope | null>(null)
   const [attached, setAttached] = useState<ProjectHandoff | null>(null)
   const [stale, setStale] = useState(false)
   const pending = useRef<ProjectHandoff | null>(null)
   const previous = useRef(target)
   const { projectId, agentId, modelId, scope, text } = target
+  // Never mount a fresh dialog for a new scope on the way to closing
+  // the old one. Child layout effects run before the parent cleanup.
+  const open = !!openedOn && openedOn.projectId === projectId && openedOn.scope === scope &&
+    openedOn.agentId === agentId && openedOn.modelId === modelId && openedOn.text === text
   const visible = attached && matchesDestination(attached, target) ? attached : null
 
   function detach() {
@@ -31,7 +35,7 @@ export function useProjectContext(target: ProjectScope, onNewInProject?: () => v
     const moved = old.projectId !== projectId || old.scope !== scope || old.agentId !== agentId
     const changed = old.modelId !== modelId || old.text !== text
     if (!moved && !changed) return
-    setOpen(false)
+    setOpenedOn(null)
     const needsReview = !moved && (pending.current !== null || stale)
     detach()
     setStale(needsReview)
@@ -48,7 +52,7 @@ export function useProjectContext(target: ProjectScope, onNewInProject?: () => v
     const expiry = window.setTimeout(() => {
       if (pending.current !== attached) return
       detach()
-      setOpen(false)
+      setOpenedOn(null)
       setStale(true)
     }, 10 * 60 * 1000)
     return () => window.clearTimeout(expiry)
@@ -62,7 +66,7 @@ export function useProjectContext(target: ProjectScope, onNewInProject?: () => v
     pending.current = value
     setAttached(value)
     setStale(false)
-    setOpen(false)
+    setOpenedOn(null)
   }
 
   let current = false
@@ -88,9 +92,11 @@ export function useProjectContext(target: ProjectScope, onNewInProject?: () => v
       <div className="pc-control">
         <button type="button" className="pc-open" aria-haspopup="dialog" aria-expanded={open}
           title={stale ? '交接已过期或内容有变动，请重新预览或移除' : '管理项目记录，选择要交接的内容'}
-          onClick={() => setOpen(true)}>
+          onClick={() => setOpenedOn({ ...target })}>
           <BookOpenText size={15} aria-hidden="true" />
-          {stale ? '重新预览交接' : visible ? '已附 ' + visible.items.length + ' 条记录' : '项目上下文'}
+          {stale ? '重新预览交接' : visible?.destination.resources?.length
+            ? '已附 ' + (visible.items.length + visible.destination.resources.length) + ' 项'
+            : visible ? '已附 ' + visible.items.length + ' 条记录' : '项目上下文'}
         </button>
         {(stale || visible) && (
           <button type="button" className="pc-detach" aria-label="移除本次交接" title="移除本次交接" onClick={detach}>
@@ -100,7 +106,7 @@ export function useProjectContext(target: ProjectScope, onNewInProject?: () => v
         {open && (
           <ProjectContextDialog key={String(projectId) + '-' + scope} projectId={projectId}
             destination={agentId ? { agentId, modelId, text: text.trim() } : null} attached={visible}
-            onClose={() => setOpen(false)} onAttach={attach} onDetach={detach}
+            onClose={() => setOpenedOn(null)} onAttach={attach} onDetach={detach}
             onNewInProject={onNewInProject} />
         )}
       </div>

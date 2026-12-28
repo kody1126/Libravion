@@ -119,6 +119,11 @@ export function parseLocalResources(value: unknown): ResourceInventory | null {
   return { items, partial: value.partial }
 }
 
+export const preferenceKey = 'libravion.localResources.v1'
+export function readPreferences(): ResourcePreferences {
+  try { return parseResourcePreferences(localStorage.getItem(preferenceKey)) } catch { return new Map() }
+}
+
 export function parseResourcePreferences(raw: string | null): ResourcePreferences {
   const result = new Map<string, ResourceMark>()
   if (!raw || raw.length > 100_000) return result

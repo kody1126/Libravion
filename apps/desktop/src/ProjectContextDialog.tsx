@@ -4,11 +4,13 @@ import { AGENT_DISPLAY_NAMES } from './agentCapability'
 import {
   categories, contextRequest, discardApproval, reference,
   type Category, type ContextPreview, type ContextRef, type Destination, type Entry,
-  type ContextFolder, type ProjectHandoff, type ProjectRecords, type Source, type Sources, type TransferPreview,
+  type ContextFolder, type ProjectHandoff, type ProjectRecords, type SessionResource, type Source, type Sources, type TransferPreview,
 } from './projectContextModel'
 import {
   confirmTransfer, FileConfirmation, FileReview, noTransferChoice, ProjectFiles, reviewTransfer,
 } from './ProjectContextTransfer'
+
+import { ProjectSessionResources, sessionCatalog, withDetails, type Catalog } from './ProjectSessionResources'
 
 type Props = {
   projectId: number
@@ -68,7 +70,7 @@ function Revision({ row }: { row: Entry }) {
   )
 }
 
-export function ProjectContextDialog({ projectId, destination, attached, onClose, onAttach, onDetach, onNewInProject }: Props) {
+export function ProjectContextDialog({ projectId, destination: base, attached, onClose, onAttach, onDetach, onNewInProject }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const pane = useRef<HTMLDivElement>(null)
   const composing = useRef(false)
@@ -81,6 +83,9 @@ export function ProjectContextDialog({ projectId, destination, attached, onClose
   const [records, setRecords] = useState<ProjectRecords | null>(null)
   const [page, setPage] = useState<Page>({ type: attached ? 'attached' : 'list' })
   const [selected, setSelected] = useState<ContextRef[]>([])
+  const [catalog, setCatalog] = useState<Catalog | null>(null)
+  const [resources, setResources] = useState<SessionResource[]>([])
+  const destination = base && resources.length ? { ...base, resources } : base
   const [category, setCategory] = useState<Category>('goal')
   const [body, setBody] = useState('')
   const [choice, setChoice] = useState('')
@@ -127,6 +132,8 @@ export function ProjectContextDialog({ projectId, destination, attached, onClose
         // The write has committed. Retire its controls before the next read
         // so a lost refresh cannot offer the same addition a second time.
         setRecords(null)
+        setResources([])
+        setCatalog(null)
         setPage({ type: 'list' })
         setSelected([])
         setBody('')
@@ -143,6 +150,8 @@ export function ProjectContextDialog({ projectId, destination, attached, onClose
     }, result => {
       setRecords(result)
       setSelected([])
+      setResources([])
+      setCatalog(null)
       setBody('')
       setLoaded(null)
       setPage({ type: 'list' })
@@ -256,7 +265,19 @@ export function ProjectContextDialog({ projectId, destination, attached, onClose
           </div>
           {notice && <p role="status" className="pc-notice">{notice}</p>}
           {records?.transfers && <ProjectFiles folder={records.folder} busy={busy} count={selected.length} onReview={reviewFile} />}
-          {!busy && records && active.length === 0 && (
+          {records?.sessionResources === true && !onNewInProject && <ProjectSessionResources
+            catalog={catalog} selected={resources} busy={busy}
+            onLoad={() => void run(() => {
+              const token = generation.current
+              return sessionCatalog(projectId, () => generation.current === token)
+            }, result => {
+              setCatalog(result)
+              setResources([])
+            })}
+            onDetails={file => { if (catalog) void run(() => withDetails(catalog, file), setCatalog) }}
+            onSelect={items => { if (currentView && !running.current) { setResources(items); setError('') } }}
+          />}
+          {!busy && records && active.length === 0 && !catalog && (
             <div className="pc-empty">
               <strong>留下目标、成果或下一步</strong>
               <span>先添加记录，或从已完成的会话中摘录。切换 Agent 后，勾选要交接的内容。</span>
@@ -301,7 +322,8 @@ export function ProjectContextDialog({ projectId, destination, attached, onClose
       )
       actions = (
         <>
-          <small>{selected.length ? '已选 ' + selected.length + ' 条' : '默认不附加任何记录'}
+          <small>{resources.length ? '已选 ' + selected.length + ' 条记录、' + resources.length + ' 项资源'
+            : selected.length ? '已选 ' + selected.length + ' 条' : '默认不附加任何记录'}
             {onNewInProject ? ' · 在项目中新建会话后，可重新选择记录并预览交接。' :
               !canAttach && ' · 选择可用模型并写好消息后可预览交接。'}
             {hasSummary && ' · 生成摘要时请只选原始记录。'}
@@ -312,7 +334,7 @@ export function ProjectContextDialog({ projectId, destination, attached, onClose
             {onNewInProject
               ? <button type="button" className="primary" disabled={busy}
                   onClick={() => { if (currentView && !running.current) { onClose(); onNewInProject() } }}>在项目中继续</button>
-              : <button type="button" className="primary" disabled={busy || !selected.length || !canAttach}
+              : <button type="button" className="primary" disabled={busy || (!selected.length && !resources.length) || !canAttach}
                   onClick={() => preview('preview')}>预览交接</button>}
           </div>
         </>
@@ -450,6 +472,8 @@ export function ProjectContextDialog({ projectId, destination, attached, onClose
       const review = page.type === 'preview' ? page : null
       content = <>
         <p>接收方为 <strong>{recipient}</strong>。以下是首条消息的完整内容。确认后请在 10 分钟内手动发送。</p>
+        {!!(review ? resources.length : attached?.destination.resources?.length) &&
+          <p>所选资源将以引用文本发送并保留在会话中。请逐行核对，不要发送私人信息或未经许可的内容。</p>}
         <pre className="pc-preview">{review?.data.preview ?? attached?.preview}</pre>
       </>
       actions = review && destination ? (

@@ -510,3 +510,129 @@ test('unbound projects guide users to bind a folder without offering file operat
   assert.doesNotMatch(textOf(root), /导出所选/)
   assert.deepEqual(calls.map(c => c.op), ['list'])
 })
+
+function resourceContext(t, intercept) {
+  const skill = { id: '1'.repeat(64), revision: '2'.repeat(64), name: 'docs', kind: 'skill', source: 'shared', bytes: 180, modifiedAt: null }
+  const hidden = { ...skill, id: '3'.repeat(64), name: 'hidden-name' }
+  const stale = { ...skill, id: '4'.repeat(64), name: 'old-version' }
+  const mcp = { ...skill, id: '5'.repeat(64), kind: 'mcp', source: 'cursor', name: 'mcp.json' }
+  const server = { id: '6'.repeat(64), name: 'docs-service', disabled: null, transport: 'command',
+    tools: ['read_notes'], excludedTools: ['edit_notes'] }
+  const mark = (item, serverId = null) => ({ id: item.id, revision: item.revision, serverId })
+  const bound = [mark(skill), mark(hidden), { ...mark(stale), revision: '7'.repeat(64) }, mark(mcp, server.id)]
+  const events = host(t, (request, projectId) => {
+    if (request.op === 'list') return { projectId, name: '演示项目', entries: [], sessionResources: true }
+  })
+  const base = globalThis.__TAURI_INTERNALS__.invoke
+  const oldStorage = globalThis.localStorage
+  const calls = []
+  globalThis.localStorage = { getItem: () => JSON.stringify([[hidden.id, 'hidden']]), setItem() { assert.fail('no writes') } }
+  t.after(() => { if (oldStorage) globalThis.localStorage = oldStorage; else delete globalThis.localStorage })
+  globalThis.__TAURI_INTERNALS__.invoke = async (command, args) => {
+    if (command === 'project_context_request') return base(command, args)
+    calls.push([command, args])
+    const extra = intercept?.(command, args)
+    if (extra !== undefined) return extra
+    if (command === 'local_resources_snapshot') return { items: [skill, hidden, stale, mcp], partial: false }
+    assert.equal(command, 'local_resource_request')
+    const r = args.request
+    if (r.op === 'list') return { projectId: r.projectId, items: bound }
+    assert.equal(r.op, 'preview')
+    if (r.id === skill.id) return { id: skill.id, revision: skill.revision, kind: 'skill', name: 'writer', description: '整理发布说明' }
+    assert.equal(r.id, mcp.id)
+    return { id: mcp.id, revision: mcp.revision, kind: 'mcp', partial: false,
+      servers: [server, { ...server, id: '8'.repeat(64), name: 'not-chosen' }] }
+  }
+  return { calls, events, skill: bound[0], server: bound[3] }
+}
+
+test('a new session explicitly selects just the reviewed skill and MCP declaration, without a project-note prerequisite', async t => {
+  const { events, calls, skill, server } = resourceContext(t)
+  const h = await mount(t)
+  await click(h.root, '项目上下文')
+  assert.deepEqual(calls, [])
+  await click(h.root, '选择项目 Skill 或 MCP')
+  assert.equal(calls.length, 2)
+  assert.equal(button(h.root, '预览交接').props.disabled, true)
+  assert.doesNotMatch(textOf(h.root), /hidden-name|old-version|整理发布说明/)
+  assert.match(textOf(h.root), /已略过 1 项隐藏资源/)
+  await act(async () => label(h.root, '查看公开信息 共享目录 · docs').props.onClick())
+  assert.equal(label(h.root, '附加 共享目录 · docs').props.value, '')
+  await change(h.root, '附加 共享目录 · docs', 'description')
+  await change(h.root, '附加 共享目录 · docs', 'markdown')
+  await act(async () => label(h.root, '查看公开信息 Cursor · mcp.json').props.onClick())
+  assert.doesNotMatch(textOf(h.root), /not-chosen|edit_notes/)
+  await act(async () => { label(h.root, '仅附加声明 docs-service').props.onChange({ target: { checked: true } }) })
+  assert.equal(events.length, 1)
+  assert.equal(button(h.root, '生成交接摘要').props.disabled, true)
+  await click(h.root, '预览交接')
+  assert.match(textOf(h.root), /保留在会话中/)
+  await click(h.root, '确认附加到本次消息')
+  assert.match(textOf(h.root), /已附 2 项/)
+  let taken
+  await act(async () => { taken = h.state.take() })
+  const target = { ...scope, sessionId: '73' }
+  assert.equal(await resolveProjectHandoff(taken, target), task)
+  await assert.rejects(resolveProjectHandoff(taken, target))
+  assert.deepEqual(events.map(e => e.op), ['list', 'preview', 'confirm', 'discard', 'redeem'])
+  assert.deepEqual(events[3], { projectId: 7, op: 'discard', ticket: 'unconfirmed' })
+  assert.equal(events[4].ticket, 'approved')
+  for (const event of [events[1], events[2], events[4]]) {
+    assert.deepEqual(event.items, [])
+    assert.deepEqual(event.destination.resources, [
+      { item: skill, portion: 'markdown' }, { item: server, portion: 'declaration' },
+    ])
+    assert.doesNotMatch(JSON.stringify(event.destination), /writer|整理发布说明|read_notes|mcp\.json/)
+  }
+  assert.equal(calls.length, 4)
+})
+
+test('reloading removes picks, and no result or detached selection can cross project changes', async t => {
+  let resolve
+  let delay = false
+  const { calls, events } = resourceContext(t, (command, args) => {
+    if (delay && command === 'local_resource_request' && args.request.op === 'preview') {
+      return new Promise(done => { resolve = done })
+    }
+  })
+  const h = await mount(t)
+  await click(h.root, '项目上下文')
+  await click(h.root, '选择项目 Skill 或 MCP')
+  await act(async () => label(h.root, '查看公开信息 共享目录 · docs').props.onClick())
+  await change(h.root, '附加 共享目录 · docs', 'description')
+  assert.equal(button(h.root, '预览交接').props.disabled, false)
+  const old = label(h.root, '附加 共享目录 · docs').props.onChange
+  await click(h.root, '重新载入并清空选择')
+  assert.equal(button(h.root, '预览交接').props.disabled, true)
+  assert.doesNotMatch(textOf(h.root), /整理发布说明/)
+  delay = true
+  const read = label(h.root, '查看公开信息 共享目录 · docs').props.onClick
+  await act(async () => { read() })
+  const before = calls.length
+  await h.update({ ...scope, projectId: 8, scope: 'new:8:codex' })
+  await h.update(scope)
+  await click(h.root, '项目上下文')
+  await act(async () => { resolve({ kind: 'skill', description: 'old' }); read(); old({ target: { value: 'markdown' } }) })
+  assert.equal(calls.length, before)
+  assert.equal(button(h.root, '预览交接').props.disabled, true)
+  assert.doesNotMatch(textOf(h.root), /整理发布说明|old|docs|已附/)
+  assert.deepEqual(events.map(e => e.op), ['list', 'list'])
+})
+
+test('a closed resource picker cannot start the metadata scan on a late bookmark response', async t => {
+  let complete
+  const { calls, events } = resourceContext(t, command => {
+    if (command === 'local_resource_request') return new Promise(resolve => { complete = resolve })
+  })
+  const h = await mount(t)
+  await click(h.root, '项目上下文')
+  await click(h.root, '选择项目 Skill 或 MCP')
+  await h.update({ ...scope, projectId: 9 })
+  await h.update(scope)
+  await act(async () => { complete({ projectId: 7, items: [
+    { id: '1'.repeat(64), revision: '2'.repeat(64), serverId: null },
+  ] }) })
+  assert.deepEqual(events.map(e => [e.projectId, e.op]), [[7, 'list']])
+  assert.deepEqual(calls.map(([op]) => op), ['local_resource_request'])
+  assert.equal(h.state.take(), undefined)
+})
