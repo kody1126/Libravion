@@ -10,8 +10,8 @@
 - 318 · `1f0def67a4bcb18a814612e4665c9c057e0e041d`。[CI](https://github.com/waynewayne893/Libravion/actions/runs/52152122364) Windows 原生 441 通过、3 忽略，Mac 托管运行器未获分配，作业取消，整体失败。见[固定回执](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8135535646)。[316 的两项回归](https://github.com/waynewayne893/Libravion/actions/runs/52151424183) 涉及迁移版号和工作流折叠时输入框挂载，`2a018f7eaefc2151ec113a97cbe0f09c8dbb9125` 保留切换断言并增加 v13 表校验。本地专项 53/53，前端 541/541，相关 Rust 172 通过、2 忽略。ARM64 DMG 0.2.0-preview.4 摘要 `350a48b2b57479f205938d73148a068e623d0531028be532e80bfce0fe9b969c`。本机隔离启动和从 288、314 的合成库升级均通过。
 - [318 独立增量复验](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8135663700) 在 Linux 完成 96 项前端回归与 v13 SQL 层检查，提出 P1-04。工程 HOLD，日用 BLOCKED。
 - 320 · `809119f54be969c062ff0468ef1bc8d3052a5e39` 的 [CI](https://github.com/waynewayne893/Libravion/actions/runs/52203683668) 失败。[回执](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8136124209) 记录 Windows 451 通过、3 忽略，Mac 759 通过、12 失败、7 忽略。使用 `TMPDIR=/tmp` 复现 Darwin 临时根别名被禁止跟随符号链接的检查拒绝。仅修复合成测试的临时父目录，`8e94753cd80a4a3201e54f977e450eb845f16d4f` 同一条件下 14 项通过，包括拒绝路径别名的反测。未更改生产路径检查。
-- 322 · `0681658314d6dc57b0c92d75a299cfb44f1ae642`。[P1-04 固定回执](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8136483122) 待 Asuka 复验。[CI](https://github.com/waynewayne893/Libravion/actions/runs/52206446265) Windows 458 通过、3 忽略，Mac 托管运行器容量不足，作业取消。全局结果失败。本机原生专项 173 通过、前端相关 64 通过、桌面配置 3 通过。ARM64 DMG SHA-256 `0c11fb6db69094dd92d3511757586b17b89fd413d9d45cd184699f44cda680f3`。全新隔离根与 288、314 合成库升级通过。318 的第二次启动遇到 AppKit 菜单阻塞退出，正常关闭、核对完整性，`f721c4dd` 将合成启动设为隐藏，318 与 v11 升级重启复测通过。正式安装路径未执行。
-- [Asuka 对 322、324 的增量复验](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8136826092) 固定 `94a5d2a004a9047d3b6890368471726ca23f6976`，P1-04 源码方向 CONDITIONAL_PASS，工程 HOLD，待原生复核。独立 Linux 前端 68/68、桌面配置 3/3、合成 v13→v14 的保留、约束与回滚通过。接续卡未获真实异地验证。
+- 322 · `0681658314d6dc57b0c92d75a299cfb44f1ae642`。[P1-04 固定回执](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8136483122) 当时待 Asuka 复验。[CI](https://github.com/waynewayne893/Libravion/actions/runs/52206446265) Windows 458 通过、3 忽略，Mac 托管运行器容量不足，作业取消。全局结果失败。本机原生专项 173 通过、前端相关 64 通过、桌面配置 3 通过。ARM64 DMG SHA-256 `0c11fb6db69094dd92d3511757586b17b89fd413d9d45cd184699f44cda680f3`。全新隔离根与 288、314 合成库升级通过。318 的第二次启动遇到 AppKit 菜单阻塞退出，正常关闭、核对完整性，`f721c4dd` 将合成启动设为隐藏，318 与 v11 升级重启复测通过。正式安装路径未执行。
+- [Asuka 对 322、324 的增量复验](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8136826092) 固定 `94a5d2a004a9047d3b6890368471726ca23f6976`，P1-04 源码方向 CONDITIONAL_PASS，工程 HOLD，当时待原生复核。独立 Linux 前端 68/68、桌面配置 3/3、合成 v13→v14 的保留、约束与回滚通过。接续卡未获真实异地验证。
 - [AGY 对 #56 的独立审计](https://github.com/waynewayne893/Libravion/blob/4f778605f4aea42c3cb950f01cdbb2c644c8c72c/research/agent-system/audit/Agent-System-Independent-Audit.md) 对应研究稿 `365b6fb7`。其 14 项发现属于研究包，其中 D-04 在 #55 也有独立复现。研究包接入 HOLD。未引入原型代码、第二个调度器或额外计费账本。未获准核查研究资料中的私人项目。
 - 324 · [固定回执](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8137113828) 和 [Actions 双平台成功](https://github.com/waynewayne893/Libravion/actions/runs/52209052711)。macOS 前端 551/551、桌面配置 3/3、原生 788 通过、7 忽略，Windows 配置 3/3、原生 467 通过、3 忽略。包含 7 项 ACP 工作流恢复、14 项 Mac Antigravity 合成测试。不能替代独立验收。
 - 325 · `c36b784fef0b5562799285c5ea2e5e7866a3e5c2`。326 · `d1b0edce68c35bab8620671e9add3e75225eb2cc`。以下本机结果以 326 为准。本机原生 221、前端相关 127、配置 3 通过。[此版 CI](https://github.com/waynewayne893/Libravion/actions/runs/52212101836) 单列。ARM64 DMG SHA-256 `28992980292e72bab684e747835d3fc03fac02f99871a290e8145987b889806c`，在合成目录验证 288、314、318 和重建 v11 的备份、升级、重启及待核对保留，未验证正式安装。
@@ -23,10 +23,34 @@
 - 328 · `ffed7247eacb12f74fa3ad7a51bde892cc023279`，仓库内引用核对。329 · 会话资源选择。本机相关原生 165 通过、2 个在线测试忽略，前端 160 与桌面配置 3 通过。类型、构建及 Windows gnullvm 交叉检查通过。
 - [Asuka 复核至 327](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8137786051) 确认 P1-04 离线回归及 D-04 规划层通过。L04 当时仅源码与前端有条件通过，待核原生结果。真实路径与后续增量不在该结论内。
 - 329 · `733dd6ef5ced65cb63b4e59abd240c8e080cc9bd`。330 · 核验期间的额度通知先在两条合成路径复现误发（exit 101）。修复后本机原生 139 通过、1 项真实探针忽略，前端 185 与配置 3 通过，类型、构建和 Windows gnullvm 交叉检查通过。
-- [327 双端 CI 与回执](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8138290600) 已回读。Mac 前端 559、原生 801 通过、7 忽略，Windows 原生 480 通过、3 忽略，两端配置各 3 通过。L04 的独立原生结论等 Asuka 回传。
+- [327 双端 CI 与回执](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8138290600) 已回读。Mac 前端 559、原生 801 通过、7 忽略，Windows 原生 480 通过、3 忽略，两端配置各 3 通过。[Asuka 复核两端原生日志](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8138435566) 确认 L04 的旧版兼容、读取和未决领取三个测试通过。只覆盖合成场景与人工凭据，真实进程退出仍需证据。
 - 330 · `105c56da1c88caf34c6aa34c14daa792958c7b60`。331 · 只读映像入口与 Build 显示。离线相关原生 88 通过、1 项本机元数据读取忽略，前端 178 与配置 3 通过。Swift 类型检查、打包入口检查、前端构建和 Windows 交叉编译通过。固定镜像与启动结果单列在 #49。
-- 缺口 · 未取得完整 37 项审计和上一份 Complete Personal Product & Workflow Goal。公开材料未能确认 R2-A、R2-B 与完整 P0/P1/P2 的逐条映射。按 Human 指示以公开证据继续，保留未核对状态。不能将摘要、旧协议或同名工具当作原件。收到原件后先比对差异和复用许可。
+- 331 · `c5115c7ba3abb28eb6af4d0e4ebc2c17dc282f5a`。本机完整回归前端 570、配置 3、原生 815 通过，原生 7 忽略，2 个真实探针排除。ARM64 临时签名映像、挂载后两次离线启动与清理、独立根重启、288、314、318 及 v11 合成库升级检查均通过。包含后续测试与矩阵的最终 DMG 按新的固定 head 另算摘要，见 #49。
+- 缺口 · 已取得 [308 审计的 37 项公开对照](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8138435566)，未收到私人审计全文及上一份 Complete Personal Product & Workflow Goal。R2-A、R2-B 原文与细项归属仍未核对，保留未确认状态。
 - 代码路径相对 `apps/desktop/src` 和 `apps/desktop/src-tauri/src`，JS 测试相对 `apps/desktop/test`。历史真实记录仅说明当时版本。Windows 以单 Agent 回归为限，保留 Job Object，未在 Windows GUI 运行本轮候选。
+
+## Build 308 独立审计逐项追踪
+
+按 [Asuka 补发的原始行号及剩余判据](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8138435566) 对照 [308 摘要](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8123995641)。相邻编号保留公开分组。此表为实现方对照，独立结论仅适用于回执明确核过的版本和范围。各项的模块与测试入口见下方平台和 Agent 表。
+
+| 原编号 | 可复用的证据 | 仍须核实或不适用的范围 |
+| --- | --- | --- |
+| 1、36 | ARM64 应用、临时签名、镜像摘要及隔离启动。331 加入只读卷预览 | **P0** 最终同一份 DMG 由 Human 安装、推出，使用 Finder 或 Spotlight 启动并进入设置。映像内预览不能证明已安装 |
+| 2–4 | 主题、窄窗、设置和组合输入的合成事件 | Human 真机中文 IME、菜单和账户。视觉分支 #54 暂停 |
+| 5、34 | 固定 CLI 身份校验、环境和数据目录诊断 | 目标机官方安装、受信版本更新、代理和正常授权 |
+| 6–9 | 会话、项目、重命名、搜索、移动、归档和恢复 | 最终安装版上切换项目、重启，核对未决状态依然受保护 |
+| 10 | N/A | 永久删除不在本次范围 |
+| 11–13 | v11 至 v14 合成升级，备份、设置草稿、历史及未决互锁 | **P0** 正式库备份与重启持久性。另验服务端原生续接 |
+| 14–17 | 0.179.0 静态身份、合成订阅、额度失效与停止路径 | **P0** Codex 首用、独立登录、选模、真实两轮、精确停止与重开 |
+| 18–21 | DSH、AGY、MiniMax、Cursor、Grok Build 的协议与发现边界见下表 | **P0** 至少一家独立第二厂商通过准入，完成真实项目交接。其余扩展留待后续版本 |
+| 22 | Google 与各 Provider 的账户标识分离 | 真实授权回调与切换待验 |
+| 23–26 | 公开流、摘要、工具、审批和活动投影 | 供应商实际返回的事件、并行任务停止及工程权限待验 |
+| 27–28 | 314 工作树部分发布的恢复已独立复核 | 临时项目的系统目录选择、实际隔离及恢复待目标机验证 |
+| 29–30 | 工程权限和 Human PTY 的离线策略与协议 | 未开放真实工程写入、文件操作和交互终端 |
+| 31–33 | 328 绑定仓库的只读引用核对，329 选择 Skill 片段或 MCP 声明 | 未执行 Skill、连接真实 MCP 或授予任意插件权限 |
+| 35、37 | 更新互锁、Windows 原生 CI | 未验证线上签名更新、Windows 图形界面及当前版本真实 Agent |
+
+[314 独立回执](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8126378742) 已关闭 308 的 P1-01 至 P1-03 离线范围。**308 P1-04** 为固定 Codex 的受信安装和升级路径，仍未闭环。**308 P1-05** 涵盖正式库、更新签名、换号及真实工程、PTY、MCP 和 Skill 限制。**318 P1-04** 才是下文的 ACP 中断恢复。P2 视觉和输入细节待真机体验，未列为独立聊天阻塞。
 
 ## 日常工作与平台对齐
 
@@ -71,16 +95,16 @@
 | 有限委派、故障转移和紧急停止 | workflow/engine、workflow_attempts、workflow/interlock，v14 | 离线验证。人工接收一项建议、备用改派和整改均不增加预算。全局暂停关闭工作流派发，只对匹配的请求登记取消，UNKNOWN 阻止解除。未验证真实进程停止。 |
 | 上下文与记忆按来源、版本、项目控制 | project_context/node_inputs、workflow/dispatch、workflow/ProjectNotes，workflow::tests::project_notes 和 workflow-panel | 325 · 节点按版本选择全文或首句、变更撤回和合成双端投递离线验证。真实跨账户投递、跨设备记忆待验收，未引入 PowerContext 或未经核验的 Skill |
 | 任务领取、租约、证据交付与对账 | [任务接续卡与项目队列](TASK-RELAY.md)，workflow/relay、queue，workflow::tests::relay 与 workflow-panel | 324 · 三份独立合成库离线验证。待独立审计和真实异地接续，身份、唯一领取和外部副作用须人工核对，无常驻监听 |
-| [AGY L04](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8136884139) · 接续停止依据 | workflow/relay/stop、protocol、legacy_tests、StopReview 和 workflow-panel | 327 · 旧版文字“仍未知”复现 exit 101。新增与领取编号绑定的人工核对、来源及独立评论，旧版待补证保留占用。离线验证，待独立复核，未认证外部进程。 |
+| [AGY L04](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8136884139) · 接续停止依据 | workflow/relay/stop、protocol、legacy_tests、StopReview 和 workflow-panel | 327 · 旧版文字“仍未知”复现 exit 101。新增与领取编号绑定的人工核对、来源及独立评论，旧版待补证保留占用。[双端原生离线复验通过](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8138435566)，未认证外部进程。 |
 | Venture Engine 通用项目 | workflow/templates、planner，318 | 工程、研究、内容与通用交付草稿离线验证。实际项目验收受限，不含支付、推广或 SaaS 部署 |
 
-### P1-04 · ACP 请求中断和隔离
+### 318 P1-04 · ACP 请求中断和隔离
 
 | 位置 | 验收判据 | 增量验证与限制 |
 | --- | --- | --- |
 | `workflow/dispatch.rs`、`native_preview/workflow_barrier.rs` | 提交前的完整原账本和未消耗的登记摘要一致，或仅追加了同一预登记，才能结清未发送 | 本机离线。合成 ACP 记录 10 个时点的 SQLite 与文件现场。保留、临时文件同步、替换、目录同步、registered 共 5 处明确未发送，许可消耗至回复落盘前 3 处 UNKNOWN，终态落盘及通知后 2 处核对同一结果。每次重开两次，未触发重发 |
 | `native_preview/workflow_recovery_tests.rs` | 损坏、缺失、原生身份或内容漂移、孤立 notSent 不作否定证明。旧请求只接纳核对通过的终态 | 合成测试覆盖写入和目录同步故障、原子更新失败、账户所属项目和请求身份变化、登记与提交之间撤权。现场回放和错误注入不能代替物理断电或实际 Provider 测试 |
-| `workflow/ledger.rs`、`updates.rs`、`NodeDetail.tsx` | 手动隔离记录原因与证据，阻止本流程后续派发。未结清前原会话和更新仍被拦截 | 即使原生账本缺轮次也不能复用。回执写入成功但 SQLite 提交失败可再次核对。没有强制开锁、退款或替代执行。待 Asuka 增量复验与 Human 验收 |
+| `workflow/ledger.rs`、`updates.rs`、`NodeDetail.tsx` | 手动隔离记录原因与证据，阻止本流程后续派发。未结清前原会话和更新仍被拦截 | 即使原生账本缺轮次也不能复用。回执写入成功但 SQLite 提交失败可再次核对。没有强制开锁、退款或替代执行。[截至 327 的离线复核通过](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8137786051)，真实路径待验 |
 
 复验可在 `apps/desktop/src-tauri` 运行 `cargo test --offline --locked --bin Libravion -- --test-threads=1 workflow_recovery::`。只使用仓库内合成 stdio 对端。若当前文件与完整预登记不符，请在工作流中选择“无法核对，记录并隔离”，记录不含隐私的原因和证据，核对保留的原始来源。不得删除账本、手工清除占用或恢复单边快照来重试。
 
@@ -105,6 +129,14 @@
 2. 只查看时双击映像内的 Libravion。确认主窗有“离线预览”并在软件更新中核对版本和 Build。只用示例文字建项目、会话和工作流。不会打开个人工作区、连接 Provider、关联目录或检查更新。退出后重新打开为空白工作区。异常退出、目录身份改变或检测到外部文件时，临时数据可能留在本机。不要输入敏感资料。
 3. 准备使用个人版时，先关闭应用并备份整个个人数据目录和旧版应用。勿移动或重建原数据目录。仅由 Human 决定将应用拖入 Applications、推出磁盘、打开已安装版本并在系统提示核对升级。旧库升级可取消。备份失败时保留现场，切勿让旧版打开 v14。
 4. 仅由 Human 点击“Agent 与账户”核对 Codex 版本、登录归属、模型、订阅与额度。确认费用边界后，用无敏感信息的新会话验证两轮、停止、重开与历史。不要重复安装已核验的组件。第二家服务、工程执行和终端仍须另行准入，只登录不能解锁这些功能。
+
+### Mac 离线复现人工工作流
+
+在 Apple Silicon 的干净工作树安装锁定依赖，准备本地 Rust 依赖缓存。在仓库根依次运行 `npm run build`、`node --check apps/desktop/scripts/stage02-macos-ui.js`、`python3 -B apps/desktop/scripts/stage02-macos-smoke.py`。测试只向临时副本注入界面驱动，使用独立数据根与合成记录。五轮都须退出 0，七项启动计数均为 0。
+
+- 前三轮覆盖组合输入事件、会话移动与归档、恢复、重命名、窄窗设置、账户隔离、项目资料和重启。
+- 第四轮在窄窗建立“通用交付”，保存、启动、提交成果和引用、拒绝、重试、继续、批准。第五轮从新进程打开同一项目核验完成状态。两次退出后只读核对交付、拒绝和批准的顺序与唯一性、证据引用、零 Agent 轮次、无派发记录及数据库完整性。
+- 这是本机隐藏 WebView、原生宿主和 SQLite 的联合测试。临时副本与 DMG 内程序的启动验证分开记录。真实输入法、人工操作体验和跨厂商执行需单独核验。
 
 ### 复验最短路径
 

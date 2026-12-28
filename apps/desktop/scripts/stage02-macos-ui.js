@@ -48,6 +48,49 @@
     if (one('.alpha2.is-collapsed')) await click('rail', () => one('.alpha2-topbar-left button[aria-label="展开侧栏"]'))
   }
 
+  // Give the workflow its own launches, separate from the longer context and
+  // appearance checks. This template has only a human node and an approval.
+  async function checkManualWorkflow() {
+    const panel = () => one('.workflow-panel')
+    const has = text => panel()?.textContent.includes(text)
+    const action = text => button(text, panel())
+    const field = name => one('.workflow-panel textarea[aria-label="' + name + '"]')
+    const fits = () => checkWidth() && panel().scrollWidth <= panel().clientWidth + 1
+    await click('project', () => one('.alpha2-project-row[title=Cedar]'))
+    await click('flow', () => one('.wf-toggle'))
+    if (stage02Round === 4) {
+      expect('narrowFlow', innerWidth <= 805)
+      await until('emptyFlow', () => has('还没有保存的工作流'))
+      await click('templates', () => one('.wf-templates')?.parentElement.querySelector('summary'))
+      await click('manual', () => all('.wf-templates button').find(el => el.textContent.includes('通用交付')))
+      expect('editorFit', fits())
+      await click('draft', () => action('保存草稿'))
+      await click('start', () => action('启动工作流'))
+      await until('blocked', () => field('交付结果') && has('等待上游'))
+      expect('blank', action('提交交付结果').disabled && !action('批准'))
+      edit(field('交付结果'), 'Cedar report')
+      edit(field('交付证据（可选）'), 'worktree:synthetic')
+      await click('deliver', () => action('提交交付结果'))
+      await until('delivered', () => has('已完成 1 / 2') && has('待批准'))
+      await click('review', () => all('.workflow-panel nav[aria-label="节点与依赖"] .lr-row')[1])
+      const opinion = () => field('审批意见（拒绝时必填）')
+      await until('handoff', () => opinion() && has('Cedar report'))
+      expect('reason', action('拒绝并记录原因').disabled && fits())
+      edit(opinion(), 'Check supporting material')
+      await click('reject', () => action('拒绝并记录原因'))
+      await until('failed', () => has('Check supporting material') && has('失败') && !action('批准'))
+      await click('retry', () => action('重试失败节点'))
+      await click('continue', () => action('继续运行'))
+      await until('again', opinion)
+      edit(opinion(), 'Verified offline')
+      await click('approve', () => action('批准'))
+    } else {
+      await click('savedFlow', () => all('.workflow-panel .lr-row').find(el => el.textContent.includes('通用交付')))
+    }
+    await until('completed', () => has('已完成 2 / 2') && has('Agent 已用 0 /') && has('Verified offline'))
+    expect('finalFlow', !action('批准') && fits())
+  }
+
   async function run() {
     await until('desktop', () => one('.alpha2'))
     await showRail()
@@ -174,7 +217,7 @@
       await click('finish', () => label('关闭项目上下文'))
       await click('resume', () => one('.alpha2-session-row[title="兰花手记"]'))
       await until('session', answer)
-    } else {
+    } else if (stage02Round === 3) {
       await until('reopened', () => answer() && composer() && one('.alpha2-session[aria-label="兰花手记"]'))
       expect('selected', !!one('.session-branch[aria-label=Cedar] .alpha2-session-row.is-active'))
       expect('clean', !document.body.textContent.includes('private marker') && composer().value === '')
@@ -192,6 +235,11 @@
         button('预览交接', one('.pc-dialog'))?.disabled)
       expect('noTransfer', !one('.pc-detach'))
       await click('finish', () => label('关闭项目上下文'))
+      await click('resume', () => one('.alpha2-session-row[title="兰花手记"]'))
+      await until('session', answer)
+    } else {
+      await until('reopened', answer)
+      await checkManualWorkflow()
       await click('resume', () => one('.alpha2-session-row[title="兰花手记"]'))
       await until('session', answer)
     }

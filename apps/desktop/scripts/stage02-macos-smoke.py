@@ -82,13 +82,14 @@ def prepare(root):
     assert_eq!(std::env::var_os("LIBRAVION_DATA_ROOT").unwrap(), sandbox.as_os_str());
     assert!(sandbox.parent().unwrap().is_dir());
     let round: u32 = std::env::var("S02_ROUND").unwrap().parse().unwrap();
-    assert!(matches!(round, 1..=3));''')
+    assert!(matches!(round, 1..=5));
+    let narrow = matches!(round, 2 | 4);''')
     source = replace_once(source, ".setup(|app| {", """.setup(move |app| {
             app.set_activation_policy(tauri::ActivationPolicy::Prohibited);""")
     source = replace_once(source, "            let registry = std::sync::Arc::new(Mutex::new(Registry::discover()));",
                           SEED + "            let registry = std::sync::Arc::new(Mutex::new(Registry::discover()));")
     source = replace_once(source, ".inner_size(1280.0, 800.0)",
-                          ".inner_size(if round == 2 { 800.0 } else { 1280.0 }, if round == 2 { 560.0 } else { 800.0 })")
+                          ".inner_size(if narrow { 800.0 } else { 1280.0 }, if narrow { 560.0 } else { 800.0 })")
     main.write_text(replace_once(source, ".maximized(true)", WINDOW.strip()))
     return target
 
@@ -114,6 +115,22 @@ def check_store(root, round_number):
                 FROM project_context_revisions WHERE project_id=1""").fetchone()
             if revisions != (4, 3, 2, 1, 0, 1):
                 raise RuntimeError("Unexpected context history after native UI run")
+        if round_number >= 4:
+            flows = conn.execute("SELECT id, project, state, snapshot FROM workflows").fetchall()
+            if len(flows) != 1 or flows[0][1:3] != (1, "done"):
+                raise RuntimeError("Manual workflow is missing, duplicated or associated with another project")
+            snapshot = json.loads(flows[0][3])
+            nodes = [(node["id"], node["result"], node["evidence"]) for node in snapshot["nodes"]]
+            if nodes != [("prepare", "Cedar report", ["worktree:synthetic"]), ("review", "Verified offline", [])]:
+                raise RuntimeError("Manual delivery or approval did not survive")
+            history = conn.execute("SELECT event FROM workflow_events WHERE flow=? ORDER BY seq", (flows[0][0],))
+            events = (json.loads(row[0]) for row in history)
+            outcomes = [(event["nodeId"], event["state"], event["result"]) for event in events if event["result"]]
+            if outcomes != [("prepare", "done", "Cedar report"), ("review", "failed", "Check supporting material"),
+                            ("review", "done", "Verified offline")]:
+                raise RuntimeError("Approval retry lost or duplicated a delivery, rejection or acceptance")
+            if snapshot["usedAgentTurns"] or conn.execute("SELECT 1 FROM workflow_attempts LIMIT 1").fetchone():
+                raise RuntimeError("Manual workflow recorded a provider attempt")
         if conn.execute("PRAGMA foreign_key_check").fetchall():
             raise RuntimeError("Broken identity link")
         if round_number > 1 and conn.execute("SELECT project, session FROM selection").fetchall() != [(1, 2)]:
@@ -136,7 +153,7 @@ def run():
                         "--target-dir", str(build)], env=env, cwd=crate, check=True)
         for name in ("home", "temp"):
             (root / name).mkdir(mode=0o700)
-        for number in (1, 2, 3):
+        for number in (1, 2, 3, 4, 5):
             run_env = {"PATH": "/usr/bin:/bin", "HOME": str(root / "home"), "TMPDIR": str(root / "temp"),
                        "LIBRAVION_DATA_ROOT": str(root / "offline-data"), "LIBRAVION_GUI_NO_PROVIDER": "1",
                        "LANG": "en_US.UTF-8", "S02_ROUND": str(number)}
