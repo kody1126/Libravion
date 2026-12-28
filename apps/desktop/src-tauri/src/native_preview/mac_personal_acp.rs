@@ -1,0 +1,989 @@
+//! Least-privilege, per-agent opt-in macOS personal ACP runtime host.
+//!
+//! Default state is CLOSED: nothing runs until the user explicitly enables an
+//! individual Agent via a cancel-first native confirmation dialog disclosing
+//! the verified binary identity, billing/quota boundary, and Chat-Only tool
+//! restriction. Reuses `MacObservedAcp` (Darwin pre-exec identity barrier +
+//! `ObserveOnlySession`), the existing updater admission interlock, and
+//! `local_resources::handoff` explicit resource projection.
+//!
+//! Never weakens `AUTH-B3`, `AUTH-B4-T1A`, `REVIEWED_HUMAN_PTY`, or the
+//! existing `MAC_PREVIEW_CLOSED` contract on `native_preview::Host`.
+
+use super::mac_observed_acp::MacObservedAcp;
+use super::PreviewAgent;
+use crate::agent_adapter::dsh_acp::{AcpClient, AcpError, AcpTransport};
+use crate::local_resources::handoff;
+use crate::native::darwin_session::ObserveOnlySession;
+use crate::{mac_desktop, mac_environment, provider_stats, Core, Ipc, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Manager, WebviewWindow};
+
+const OPT_IN_FILE: &str = ".mac-personal-acp-opt-in.json";
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
+const PROMPT_TIMEOUT: Duration = Duration::from_secs(120);
+const MINIMAX_TIMEOUT: Duration = Duration::from_secs(600);
+const QUOTA_TIMEOUT: Duration = Duration::from_secs(15);
+const DSH_REQ: &str = r#"anchor apple generic and identifier "com.deepseek.dsh" and certificate leaf[subject.OU] = "NAN929V4UM""#;
+const MINIMAX_TREE_SHA: &str = "3b97f498f0cfb97077bfb1bad1d1c2a87399e3c4f707dc4e2265efe0b567d88f";
+const MINIMAX_NODE_SHA: &str = "83f766c7d54f39f0f8f99bf6ae4364c1db505399c2fb270155d3d975d2789c37";
+const CURSOR_TREE_SHA: &str = "e827e8b23611ac5766db3cd7050c62e3ce9e82d7b0f5e903696ae3beaa2550d9";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OptInEntry {
+    pub enabled: bool,
+    /// `"isolated"` (sandboxed/empty profile) or `"personal"` (user explicitly authorized).
+    pub mode: String,
+    pub pinned_fingerprint: String,
+    pub authorized_at: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct OptInLedger {
+    schema: u32,
+    agents: BTreeMap<String, OptInEntry>,
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn opt_in_path(data_root: &Path) -> PathBuf {
+    data_root.join(OPT_IN_FILE)
+}
+
+fn read_opt_in(data_root: &Path) -> OptInLedger {
+    let path = opt_in_path(data_root);
+    let Ok(mut file) = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK)
+        .open(&path)
+    else {
+        return OptInLedger {
+            schema: 1,
+            agents: BTreeMap::new(),
+        };
+    };
+    let Ok(meta) = file.metadata() else {
+        return OptInLedger::default();
+    };
+    if !meta.is_file() || meta.len() > 65_536 || meta.mode() & 0o022 != 0 {
+        return OptInLedger::default();
+    }
+    let mut bytes = Vec::new();
+    if file.read_to_end(&mut bytes).is_err() {
+        return OptInLedger::default();
+    }
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+fn write_opt_in(data_root: &Path, ledger: &OptInLedger) -> Result<()> {
+    let path = opt_in_path(data_root);
+    let tmp = data_root.join(format!("{OPT_IN_FILE}.tmp"));
+    let bytes = serde_json::to_vec_pretty(ledger)?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW_ANY)
+        .open(&tmp)?;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&tmp, &path)?;
+    super::sync_parent_dir(&path)?;
+    Ok(())
+}
+
+fn marker_path(root: &Path, agent: PreviewAgent) -> PathBuf {
+    root.join(format!(".mac-acp-active-{}", agent.key()))
+}
+
+fn marker_exists(root: &Path, agent: PreviewAgent) -> bool {
+    !matches!(marker_path(root, agent).symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
+fn acquire_marker(root: &Path, agent: PreviewAgent) -> Result<File> {
+    fs::create_dir_all(root)?;
+    let path = marker_path(root, agent);
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK)
+        .open(&path)
+        .map_err(|_| format!("{} 上次退出未确认，已暂停重启与更新。", agent.label()))?;
+    file.sync_all()?;
+    super::sync_parent_dir(&path)?;
+    Ok(file)
+}
+
+fn release_marker(root: &Path, agent: PreviewAgent, file: &File) -> bool {
+    let path = marker_path(root, agent);
+    let (Ok(before), Ok(now)) = (file.metadata(), path.symlink_metadata()) else {
+        return false;
+    };
+    now.is_file()
+        && now.nlink() == 1
+        && now.dev() == before.dev()
+        && now.ino() == before.ino()
+        && fs::remove_file(&path)
+            .and_then(|()| super::sync_parent_dir(&path))
+            .is_ok()
+}
+
+fn sha256_file_hex(path: &Path) -> Result<String> {
+    let meta = path.symlink_metadata()?;
+    if !meta.is_file() || meta.mode() & 0o022 != 0 || meta.len() > 600_000_000 {
+        return Err("程序文件类型或权限不安全".into());
+    }
+    let mut file = File::open(path)?;
+    let mut h = Sha256::new();
+    let mut buf = [0u8; 65_536];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn sha256_tree_hex(root: &Path) -> Result<String> {
+    if root.canonicalize()? != root {
+        return Err("目录路径包含符号链接".into());
+    }
+    let mut dirs = vec![root.to_owned()];
+    let mut files = Vec::new();
+    let mut seen = 0usize;
+    while let Some(dir) = dirs.pop() {
+        if dir.metadata()?.mode() & 0o022 != 0 {
+            return Err("程序目录权限不安全".into());
+        }
+        for child in dir.read_dir()? {
+            seen += 1;
+            if seen > 5000 {
+                return Err("程序目录文件数超过上限".into());
+            }
+            let path = child?.path();
+            let meta = path.symlink_metadata()?;
+            if meta.is_dir() {
+                dirs.push(path);
+            } else if meta.is_file() {
+                files.push(path);
+            } else if !meta.is_symlink()
+                || path.parent() != Some(root.join("node_modules/.bin").as_path())
+                || !path.canonicalize()?.starts_with(root)
+            {
+                return Err("程序目录包含未授权链接".into());
+            }
+        }
+    }
+    files.sort_by(|a, b| {
+        a.as_os_str()
+            .as_encoded_bytes()
+            .cmp(b.as_os_str().as_encoded_bytes())
+    });
+    let mut h = Sha256::new();
+    for path in files {
+        h.update(path.strip_prefix(root)?.as_os_str().as_encoded_bytes());
+        h.update([0]);
+        let hex = sha256_file_hex(&path)?;
+        let raw: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(0))
+            .collect();
+        h.update(&raw);
+    }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn user_home() -> Result<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| "无法定位用户主目录".into())
+}
+
+/// Verify the exact installed runtime binary/tree and return `(fingerprint, display_path)`.
+pub(crate) fn verify_runtime(agent: PreviewAgent) -> Result<(String, String)> {
+    let home = user_home()?;
+    match agent {
+        PreviewAgent::Antigravity => {
+            let exe = home.join(".local/bin/agy");
+            let hex = sha256_file_hex(&exe)?;
+            if !mac_environment::antigravity::is_known_digest(&hex) {
+                return Err("Antigravity 程序摘要未匹配已核验版本（1.6.2–1.6.4）".into());
+            }
+            let ok = Command::new("/usr/bin/codesign")
+                .env_clear()
+                .args([
+                    "--verify",
+                    "--strict",
+                    r#"-R=anchor apple generic and identifier "cli" and certificate leaf[subject.OU] = "EQHXZ8M8AV""#,
+                ])
+                .arg(&exe)
+                .status()
+                .is_ok_and(|s| s.success());
+            if !ok {
+                return Err("Antigravity Apple 签名核验失败".into());
+            }
+            Ok((hex, exe.display().to_string()))
+        }
+        PreviewAgent::Dsh => {
+            let app = Path::new("/Applications/DeepSeek Harness.app");
+            let ok = app.canonicalize().is_ok_and(|p| p == app)
+                && Command::new("/usr/bin/codesign")
+                    .env_clear()
+                    .args(["--verify", "--strict", "--deep", &format!("-R={DSH_REQ}")])
+                    .arg(app)
+                    .status()
+                    .is_ok_and(|s| s.success());
+            if !ok {
+                return Err("DeepSeek Harness Apple 签名核验失败".into());
+            }
+            let cli = app.join("Contents/Resources/runtime/cli/bin/dsh");
+            let hex = sha256_file_hex(&cli)?;
+            Ok((hex, cli.display().to_string()))
+        }
+        PreviewAgent::MiniMaxCode => {
+            let root = home.join(".minimax-code/releases/0.9.2/lib/node_modules/@minimax-ai/code");
+            let node = home.join(".local/share/fnm/node-versions/v24.24.0/installation/bin/node");
+            if sha256_file_hex(&node)? != MINIMAX_NODE_SHA {
+                return Err("fnm Node v24.24.0 摘要不匹配".into());
+            }
+            let tree = sha256_tree_hex(&root)?;
+            if tree != MINIMAX_TREE_SHA {
+                return Err("MiniMax Code 0.9.2 目录摘要不匹配".into());
+            }
+            Ok((tree, root.join("cli.js").display().to_string()))
+        }
+        PreviewAgent::CursorAgent => {
+            let root = home.join(".local/share/cursor-agent/versions/2026.12.15-99da7c2");
+            let tree = sha256_tree_hex(&root)?;
+            if tree != CURSOR_TREE_SHA {
+                return Err("Cursor Agent 2026.12.15 目录摘要不匹配".into());
+            }
+            Ok((tree, root.join("node").display().to_string()))
+        }
+    }
+}
+
+/// Real-time Antigravity quota-group guard parsed from `agy usage --json`.
+/// Hard-blocks sending if the target model's group is exhausted (`<= 0.0`),
+/// disabled, or unrecognized (fail-closed) so paid AI credits are never drawn.
+pub(crate) fn check_agy_quota_value(usage: &Value, model_id: &str) -> Result<String> {
+    if usage["status"] != "SUCCESS" {
+        return Err("未能确认 Antigravity 额度状态，已阻止发送。".into());
+    }
+    let target_group = if model_id.starts_with("gemini-") {
+        "Gemini Models"
+    } else if model_id.starts_with("claude-") || model_id.starts_with("gpt-") {
+        "Claude and GPT models"
+    } else {
+        return Err("未知 Antigravity 模型分组，已阻止发送。".into());
+    };
+    let groups = usage
+        .pointer("/command/data/groups")
+        .and_then(Value::as_array)
+        .ok_or("Antigravity 额度分组格式无法识别，已阻止发送。")?;
+    let group = groups
+        .iter()
+        .find(|g| g["name"].as_str() == Some(target_group))
+        .ok_or("未找到对应模型分组额度，已阻止发送。")?;
+    let buckets = group["buckets"]
+        .as_array()
+        .filter(|b| !b.is_empty())
+        .ok_or("额度分桶缺失，已阻止发送。")?;
+    let mut summary = Vec::new();
+    for bucket in buckets {
+        let disabled = bucket["disabled"].as_bool().unwrap_or(false);
+        let remaining = bucket["remaining_fraction"].as_f64();
+        let name = bucket["name"].as_str().unwrap_or("额度");
+        if disabled {
+            return Err(format!(
+                "{target_group} 当前处于受限状态（{name} 已禁用），已阻止发送以免动用额外付费额度。"
+            )
+            .into());
+        }
+        let Some(fraction) = remaining else {
+            return Err("额度剩余比例缺失，已阻止发送。".into());
+        };
+        if !fraction.is_finite() || fraction <= 0.0 {
+            return Err(format!(
+                "{target_group} 额度已耗尽（{name} 剩余 0%），已阻止发送以免动用额外 AI Credits。"
+            )
+            .into());
+        }
+        summary.push(format!("{name} {:.0}%", (fraction * 100.0).clamp(0.0, 100.0)));
+    }
+    Ok(format!("{target_group} · {}", summary.join(" / ")))
+}
+
+fn verify_agy_live_quota(model_id: &str) -> Result<String> {
+    let home = user_home()?;
+    let exe = home.join(".local/bin/agy");
+    let dir = tempfile::Builder::new()
+        .prefix("lv-agy-quota-")
+        .tempdir_in("/private/tmp")?;
+    let mut child = Command::new(&exe)
+        .args(["usage", "--json"])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        .env("HOME", &home)
+        .env("TMPDIR", dir.path())
+        .env("NO_COLOR", "1")
+        .env("NO_OPEN_BROWSER", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let out = child.stdout.take().ok_or("额度查询管道不可用")?;
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut s = String::new();
+        if out.take(262_144).read_to_string(&mut s).is_ok() {
+            let _ = tx.send(s);
+        }
+    });
+    let deadline = Instant::now() + QUOTA_TIMEOUT;
+    let raw = loop {
+        match child.try_wait() {
+            Ok(Some(st)) if st.success() => break rx.recv_timeout(Duration::from_secs(2))?,
+            Ok(Some(_)) => return Err("Antigravity 额度查询失败，已阻止发送。".into()),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(40)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Antigravity 额度查询超时，已阻止发送。".into());
+            }
+        }
+    };
+    let parsed: Value = serde_json::from_str(&raw)?;
+    check_agy_quota_value(&parsed, model_id)
+}
+
+fn spawn_agent(
+    agent: PreviewAgent,
+    mode: &str,
+    workspace: &Path,
+) -> Result<(MacObservedAcp, String)> {
+    let home = user_home()?;
+    fs::create_dir_all(workspace)?;
+    let mut env = vec![
+        ("PATH".into(), "/usr/bin:/bin:/usr/sbin:/sbin".into()),
+        ("LANG".into(), "en_US.UTF-8".into()),
+        ("NO_COLOR".into(), "1".into()),
+        ("CI".into(), "1".into()),
+        ("TERM".into(), "dumb".into()),
+        ("NO_OPEN_BROWSER".into(), "1".into()),
+        ("TMPDIR".into(), workspace.display().to_string()),
+    ];
+    let (exe, args): (PathBuf, Vec<String>) = match agent {
+        PreviewAgent::Antigravity => {
+            env.push(("HOME".into(), home.display().to_string()));
+            let mut a = vec![
+                "acp".into(),
+                "--stdio".into(),
+                "--include-default-customizations=false".into(),
+                "--disable-telemetry".into(),
+            ];
+            if mode == "isolated" {
+                let gdir = workspace.join(".gemini-iso");
+                fs::create_dir_all(&gdir)?;
+                a.push("--gemini-dir".into());
+                a.push(gdir.display().to_string());
+                a.push("--app-data-dir".into());
+                a.push("antigravity-acp".into());
+            }
+            (home.join(".local/bin/agy"), a)
+        }
+        PreviewAgent::Dsh => {
+            let dsh_home = if mode == "personal" {
+                home.join(".dsh")
+            } else {
+                let iso = workspace.join(".dsh-iso");
+                fs::create_dir_all(&iso)?;
+                iso
+            };
+            env.push((
+                "HOME".into(),
+                if mode == "personal" {
+                    home.display().to_string()
+                } else {
+                    workspace.display().to_string()
+                },
+            ));
+            env.push(("DSH_HOME".into(), dsh_home.display().to_string()));
+            (
+                PathBuf::from(
+                    "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
+                ),
+                vec!["--profile".into(), "acp".into()],
+            )
+        }
+        PreviewAgent::MiniMaxCode => {
+            let node = home.join(".local/share/fnm/node-versions/v24.24.0/installation/bin/node");
+            let cli = home.join(
+                ".minimax-code/releases/0.9.2/lib/node_modules/@minimax-ai/code/cli.js",
+            );
+            env.push(("HOME".into(), home.display().to_string()));
+            let mut a = vec![cli.display().to_string()];
+            if mode != "personal" {
+                // `--profile libravion-iso` isolates state in `~/.minimax-libravion-iso`
+                // and never touches or migrates `~/.minimax`.
+                a.push("--profile".into());
+                a.push("libravion-iso".into());
+            }
+            a.push("acp".into());
+            (node, a)
+        }
+        PreviewAgent::CursorAgent => {
+            env.push(("HOME".into(), home.display().to_string()));
+            let root = home.join(".local/share/cursor-agent/versions/2026.12.15-99da7c2");
+            (
+                root.join("node"),
+                vec![root.join("index.js").display().to_string(), "acp".into()],
+            )
+        }
+    };
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (session, stdin, stdout, stderr) =
+        ObserveOnlySession::spawn_interactive(&exe, &arg_refs, &env, workspace)?;
+    let observed = MacObservedAcp::attach(session, stdin, stdout, stderr);
+    let runtime_id = format!("mac-{}-{}", agent.key(), observed.stream_id());
+    Ok((observed, runtime_id))
+}
+
+struct LiveConn {
+    client: AcpClient<MacObservedAcp>,
+    marker: File,
+    runtime_id: String,
+    mode: String,
+    agent_version: String,
+    session_id: Option<String>,
+    current_model: Option<String>,
+    current_effort: Option<String>,
+    supports_resume: bool,
+    supports_close: bool,
+    cwd: String,
+    cancel_flag: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+pub(crate) struct MacPersonalAcpHost {
+    conns: Mutex<BTreeMap<String, LiveConn>>,
+    active_turns: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
+}
+
+impl MacPersonalAcpHost {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn has_active_or_unconfirmed(&self, root: &Path) -> bool {
+        if self.conns.lock().map(|m| !m.is_empty()).unwrap_or(true) {
+            return true;
+        }
+        super::ALL_PREVIEW_AGENTS
+            .iter()
+            .any(|agent| marker_exists(root, *agent))
+    }
+
+    pub(crate) fn status(&self, data_root: &Path, acp_root: &Path) -> Value {
+        let ledger = read_opt_in(data_root);
+        let conns = self.conns.lock().ok();
+        let mut agents = serde_json::Map::new();
+        for agent in super::ALL_PREVIEW_AGENTS {
+            let key = agent.key();
+            let opt = ledger.agents.get(key);
+            let conn = conns.as_ref().and_then(|m| m.get(key));
+            let unconfirmed = conn.is_none() && marker_exists(acp_root, agent);
+            agents.insert(
+                key.into(),
+                json!({
+                    "enabled": opt.is_some_and(|e| e.enabled),
+                    "mode": opt.map(|e| e.mode.as_str()).unwrap_or("isolated"),
+                    "authorizedAt": opt.map(|e| e.authorized_at),
+                    "connected": conn.is_some(),
+                    "runtimeId": conn.map(|c| c.runtime_id.as_str()),
+                    "version": conn.map(|c| c.agent_version.as_str()),
+                    "sessionId": conn.and_then(|c| c.session_id.as_deref()),
+                    "model": conn.and_then(|c| c.current_model.as_deref()),
+                    "effort": conn.and_then(|c| c.current_effort.as_deref()),
+                    "supportsResume": conn.map(|c| c.supports_resume),
+                    "supportsClose": conn.map(|c| c.supports_close),
+                    "exitUnconfirmed": unconfirmed,
+                }),
+            );
+        }
+        json!({ "agents": agents })
+    }
+
+    pub(crate) fn shutdown_all(&self, acp_root: &Path) {
+        let Ok(mut conns) = self.conns.lock() else {
+            return;
+        };
+        let keys: Vec<String> = conns.keys().cloned().collect();
+        for key in keys {
+            if let Some(mut conn) = conns.remove(&key) {
+                conn.cancel_flag.store(true, Ordering::Release);
+                if let (Some(sid), true) = (conn.session_id.take(), conn.supports_close) {
+                    let _ = conn.client.close_session(&sid, Duration::from_secs(3));
+                }
+                let evidence = conn.client.transport_mut().close();
+                if let Some(agent) = PreviewAgent::from_key(&key) {
+                    if evidence.is_some_and(|ev| ev.root_exit_confirmed) {
+                        let _ = release_marker(acp_root, agent, &conn.marker);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) enum PersonalAction {
+    Status {},
+    Connect {
+        agent: PreviewAgent,
+    },
+    Disconnect {
+        agent: PreviewAgent,
+    },
+    New {
+        agent: PreviewAgent,
+    },
+    Select {
+        agent: PreviewAgent,
+        #[serde(rename = "configId")]
+        config_id: String,
+        value: String,
+    },
+    Send {
+        agent: PreviewAgent,
+        text: String,
+        #[serde(default)]
+        resources: Vec<Value>,
+    },
+    Cancel {
+        agent: PreviewAgent,
+    },
+    Resume {
+        agent: PreviewAgent,
+        #[serde(rename = "sessionId")]
+        session_id: String,
+    },
+    Close {
+        agent: PreviewAgent,
+    },
+}
+
+fn confirm_native(window: &WebviewWindow, title: &'static str, body: String, ok_label: &'static str) -> Ipc<()> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    window
+        .run_on_main_thread(move || {
+            let _ = tx.send(mac_desktop::dialog(title, &body, Some(ok_label)));
+        })
+        .map_err(|_| "无法打开系统确认对话框")?;
+    if rx.recv().unwrap_or(false) {
+        Ok(())
+    } else {
+        Err("用户已取消操作".into())
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn mac_agent_runtime_status(window: WebviewWindow) -> Ipc<Value> {
+    crate::only_main_window(&window)?;
+    let core = window.state::<Core>();
+    let host = window.state::<MacPersonalAcpHost>();
+    let acp_root = core.data_root.join("mac-personal-acp");
+    Ok(host.status(&core.data_root, &acp_root))
+}
+
+#[tauri::command]
+pub(crate) async fn enable_mac_agent_runtime(
+    window: WebviewWindow,
+    agent: PreviewAgent,
+    personal_profile: bool,
+) -> Ipc<Value> {
+    crate::only_main_window(&window)?;
+    tauri::async_runtime::spawn_blocking(move || -> Ipc<Value> {
+        let core = window.state::<Core>();
+        if provider_stats::no_provider_mode() || core.control.requested().unwrap_or(true) {
+            return Err("当前运行模式不允许启用本机 Agent".into());
+        }
+        let (fingerprint, path_label) = verify_runtime(agent).map_err(|e| e.to_string())?;
+        let mode = if personal_profile { "personal" } else { "isolated" };
+        let disclosure = match agent {
+            PreviewAgent::Antigravity => format!(
+                "将启用 Antigravity 本机 ACP 运行。\n路径：{path_label}\n摘要：{}\n模式：{}\n保护：发送前实时校验额度分组，0% 或受限分组硬拦截，禁止动用 AI credits；工具权限默认自动拒绝。",
+                &fingerprint[..16],
+                if personal_profile { "复用现有 Google 官方登录（禁用默认扩展与遥测）" } else { "完全隔离空目录" }
+            ),
+            PreviewAgent::Dsh => format!(
+                "将启用 DeepSeek Harness 本机 ACP 运行。\n路径：{path_label}\n签名：com.deepseek.dsh / NAN929V4UM\n模式：{}\n计费提示：deepseek-official 为 API 计费，工具权限默认自动拒绝。",
+                if personal_profile { "使用个人 ~/.dsh 配置" } else { "隔离临时 DSH_HOME" }
+            ),
+            PreviewAgent::MiniMaxCode => format!(
+                "将启用 MiniMax Code 0.9.2 本机 ACP 运行。\n路径：{path_label}\n摘要：{}\n模式：{}\n保护：工具权限默认自动拒绝。",
+                &fingerprint[..16],
+                if personal_profile { "使用个人 ~/.minimax（可能触发本地库迁移）" } else { "隔离 --profile libravion-iso（不动 ~/.minimax）" }
+            ),
+            PreviewAgent::CursorAgent => format!(
+                "将启用 Cursor Agent 本机 ACP 运行。\n路径：{path_label}\n摘要：{}\n提示：须先在官方 CLI 执行 cursor-agent login；ACP v1 仅支持 list/loadSession（不支持 resume/close），工具权限默认自动拒绝。",
+                &fingerprint[..16]
+            ),
+        };
+        confirm_native(&window, "授权启用本机 Agent 运行？", disclosure, "确认启用")?;
+        let mut ledger = read_opt_in(&core.data_root);
+        ledger.schema = 1;
+        ledger.agents.insert(
+            agent.key().into(),
+            OptInEntry {
+                enabled: true,
+                mode: mode.into(),
+                pinned_fingerprint: fingerprint,
+                authorized_at: now_secs(),
+            },
+        );
+        write_opt_in(&core.data_root, &ledger).map_err(|e| e.to_string())?;
+        let acp_root = core.data_root.join("mac-personal-acp");
+        Ok(window.state::<MacPersonalAcpHost>().status(&core.data_root, &acp_root))
+    })
+    .await
+    .map_err(|_| "授权流程异常中断".to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn disable_mac_agent_runtime(
+    window: WebviewWindow,
+    agent: PreviewAgent,
+) -> Ipc<Value> {
+    crate::only_main_window(&window)?;
+    let core = window.state::<Core>();
+    let host = window.state::<MacPersonalAcpHost>();
+    let acp_root = core.data_root.join("mac-personal-acp");
+    host.shutdown_all(&acp_root);
+    let mut ledger = read_opt_in(&core.data_root);
+    ledger.agents.remove(agent.key());
+    write_opt_in(&core.data_root, &ledger).map_err(|e| e.to_string())?;
+    Ok(host.status(&core.data_root, &acp_root))
+}
+
+#[tauri::command]
+pub(crate) async fn mac_personal_acp_request(
+    app: AppHandle,
+    window: WebviewWindow,
+    action: PersonalAction,
+) -> Ipc<Value> {
+    crate::only_main_window(&window)?;
+    if let PersonalAction::Cancel { agent } = action {
+        let host = window.state::<MacPersonalAcpHost>();
+        if let Some(flag) = host
+            .active_turns
+            .lock()
+            .ok()
+            .and_then(|m| m.get(agent.key()).cloned())
+        {
+            flag.store(true, Ordering::Release);
+            return Ok(json!({ "queued": true }));
+        }
+        return Err("没有正在进行的轮次可停止".into());
+    }
+    let core = app.state::<Core>();
+    let hold = core.updates.begin_agent_operation()?;
+    tauri::async_runtime::spawn_blocking(move || -> Ipc<Value> {
+        let _hold = hold;
+        let core = app.state::<Core>();
+        let host = app.state::<MacPersonalAcpHost>();
+        let acp_root = core.data_root.join("mac-personal-acp");
+        match action {
+            PersonalAction::Status {} => Ok(host.status(&core.data_root, &acp_root)),
+            PersonalAction::Connect { agent } => {
+                if provider_stats::no_provider_mode() || core.control.requested().unwrap_or(true) {
+                    return Err("当前运行模式禁止启动本机 Agent".into());
+                }
+                let ledger = read_opt_in(&core.data_root);
+                let opt = ledger
+                    .agents
+                    .get(agent.key())
+                    .filter(|e| e.enabled)
+                    .ok_or("请先在「Agent 与账户」授权启用该本机 Agent。")?;
+                let (fingerprint, _) = verify_runtime(agent).map_err(|e| e.to_string())?;
+                if fingerprint != opt.pinned_fingerprint {
+                    return Err("程序版本或摘要已变化，请重新核验并授权。".into());
+                }
+                let marker = acquire_marker(&acp_root, agent).map_err(|e| e.to_string())?;
+                let workspace = acp_root.join("workspaces").join(agent.key());
+                let (observed, runtime_id) = match spawn_agent(agent, &opt.mode, &workspace) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        let _ = release_marker(&acp_root, agent, &marker);
+                        return Err(e.to_string());
+                    }
+                };
+                let mut client = AcpClient::new_for_runtime(&runtime_id, observed);
+                let hello = match client.initialize(HANDSHAKE_TIMEOUT) {
+                    Ok(h) => h,
+                    Err(e) => {
+                        let ev = client.transport_mut().close();
+                        if ev.is_some_and(|x| x.root_exit_confirmed) {
+                            let _ = release_marker(&acp_root, agent, &marker);
+                        }
+                        return Err(format!("ACP 握手失败：{e}"));
+                    }
+                };
+                let conn = LiveConn {
+                    client,
+                    marker,
+                    runtime_id,
+                    mode: opt.mode.clone(),
+                    agent_version: hello.agent_version,
+                    session_id: None,
+                    current_model: None,
+                    current_effort: None,
+                    supports_resume: hello.session_resume,
+                    supports_close: hello.session_close,
+                    cwd: workspace.display().to_string(),
+                    cancel_flag: Arc::new(AtomicBool::new(false)),
+                };
+                host.conns
+                    .lock()
+                    .map_err(|_| "连接状态锁定")?
+                    .insert(agent.key().into(), conn);
+                Ok(host.status(&core.data_root, &acp_root))
+            }
+            PersonalAction::Disconnect { agent } => {
+                let mut conns = host.conns.lock().map_err(|_| "连接状态锁定")?;
+                if let Some(mut conn) = conns.remove(agent.key()) {
+                    if let (Some(sid), true) = (conn.session_id.take(), conn.supports_close) {
+                        let _ = conn.client.close_session(&sid, Duration::from_secs(3));
+                    }
+                    let ev = conn.client.transport_mut().close();
+                    if ev.is_some_and(|x| x.root_exit_confirmed) {
+                        let _ = release_marker(&acp_root, agent, &conn.marker);
+                    } else {
+                        return Err("根进程退出未确认，已保留锁定防止重连或更新。".into());
+                    }
+                }
+                Ok(host.status(&core.data_root, &acp_root))
+            }
+            PersonalAction::New { agent } => {
+                let mut conns = host.conns.lock().map_err(|_| "连接状态锁定")?;
+                let conn = conns
+                    .get_mut(agent.key())
+                    .ok_or("请先连接该本机 Agent")?;
+                let sess = conn
+                    .client
+                    .new_session(&conn.cwd, HANDSHAKE_TIMEOUT)
+                    .map_err(|e| format!("建立会话失败：{e}"))?;
+                conn.session_id = Some(sess.session_id.clone());
+                conn.current_model = sess.config.current_model.clone();
+                conn.current_effort = sess.config.current_effort.clone();
+                Ok(json!({
+                    "sessionId": sess.session_id,
+                    "config": sess.config,
+                    "status": { "mode": conn.mode, "version": conn.agent_version }
+                }))
+            }
+            PersonalAction::Select {
+                agent,
+                config_id,
+                value,
+            } => {
+                let mut conns = host.conns.lock().map_err(|_| "连接状态锁定")?;
+                let conn = conns
+                    .get_mut(agent.key())
+                    .ok_or("请先连接该本机 Agent")?;
+                let sid = conn.session_id.clone().ok_or("请先建立会话")?;
+                let updated = conn
+                    .client
+                    .set_config_option(&sid, &config_id, &value, HANDSHAKE_TIMEOUT)
+                    .map_err(|e| format!("切换选项失败：{e}"))?;
+                conn.current_model = updated.current_model.clone();
+                conn.current_effort = updated.current_effort.clone();
+                Ok(json!({ "config": updated }))
+            }
+            PersonalAction::Send {
+                agent,
+                text,
+                resources,
+            } => {
+                if text.trim().is_empty() || text.len() > 64 * 1024 {
+                    return Err("消息内容为空或超过上限".into());
+                }
+                let mut attached = String::new();
+                if !resources.is_empty() {
+                    let parsed: Vec<handoff::Choice> = serde_json::from_value(Value::Array(resources))
+                        .map_err(|_| "资源参数无效")?;
+                    let db = core.db()?;
+                    let project_id: i64 = db
+                        .0
+                        .query_row("SELECT project FROM selection LIMIT 1", [], |r| r.get(0))
+                        .map_err(|_| "请先选定项目后再附加本地资源")?;
+                    drop(db);
+                    handoff::confirm_read(&window, project_id, &parsed)?;
+                    let db = core.db()?;
+                    let (rendered, _proof) =
+                        handoff::project(&db.0, project_id, &parsed).map_err(|e| e.to_string())?;
+                    attached = rendered;
+                }
+                let mut conns = host.conns.lock().map_err(|_| "连接状态锁定")?;
+                let conn = conns
+                    .get_mut(agent.key())
+                    .ok_or("请先连接该本机 Agent")?;
+                let sid = conn.session_id.clone().ok_or("请先建立会话")?;
+                if agent == PreviewAgent::Antigravity {
+                    let model_id = conn.current_model.as_deref().unwrap_or("");
+                    verify_agy_live_quota(model_id).map_err(|e| e.to_string())?;
+                }
+                let prompt = if attached.is_empty() {
+                    text
+                } else {
+                    format!("{text}\n\n[用户已确认附加的本地资源]{attached}")
+                };
+                let cancel = Arc::new(AtomicBool::new(false));
+                host.active_turns
+                    .lock()
+                    .map_err(|_| "活动状态锁定")?
+                    .insert(agent.key().into(), cancel.clone());
+                let timeout = if agent == PreviewAgent::MiniMaxCode {
+                    MINIMAX_TIMEOUT
+                } else {
+                    PROMPT_TIMEOUT
+                };
+                let req_id = format!("mac-{}-{}", agent.key(), now_secs());
+                let mut submitted = false;
+                let res = conn.client.prompt_streaming(
+                    &sid,
+                    &req_id,
+                    &prompt,
+                    timeout,
+                    &mut || Ok(()),
+                    &mut submitted,
+                    |_event| Ok(cancel.load(Ordering::Acquire)),
+                );
+                host.active_turns
+                    .lock()
+                    .ok()
+                    .map(|mut m| m.remove(agent.key()));
+                match res {
+                    Ok(outcome) => Ok(json!({ "outcome": outcome })),
+                    Err(e) => Err(format!("对话失败：{e}")),
+                }
+            }
+            PersonalAction::Resume { agent, session_id } => {
+                let mut conns = host.conns.lock().map_err(|_| "连接状态锁定")?;
+                let conn = conns
+                    .get_mut(agent.key())
+                    .ok_or("请先连接该本机 Agent")?;
+                if !conn.supports_resume {
+                    return Err("此客户端 ACP 协议未声明 session/resume 能力".into());
+                }
+                let cfg = conn
+                    .client
+                    .resume_session(&session_id, &conn.cwd, HANDSHAKE_TIMEOUT)
+                    .map_err(|e| format!("恢复会话失败：{e}"))?;
+                conn.session_id = Some(session_id.clone());
+                conn.current_model = cfg.current_model.clone();
+                conn.current_effort = cfg.current_effort.clone();
+                Ok(json!({ "sessionId": session_id, "config": cfg }))
+            }
+            PersonalAction::Close { agent } => {
+                let mut conns = host.conns.lock().map_err(|_| "连接状态锁定")?;
+                let conn = conns
+                    .get_mut(agent.key())
+                    .ok_or("请先连接该本机 Agent")?;
+                if let Some(sid) = conn.session_id.take() {
+                    if conn.supports_close {
+                        conn.client
+                            .close_session(&sid, HANDSHAKE_TIMEOUT)
+                            .map_err(|e| format!("关闭会话失败：{e}"))?;
+                    }
+                }
+                Ok(host.status(&core.data_root, &acp_root))
+            }
+            PersonalAction::Cancel { .. } => unreachable!(),
+        }
+    })
+    .await
+    .map_err(|_| "本机 Agent 请求执行异常".to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agy_quota_guard_blocks_exhausted_disabled_and_unknown_groups() {
+        let sample = json!({
+            "status": "SUCCESS",
+            "command": {
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Gemini Models",
+                            "buckets": [
+                                {"name": "Weekly Limit Remaining", "remaining_fraction": 0.84, "disabled": false},
+                                {"name": "Five Hour Limit Remaining", "remaining_fraction": 0.93, "disabled": false}
+                            ]
+                        },
+                        {
+                            "name": "Claude and GPT models",
+                            "buckets": [
+                                {"name": "Weekly Limit Remaining", "remaining_fraction": 0.0, "disabled": false},
+                                {"name": "Five Hour Limit Remaining", "remaining_fraction": 1.0, "disabled": true}
+                            ]
+                        }
+                    ]
+                }
+            }
+        });
+        assert!(check_agy_quota_value(&sample, "gemini-4-hydrogen-low").is_ok());
+        assert!(check_agy_quota_value(&sample, "claude-opus-5-5-high").is_err());
+        assert!(check_agy_quota_value(&sample, "gpt-5-unknown").is_err());
+        assert!(check_agy_quota_value(&sample, "mystery-model").is_err());
+        assert!(check_agy_quota_value(&json!({"status": "ERROR"}), "gemini-4-neon").is_err());
+    }
+
+    #[test]
+    fn opt_in_ledger_defaults_closed_and_persists_atomically() {
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let initial = read_opt_in(dir.path());
+        assert!(initial.agents.is_empty());
+        let mut next = initial;
+        next.schema = 1;
+        next.agents.insert(
+            "antigravity".into(),
+            OptInEntry {
+                enabled: true,
+                mode: "personal".into(),
+                pinned_fingerprint: "a".repeat(64),
+                authorized_at: 123,
+            },
+        );
+        write_opt_in(dir.path(), &next).unwrap();
+        let reloaded = read_opt_in(dir.path());
+        assert_eq!(reloaded.agents.get("antigravity").unwrap().mode, "personal");
+    }
+}

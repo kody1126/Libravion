@@ -111,7 +111,7 @@ export function accountSummaryDetail(row: AccountRow): string {
   }
 }
 
-type MacOperation = 'inspectClient' | 'activate' | 'read' | 'login' | 'cancel' | 'reconnect' | 'disconnect' | 'select' | 'autoBind' | 'installer'
+type MacOperation = 'inspectClient' | 'enableRuntime' | 'copyCursorLogin' | 'activate' | 'read' | 'login' | 'cancel' | 'reconnect' | 'disconnect' | 'select' | 'autoBind' | 'installer'
 type MacTask = { agent: AccountAgentId; operation: MacOperation }
 
 function MacAgentCard({ row, status, host, local, admitted, offline, task, waiting, account, notice, onOperation }: {
@@ -290,6 +290,9 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
       {(primary || (codex && !offline)) && <div className="agent-account-actions">
         {primary}
         {autoBind && select()}
+        {!codex && !offline && report?.personal && row.id === 'cursor' && action('copyCursorLogin', '复制登录命令', userBusy || checking)}
+        {!codex && !offline && report?.personal && row.id !== 'grok-build' && (!agy || report.antigravity === 'bound') &&
+          action('enableRuntime', '授权启用本机运行', userBusy || checking)}
         {codex && !offline && <button tabIndex={0} type="button" className="control-link"
           aria-label={`${expanded ? '收起操作' : '更多操作'}（${row.displayName}）`} aria-expanded={expanded}
           onClick={() => { setExpanded(!expanded); setConfirmEpoch(null) }}>{expanded ? '收起操作' : '更多操作'}</button>}
@@ -542,8 +545,8 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
 
   async function performMacOperation(operation: MacOperation, agent: AccountAgentId) {
     if (!mac || offline || inFlight.current || activeRender.current !== render ||
-      (agent !== 'codex' && operation !== 'inspectClient' && operation !== 'select' && !(agent === 'antigravity' && operation === 'autoBind')) ||
-      (!b1 && operation !== 'inspectClient' && operation !== 'activate' && operation !== 'select' && operation !== 'autoBind' && operation !== 'installer')) return
+      (agent !== 'codex' && operation !== 'inspectClient' && operation !== 'enableRuntime' && operation !== 'copyCursorLogin' && operation !== 'select' && !(agent === 'antigravity' && operation === 'autoBind')) ||
+      (!b1 && operation !== 'inspectClient' && operation !== 'enableRuntime' && operation !== 'copyCursorLogin' && operation !== 'activate' && operation !== 'select' && operation !== 'autoBind' && operation !== 'installer')) return
     inFlight.current = true
     setNotice('')
     setNoticeAgent(agent)
@@ -556,6 +559,28 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
           const result = await invoke<string>('check_client', { agent }).catch((err: unknown) =>
             typeof err === 'string' && err.length <= 80 && !/[a-z0-9]{16}|@|[/\\]/i.test(err) ? err : '客户端核对失败，请检查版本与授权。')
           if (generation === permissionGeneration.current) setNotice(result)
+          break
+        }
+        case 'copyCursorLogin': {
+          const ok = await copyToClipboard('cursor-agent login')
+          if (generation === permissionGeneration.current) {
+            setNotice(ok ? '已复制 cursor-agent login，请在终端完成官方登录后点击「核对登录状态」。' : '当前宿主不允许访问剪贴板，请在终端手动运行 cursor-agent login。')
+          }
+          break
+        }
+        case 'enableRuntime': {
+          const previewKey = agent === 'deepseek-harness' ? 'dsh' : agent === 'cursor' ? 'cursor-agent' : agent
+          const personalProfile = agent === 'antigravity'
+          await invoke('enable_mac_agent_runtime', { agent: previewKey, personalProfile })
+          if (generation === permissionGeneration.current) {
+            setNotice(agent === 'antigravity'
+              ? '已授权启用 Antigravity 本机 ACP（实时拦截 0%/受限分组，工具默认拒绝）。'
+              : agent === 'minimax-code'
+              ? '已授权启用 MiniMax Code 隔离 ACP（--profile libravion-iso，不动 ~/.minimax）。'
+              : agent === 'deepseek-harness'
+              ? '已授权启用 DeepSeek Harness 隔离 ACP（未动个人 ~/.dsh）。'
+              : '已授权启用 Cursor Agent 本机 ACP（须先完成官方 cursor-agent login）。')
+          }
           break
         }
         case 'installer': {

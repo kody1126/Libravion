@@ -2,6 +2,8 @@
 //! fields from one revision of a fixed file. Project choices are bookmarks,
 //! never permission for a provider to execute or transmit anything.
 pub(crate) mod handoff;
+#[cfg(target_os = "macos")]
+pub(crate) mod mcp_inspect;
 mod preview;
 mod projects;
 
@@ -111,7 +113,7 @@ pub(crate) fn has_mcp_config(home: &Path) -> bool {
 
 // Limit names to ordinary, short slugs. Don't reproduce paths, invisible
 // characters, token-shaped strings or arbitrary config keys as UI labels.
-fn valid_name(name: &str) -> bool {
+pub(super) fn valid_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     (1..=48).contains(&name.chars().count())
         && !name.starts_with(['.', '-', '_'])

@@ -19,6 +19,10 @@ const KNOWN: &[(&str, &str)] = &[
 pub(crate) fn is_known_version(version: &str) -> bool {
     KNOWN.iter().any(|(v, _)| *v == version)
 }
+
+pub(crate) fn is_known_digest(digest: &str) -> bool {
+    KNOWN.iter().any(|(_, d)| *d == digest)
+}
 const PROGRAM: &str = "9c31842f91de3cdf2ea6569debb2d22784ba75cefe0d7fc010c1153be94e2acd";
 const REQUIREMENT: &str = r#"anchor apple generic and identifier "cli" and certificate leaf[subject.OU] = "EQHXZ8M8AV" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf = H"765bb3620a0f7a33500da39b20122b1cec41140f""#;
 

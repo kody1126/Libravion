@@ -447,6 +447,12 @@ fn collect_active_tasks(app: &tauri::AppHandle) -> Vec<String> {
     tasks.extend(dsh.active_tasks());
     let preview = app.state::<native_preview::Host>();
     tasks.extend(preview.active_tasks());
+    #[cfg(target_os = "macos")]
+    if let Some(mac_acp) = app.try_state::<native_preview::mac_personal_acp::MacPersonalAcpHost>() {
+        if mac_acp.has_active_or_unconfirmed(&core.data_root.join("mac-personal-acp")) {
+            tasks.push("本机 ACP Agent 连接或退出待确认".into());
+        }
+    }
     tasks.extend(tier1a_ipc::active_update_blockers(&core.data_root));
     if app.state::<agent_auth::Host>().login_in_progress() {
         tasks.push("Agent authorization is in progress".into());
@@ -818,6 +824,16 @@ fn main() {
             #[cfg(target_os = "macos")]
             mac_environment::status::check_client,
             #[cfg(target_os = "macos")]
+            native_preview::mac_personal_acp::mac_agent_runtime_status,
+            #[cfg(target_os = "macos")]
+            native_preview::mac_personal_acp::enable_mac_agent_runtime,
+            #[cfg(target_os = "macos")]
+            native_preview::mac_personal_acp::disable_mac_agent_runtime,
+            #[cfg(target_os = "macos")]
+            native_preview::mac_personal_acp::mac_personal_acp_request,
+            #[cfg(target_os = "macos")]
+            local_resources::mcp_inspect::inspect_local_mcp,
+            #[cfg(target_os = "macos")]
             mac_environment::choose_local_cli,
             #[cfg(target_os = "macos")]
             mac_environment::reveal_codex_installer,
@@ -898,6 +914,8 @@ fn main() {
             app.manage(engineering::Workbench::default());
             #[cfg(target_os = "macos")]
             app.manage(human_terminal::Host::default());
+            #[cfg(target_os = "macos")]
+            app.manage(native_preview::mac_personal_acp::MacPersonalAcpHost::new());
             #[cfg(target_os = "macos")]
             let profile = app.state::<google_identity::Host>().restore_desktop_client(
                 &store.0, base.join("google-identity.keychain"),
@@ -986,6 +1004,10 @@ fn main() {
             if matches!(_event, tauri::RunEvent::Exit) {
                 if let Some(terminal) = _app.try_state::<human_terminal::Host>() {
                     terminal.shutdown();
+                }
+                if let Some(mac_acp) = _app.try_state::<native_preview::mac_personal_acp::MacPersonalAcpHost>() {
+                    let root = _app.state::<Core>().data_root.join("mac-personal-acp");
+                    mac_acp.shutdown_all(&root);
                 }
                 if let Some(window) = _app.get_webview_window("main") {
                     let _ = close_workspace(&window);
