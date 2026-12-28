@@ -84,6 +84,13 @@
 /* ---------------------------------------------------------------- shell */
 
 .alpha2 {
+  /* The desktop owns the viewport; long content scrolls in the dedicated
+     rail, workspace and conversation panes, not on the document. Anchor
+     out-of-flow descendants here so WKWebView cannot grow a second window
+     scrollbar when a long project tree or workflow is mounted. */
+  position: relative;
+  overflow: clip;
+  min-width: 0;
   display: grid;
   grid-template-columns: var(--alpha2-rail) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) var(--alpha2-dock);

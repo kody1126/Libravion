@@ -61,11 +61,33 @@ const readSurface = `(() => {
   const picker = document.querySelector('nav[aria-label="节点与依赖"]')
   const events = document.querySelector('section[aria-label="事件记录"]')
   const label = events && events.querySelector('.wf-line strong')
+  // Verify the actual owning scroll pane can reach its end before restoring
+  // the original position. Do not mistake a clipped document for a fix.
+  const workspace = document.querySelector('.alpha2-content')
+  const rail = document.querySelector('.alpha2-side-scroll')
+  const reachEnd = pane => {
+    if (!pane) return null
+    const oldTop = pane.scrollTop
+    const max = Math.max(0, pane.scrollHeight - pane.clientHeight)
+    pane.scrollTop = max
+    const reached = max <= 1 || pane.scrollTop >= max - 1
+    pane.scrollTop = oldTop
+    return { max, reached, restored: Math.abs(pane.scrollTop - oldTop) <= 1 }
+  }
+  const workspaceScroll = reachEnd(workspace)
+  const railScroll = reachEnd(rail)
+  const longRun = !!(events && page && workspace && page.scrollHeight > workspace.clientHeight + 1)
+  const scrollContractPass = !!railScroll && railScroll.reached && railScroll.restored &&
+    (!events || (!!workspaceScroll && workspaceScroll.reached && workspaceScroll.restored &&
+      (!longRun || workspaceScroll.max > 1)))
+  if (!scrollContractPass) document.documentElement.dataset.harnessError = 'dedicated scroll pane failed reach/restore'
+
   const now = performance.now()
   const toggleAt = window.__lvToggleT0 || 0
   const rowAt = window.__lvRowT0 || 0
   return JSON.stringify({
     panel: !!panel,
+    workspaceScroll, railScroll, scrollContractPass,
     openMs: toggleAt ? Math.round(now - toggleAt) : null,
     runMs: rowAt ? Math.round(now - rowAt) : null,
     domNodes: document.querySelectorAll('*').length,
