@@ -961,6 +961,9 @@
   min-height: 0;
   overflow-y: auto;
   padding: 24px 24px 8px;
+  /* A focused link keeps its whole focus ring inside the scrolling stream,
+     the way the rail and the activity drawer keep theirs. */
+  scroll-padding-block: 4px;
 }
 
 .alpha2-stream-inner {
