@@ -10,6 +10,11 @@ export type Route = {
 export type NodeKind = 'human' | 'approval' | 'agent' | 'checkpoint'
 export type NodeState = 'pending' | 'running' | 'waiting' | 'done' | 'failed' | 'blocked' | 'unknown' | 'stopped'
 export type RunState = 'draft' | 'active' | 'paused' | 'stopping' | 'stopped' | 'done' | 'failed' | 'unknown'
+export type NotePick = { id: string; version: number; stamp: string; mode: 'full' | 'extract' }
+export type NoteOption = Omit<NotePick, 'mode'> & {
+  category: string; source: string; updatedAt: number; body: string; extract: string
+}
+export type NotePage = { projectId: number; offset: number; items: NoteOption[]; more: boolean }
 export type NodeSpec = {
   id: string // local [A-Za-z][A-Za-z0-9_-]{0,39}
   title: string
@@ -21,6 +26,7 @@ export type NodeSpec = {
   dependsOn: string[]
   goal: string
   context: string // human reviewed, node-local
+  projectNotes?: NotePick[] | undefined
   acceptance: string
   priority: number // 0..9
   links: string[] // GitHub issue, PR, commit URL, 40-hex commit or worktree:<safe label>
@@ -69,11 +75,13 @@ export type Flow = Summary & {
 export type Ref = { id: number; revision: number }
 export type Proposal = { definition: Definition; reasons: string[] }
 export type Destination = { runtimeId: string; model: string; effort: string | null; catalogEpoch: number | null }
-export type WorkflowBinding = { projectId: number; flow: Ref; nodeId: string; digest: string }
+export type WorkflowBinding = { projectId: number; flow: Ref; nodeId: string; digest: string; reviewedInputs?: string }
 export type SessionChoice = { id: string; agent: Agent; title: string; available: boolean; reason: string; target?: Destination }
-export type DispatchPreview = { prompt: string; digest: string; agent: Agent; sessionId: string; target?: Destination }
+export type DispatchPreview = { reviewInputs?: boolean; prompt: string; digest: string; agent: Agent; sessionId: string; target?: Destination }
 export type Command =
   | { op: 'list' }
+  | { op: 'readNote'; item: NotePick }
+  | { op: 'projectNotes'; query: string; offset: number }
   | { op: 'read'; id: number }
   | { op: 'propose'; goal: string }
   | { op: 'save'; prior: Ref | null; definition: Definition }
@@ -83,7 +91,7 @@ export type Command =
   | { op: 'delegate'; flow: Ref; parent: string; before: string; digest: string }
   | { op: 'preview'; flow: Ref; nodeId: string; sessionId: string; target?: Destination }
 export type SendSelection = {
-  flow: Ref; nodeId: string; preview: DispatchPreview
+  flow: Ref; nodeId: string; preview: DispatchPreview; reviewedInputs?: string
 }
 export type WorkflowPanelProps = {
   projectId: number

@@ -888,3 +888,111 @@ test('an edit after confirming a handoff invalidates the acknowledgment and cann
   assert.ok(ui.button('保存本次记录').props.disabled)
   assert.equal(ui.calls.filter(c=>c.request.request?.op==='change').length,0)
 })
+
+function projectNote() {
+  return { id:'c'.repeat(32), version:4, stamp:'e'.repeat(64), updatedAt:time,
+    category:'已确认决策', source:'人工记录', extract:'仅限离线。…', body:'仅限离线。第二句不应进入摘录' }
+}
+
+test('node material is searched explicitly, saved as references only and checked against the original revision', async t => {
+  const row = projectNote()
+  let saved
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return []
+    if (req.op === 'projectNotes') return { projectId:7, offset:0, items:[row], more:false }
+    if (req.op === 'readNote') return { projectId:7, item:req.item, text:'已确认决策 · 人工记录 · 本地首句摘录\n仅限离线。…' }
+    if (req.op === 'save') return (saved = fixture(req.definition))
+    if (req.op === 'read') return saved
+  })
+  await ui.click(/^工作流/)
+  await ui.click(/^研究核查 · 4/)
+  await ui.click(/^2. 整理支持材料/)
+  await ui.click('引用项目资料')
+  await ui.input('搜索正文或类别',' 离线 ')
+  assert.deepEqual(ui.calls.map(c => c.request.op),['list'])
+  await ui.click('查找项目资料')
+  assert.deepEqual(ui.calls.at(-1).request, { op:'projectNotes', query:'离线', offset:0 })
+  await ui.click('引用全文')
+  assert.equal(ui.button('引用全文').props.disabled, true)
+  await ui.click('引用首句摘录')
+  await ui.click('收起资料选择')
+  await ui.click('核对资料')
+  assert.match(ui.text(),/本地首句摘录/)
+  assert.doesNotMatch(ui.text(),/第二句不应进入摘录/)
+  await ui.click('添加独立复算分支')
+  await ui.click('移除引用')
+  assert.equal(ui.button('保存草稿').props.disabled,true)
+  assert.match(ui.text(),/请保持复算两侧的输入一致/)
+  await ui.click('引用项目资料')
+  await ui.click('查找项目资料')
+  await ui.click('引用首句摘录')
+  await ui.click('保存草稿')
+  const { id, version, stamp } = row
+  for (const index of [1,4]) {
+    assert.deepEqual(saved.definition.nodes[index].projectNotes,[{id,version,stamp,mode:'extract'}])
+  }
+  assert.doesNotMatch(JSON.stringify(saved.definition),/仅限离线|第二句不应进入摘录/)
+})
+
+test('unrelated and malformed project records never render or become workflow input', async t => {
+  const row = projectNote()
+  let page
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return []
+    if (req.op === 'projectNotes') return page
+  })
+  await ui.click(/^工作流/)
+  await ui.click(/^研究核查 · 4/)
+  await ui.click(/^2. 整理支持材料/)
+  await ui.click('引用项目资料')
+  for (const change of [{projectId:8},{offset:12},{items:[row,row]},{items:[{...row,stamp:'not-a-stamp'}]},
+      {items:[{...row,body:'<think>private</think>'}]}]) {
+    page = { projectId:7, offset:0, items:[row], more:false, ...change }
+    await ui.click('查找项目资料')
+    assert.match(ui.text(),/无法核对这个项目/)
+    assert.doesNotMatch(ui.text(),/仅限离线|private|引用首句摘录/)
+  }
+  page = { projectId:7, offset:0, items:[row], more:false }
+  await ui.click('查找项目资料')
+  assert.match(ui.text(),/仅限离线/)
+  await ui.update({ projectId:8 })
+  assert.doesNotMatch(ui.text(),/仅限离线|引用首句摘录/)
+})
+
+test('both peers need explicit review of common inputs for this preview and destination', async t => {
+  const base = single()
+  const [first] = base.definition.nodes
+  const other = {...first, id:'double',role:'auditor',agent:'antigravity',blindPeer:first.id}
+  const join = {...first, id:'join',kind:'approval',agent:null,dependsOn:[first.id,other.id]}
+  const flow=fixture({...base.definition,nodes:[first,other,join]}, {state:'active', controls:['pause','stop']})
+  flow.nodes[0]=base.nodes[0]
+  const sent=[]
+  let preview=handoff
+  const ui=await mount(t,req=>{
+    if(req.op==='list') return [flow]
+    if(req.op==='read') return flow
+    if(req.op==='preview') return {...preview,sessionId:req.sessionId}
+  },{sessions:[session,{...session,id:'replacement'}],onDispatch: async selection=>sent.push(selection)})
+  await ui.open()
+  await ui.input(sessionSelect(ui),session.id)
+  await ui.click('预览交接内容')
+  assert.match(ui.text(),/无法安全展示/)
+  preview={...handoff,reviewInputs:true}
+  await ui.click('预览交接内容')
+  const sourceCheck = () => ui.all('input').find(el=>el.props.type==='checkbox' && textOf(el.parent).includes('共用资料'))
+  await ui.input(confirmCheck(ui),true)
+  assert.equal(ui.button('确认发送一轮').props.disabled,true)
+  await ui.input(sourceCheck(), true)
+  assert.equal(ui.button('确认发送一轮').props.disabled,false)
+  await ui.input(sessionSelect(ui),'replacement')
+  assert.doesNotMatch(ui.text(),/未发现另一方/)
+  await ui.click('预览交接内容')
+  assert.equal(sourceCheck().props.checked,false)
+  assert.equal(confirmCheck(ui).props.checked,false)
+  await ui.input(sourceCheck(),true)
+  await ui.input(confirmCheck(ui),true)
+  await ui.click('确认发送一轮')
+  assert.equal(sent.length,1)
+  assert.equal(sent[0].reviewedInputs,preview.digest)
+  assert.equal(sent[0].preview.sessionId,'replacement')
+})

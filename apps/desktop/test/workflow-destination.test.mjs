@@ -60,3 +60,14 @@ test('a paused, stale, changed or unauthenticated ACP session cannot be a fallba
     assert.equal(acp.target, undefined)
   }
 })
+
+test('source checks stay bound to the reviewed preview and cannot be replayed on other dispatches', () => {
+  const choices = destinations(fixture())
+  const preview = { digest:'f'.repeat(64), agent:'codex', sessionId:'1', target:destination, reviewInputs:true }
+  const selection = { flow:{id:4,revision:3}, nodeId:'test', preview }
+  assert.throws(() => resolveDispatch(1,selection,choices))
+  assert.throws(() => resolveDispatch(1,{...selection,reviewedInputs:'e'.repeat(64)},choices))
+  const confirmed = {...selection, reviewedInputs:preview.digest}
+  assert.equal(resolveDispatch(1,confirmed,choices).binding.reviewedInputs,preview.digest)
+  assert.throws(() => resolveDispatch(1,{...confirmed,preview:{...preview,reviewInputs:false}},choices))
+})

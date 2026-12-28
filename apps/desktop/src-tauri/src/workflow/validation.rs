@@ -102,6 +102,10 @@ pub(super) fn validate(def: &Definition) -> Ipc<()> {
         text(&n.goal, 2000, false)?;
         text(&n.acceptance, 1000, false)?;
         text(&n.context, 4000, true)?;
+        if n.kind != Kind::Agent && !n.project_notes.is_empty() {
+            return Err("仅 Agent 节点可以传递项目资料。".into());
+        }
+        crate::project_context::node_inputs::validate(&n.project_notes)?;
         links(&n.links)?;
     }
     // Kahn's algorithm by layers. Graph depth, not input order or number of

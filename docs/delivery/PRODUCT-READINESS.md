@@ -55,7 +55,7 @@
 | 真实状态、证据和同项目跨 Agent 交接 | workflow/dispatch、receipt、provider_driver、native_preview/workflow_access。318 的 mac_b1_workflow_across_two_synthetic_transports | 合成 App Server → ACP 端到端，真实双 Provider 阻塞。须验证分配、工程执行、审批、停止和重启 |
 | 规划、角色、队列与路由可解释可复核 | workflow/planner、agent_adapter/registry、workflow/routing 与 workflow/estimate，v14 | 离线验证。草稿支持明确清单、分工与资源估算，按项目回执和当前会话建议。费用未知不作免费处理。未证明真实模型规划或可计费路由。 |
 | 有限委派、故障转移和紧急停止 | workflow/engine、workflow_attempts、workflow/interlock，v14 | 离线验证。人工接收一项建议、备用改派和整改均不增加预算。全局暂停关闭工作流派发，只对匹配的请求登记取消，UNKNOWN 阻止解除。未验证真实进程停止。 |
-| 上下文与记忆按来源、版本、项目控制 | project_context、transfer、workflow/dispatch，318 | 项目资料和直接依赖离线验证。跨设备记忆未验证，未引入 PowerContext 或未经核验的 Skill |
+| 上下文与记忆按来源、版本、项目控制 | project_context/node_inputs、workflow/dispatch、workflow/ProjectNotes，workflow::tests::project_notes 和 workflow-panel | 325 · 节点按版本选择全文或首句、变更撤回和合成双端投递离线验证。真实跨账户投递、跨设备记忆待验收，未引入 PowerContext 或未经核验的 Skill |
 | 任务领取、租约、证据交付与对账 | [任务接续卡与项目队列](TASK-RELAY.md)，workflow/relay、queue，workflow::tests::relay 与 workflow-panel | 324 · 三份独立合成库离线验证。待独立审计和真实异地接续，身份、唯一领取和外部副作用须人工核对，无常驻监听 |
 | Venture Engine 通用项目 | workflow/templates、planner，318 | 工程、研究、内容与通用交付草稿离线验证。实际项目验收受限，不含支付、推广或 SaaS 部署 |
 
@@ -72,6 +72,7 @@
 ### v14 变更与回退
 
 - 旧的 v13 工作流默认不允许接收追加任务。首次打开新版本前备份。新表记录全局暂停，并为项目接续卡保留独立记录和历史。未完成流程重启后不续发。勿把包含新字段的快照交给旧版。校验备份后，仅在另一独立目录由 Human 选择匹配旧版恢复。
+- 在工作流草稿中选取 Agent 节点，点“引用项目资料”再查找。每个节点至多 8 条，选首句或展开确认全文。24 KiB 资料预算计入 32 KiB 消息上限。只保存项目内版本和指纹，保存、启动、预览、登记和原生预检结束时核对。资料变更时保留旧流程和既有尝试，核清后复制草稿重新选择。已发送的内容不能从对方历史撤回。会话摘录保留原交接流程。Git 与 Markdown 是已保存的快照，重新校验目录绑定，不代表工作区现状。
 - 工作流普通复核会读前置结果。独立复算使用两个输入相同的节点、全新会话与不同 Provider，两个执行者都完成后才能汇合。草稿和实际派发均检查历史贡献者，拒绝重派造成的自我复核。这只约束应用内传递，无法证明外部资料来源、人员或模型真正独立。
 - [#54 的键盘建议](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8132708184) 仅在 Kody 负责的工作流、终端和 Git 面板声明焦点顺序。采纳[终端措辞建议](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8131828649)，保持退出不明提示。未切换、合入或发布视觉候选。
 - 专项入口为 `workflow/tests/governance.rs`、`workflow/interlock.rs`、`test/workflow-panel.test.mjs`、`test/workflow-safety.test.mjs`。固定 SHA、日志摘要和重现命令随 [#49](https://github.com/waynewayne893/Libravion/issues/49) 增量更新。

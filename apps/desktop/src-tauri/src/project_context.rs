@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{Manager, WebviewWindow};
 
+pub(crate) mod node_inputs;
 mod transfer;
 
 const STALE: &str = "项目记录已更改，请刷新后重新选择。";

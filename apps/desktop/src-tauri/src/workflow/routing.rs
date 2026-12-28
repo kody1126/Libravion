@@ -72,6 +72,7 @@ pub(super) fn independent(d: &Definition, history: &[(String, Provider)]) -> Ipc
                 || reviewer.depends_on != other.depends_on
                 || reviewer.context != other.context
                 || reviewer.links != other.links
+                || reviewer.project_notes != other.project_notes
                 || d.nodes
                     .iter()
                     .filter(|n| n.blind_peer.as_deref() == Some(id))

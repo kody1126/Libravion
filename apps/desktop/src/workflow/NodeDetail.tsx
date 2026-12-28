@@ -3,6 +3,7 @@ import { conversationText } from '../conversationText'
 import type { Action, Agent, Flow, NodeRun, NodeSpec, SendSelection, WorkflowPanelProps } from './contract'
 import { roleNames } from './contract'
 import { Replanning, RouteOptions } from './Governance'
+import { SelectionList } from './ProjectNotes'
 import { Handoff } from './Handoff'
 import type { Mutation } from './host'
 import { agentName, executor, lengthOf, limits, lines, linkHint, linkProblem, reference } from './model'
@@ -153,9 +154,10 @@ export function NodeDetail(props: Args) {
       <strong>验收标准</strong>
       <p className="wf-text">{node.acceptance}</p>
     </div>
-    {(node.context || node.links.length > 0) && <details>
+    {(node.context || node.links.length > 0 || !!node.projectNotes?.length) && <details>
       <summary>上下文与工程引用</summary>
       {node.context && <p className="wf-text">{conversationText(node.context)}</p>}
+      {node.projectNotes?.length ? <SelectionList projectId={flow.projectId} items={node.projectNotes} /> : null}
       {node.links.length > 0 && <Evidence items={node.links} />}
     </details>}
     {node.dependsOn.length > 0 && <section>

@@ -91,7 +91,11 @@ fn reserve(
 }
 fn dispatch_first(st: &Store, f: &Value) -> Result<Value> {
     let p = preview(st, f, "task", "1")?;
-    reserve(st, &binding(f, "task", &p)?, &p, "1", REQUEST, T + 300)?;
+    let mut b = binding(f, "task", &p)?;
+    if p["reviewInputs"] == true {
+        b.reviewed_inputs = Some(b.digest.clone());
+    }
+    reserve(st, &b, &p, "1", REQUEST, T + 300)?;
     Ok(p)
 }
 
@@ -532,19 +536,27 @@ pub(crate) fn exercise_transports(registry: crate::native::Registry, root: &Path
             now_ms()?,
         )
     };
+    let mut first = spec("task", "agent", &[]);
     let mut review = spec("review", "agent", &["task"]);
     review["agent"] = json!("deepseek-harness");
-    let definition = graph(vec![
-        spec("task", "agent", &[]),
-        review,
-        spec("accept", "approval", &["review"]),
-    ]);
+    {
+        let db = core.db()?;
+        project_notes::note(&db, 1, 1, "首轮项目资料。未选的后文")?;
+        project_notes::note(&db, 2, 1, "仅复核使用的资料")?;
+        first["projectNotes"] = json!([project_notes::pick(&db, "首轮", "extract")?]);
+        review["projectNotes"] = json!([project_notes::pick(&db, "仅复核", "full")?]);
+    }
+    let definition = graph(vec![first, review, spec("accept", "approval", &["review"])]);
     let d = cmd(json!({"op":"save","definition":definition,"prior":null}))?;
     let f = cmd(json!({"op":"control","flow":key(&d),"action":"start"}))?;
     let plan = cmd(
         json!({"op":"preview","nodeId":"task","sessionId":"1","flow":key(&f),
         "target":{"model":"a","effort":"high","catalogEpoch":0,"runtimeId":"test"}}),
     )?;
+    let sent = plan["prompt"].as_str().unwrap();
+    assert!(
+        sent.contains("首轮项目资料。") && !sent.contains("仅复核") && !sent.contains("未选的后文")
+    );
     let req = |model: &str| crate::runtime::Request {
         runtime_id: "test".into(),
         catalog_epoch: 0,
@@ -578,6 +590,11 @@ pub(crate) fn exercise_transports(registry: crate::native::Registry, root: &Path
     )?;
     let prompt = plan["prompt"].as_str().unwrap();
     assert!(prompt.contains("合成回复") && !prompt.contains("PRIVATE"));
+    assert!(
+        prompt.contains("仅复核使用的资料")
+            && !prompt.contains("首轮项目资料")
+            && !prompt.contains("未选的后文")
+    );
     let turn = json!({"op":"send","agent":"dsh","id":s["id"],"text":prompt,"request":peer["next"],
         "selection":{"model":s["model"],"effort":s["effort"]}});
     assert!(acp(turn.clone())?["notSent"].is_object());
@@ -848,3 +865,5 @@ pub(crate) fn offline_acp_command(st: &Store, host: &Host, request: Value) -> Re
 }
 
 mod relay;
+
+mod project_notes;

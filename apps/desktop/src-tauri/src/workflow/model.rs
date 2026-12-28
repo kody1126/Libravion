@@ -97,6 +97,8 @@ pub(super) struct Spec {
     pub depends_on: Vec<String>,
     pub goal: String,
     pub context: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_notes: Vec<crate::project_context::node_inputs::Pick>,
     pub acceptance: String,
     pub priority: u8,
     pub links: Vec<String>,
@@ -196,6 +198,7 @@ pub(crate) struct Binding {
     pub flow: Ref,
     pub node_id: String,
     pub digest: String,
+    pub reviewed_inputs: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -208,6 +211,13 @@ pub(crate) struct Binding {
 pub(crate) enum Command {
     List {},
     Queue {},
+    ReadNote {
+        item: crate::project_context::node_inputs::Pick,
+    },
+    ProjectNotes {
+        query: String,
+        offset: usize,
+    },
     Relay {
         request: super::relay::Request,
     },

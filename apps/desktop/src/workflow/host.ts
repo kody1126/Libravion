@@ -1,8 +1,8 @@
 import { invoke } from '@tauri-apps/api/core'
 import { conversationText } from '../conversationText.ts'
 import { agents, roleNames, type Agent, type Command, type Destination, type Definition, type DispatchPreview, type Flow,
-  type Proposal, type Ref, type Summary } from './contract.ts'
-import { kinds, layers, limits, policyFields } from './model.ts'
+  type Proposal, type Ref, type Summary, type NotePage, type NotePick } from './contract.ts'
+import { kinds, layers, limits, policyFields, validNotes } from './model.ts'
 
 export type Mutation = Extract<Command, { op: 'control' | 'node' | 'delegate' | 'isolate' }>
 
@@ -32,7 +32,8 @@ function checkDefinition(def: Definition) {
     check(node && text(node.id) && /^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(node.id) &&
       Object.hasOwn(kinds, node.kind) && agent(node.agent) && texts(node.dependsOn) &&
       text(node.title) && text(node.goal) && text(node.context) && text(node.acceptance) &&
-      int(node.priority) && texts(node.links) && (node.role == null || Object.hasOwn(roleNames, node.role)) &&
+      int(node.priority) && validNotes(node.projectNotes) && (!node.projectNotes?.length || node.kind === 'agent') &&
+      texts(node.links) && (node.role == null || Object.hasOwn(roleNames, node.role)) &&
       (node.fallback == null || agent(node.fallback)) && (node.blindPeer == null || text(node.blindPeer)))
   }
   check(layers(def.nodes))
@@ -112,11 +113,34 @@ export async function change(projectId: number, request: Mutation) {
   return checked(result, projectId, request.flow.id)
 }
 
+export async function readNotes(projectId: number, item: NotePick) {
+  check(validNotes([item]))
+  const result = await ask<{ projectId: number; item: NotePick; text: string }>(projectId, { op: 'readNote', item })
+  check(result && result.projectId === projectId && validNotes([result.item]) &&
+    result.item.id === item.id && result.item.version === item.version && result.item.mode === item.mode &&
+    result.item.stamp === item.stamp && text(result.text) && result.text.trim() &&
+    result.text.length <= 24576 && conversationText(result.text) === result.text)
+  return result.text
+}
+
+export async function projectNotes(projectId: number, query: string, offset: number) {
+  const page = await ask<NotePage>(projectId, { op: 'projectNotes', query, offset })
+  check(page && page.projectId === projectId && page.offset === offset && typeof page.more === 'boolean' &&
+    Array.isArray(page.items) && page.items.length <= 12 && (!page.more || page.items.length === 12))
+  for (const item of page.items) {
+    check(item && int(item.updatedAt) && validNotes([{ id: item.id, version: item.version, stamp: item.stamp, mode: 'full' }]) &&
+      [item.category, item.source, item.body, item.extract].every(value =>
+        typeof value === 'string' && value.trim().length && value.length <= 8192 && conversationText(value) === value))
+  }
+  check(new Set(page.items.map(item => item.id)).size === page.items.length)
+  return page
+}
+
 export async function preview(projectId: number, flow: Ref, nodeId: string, sessionId: string, agent: Agent, target?: Destination) {
   const result = await ask<DispatchPreview>(projectId, { op: 'preview', flow, nodeId, sessionId, ...(target && { target }) })
   check(result && result.sessionId === sessionId && result.agent === agent &&
     text(result.digest) && /^[0-9a-f]{64}$/.test(result.digest) && text(result.prompt) && result.prompt.trim() &&
-    conversationText(result.prompt) === result.prompt)
+    (result.reviewInputs === undefined || result.reviewInputs === true) && conversationText(result.prompt) === result.prompt)
   return target ? { ...result, target } : result
 }
 

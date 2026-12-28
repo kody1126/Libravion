@@ -55,6 +55,7 @@ impl Flow {
             role: Some(Role::Executor),
             fallback: None,
             blind_peer: None,
+            project_notes: vec![],
             depends_on: vec![source.id.clone()],
             goal: task.goal,
             context: String::new(),

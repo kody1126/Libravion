@@ -50,6 +50,26 @@ fn execute(
     let value = match command {
         List {} => ledger::list(&tx, project)?,
         Queue {} => queue::read(&tx, project, now)?,
+        ReadNote { item } => {
+            let rendered = crate::project_context::node_inputs::render(
+                store,
+                project,
+                std::slice::from_ref(&item),
+            )?;
+            let row = rendered.first().ok_or(ledger::STALE)?;
+            let field = |name: &str| row[name].as_str().ok_or(ledger::STALE);
+            let text = format!(
+                "{} · {} · {}\n{}",
+                field("类别")?,
+                field("来源")?,
+                field("范围")?,
+                field("内容")?
+            );
+            serde_json::json!({"projectId":project, "item":item, "text":text})
+        }
+        ProjectNotes { query, offset } => {
+            crate::project_context::node_inputs::search(store, project, query, offset)?
+        }
         Relay { request } => relay::execute(&tx, project, now, request)?,
         Propose { goal } => planner::propose(goal)?,
         Read { id } => {
@@ -60,6 +80,7 @@ fn execute(
         }
         Save { prior, definition } => {
             let mut draft = Flow::draft(project, definition)?;
+            draft.check_notes(store)?;
             if let Some(key) = prior {
                 let old = Flow::current(&tx, project, key, now)?;
                 if old.state != Status::Draft {
@@ -91,6 +112,9 @@ fn execute(
                 // Commit expiration even when it supersedes the requested transition.
                 f.save(&tx, now)?;
             } else {
+                if matches!(action, model::Control::Start) {
+                    f.check_notes(store)?;
+                }
                 f.control(action, now)?;
                 f.advance(&tx)?;
                 f.save(&tx, now)?;
@@ -170,7 +194,7 @@ fn execute(
         } => {
             let mut f = Flow::current(&tx, project, flow, now)?;
             f.expire(now);
-            f.preview(&tx, host, f.index(&node_id)?, &session_id, &target, now)?
+            f.preview(store, host, f.index(&node_id)?, &session_id, &target, now)?
         }
     };
     tx.commit()?;

@@ -16,6 +16,7 @@ fn task(id: &str, title: &str, kind: Kind, goal: &str, acceptance: &str, parents
         role: None,
         fallback: None,
         blind_peer: None,
+        project_notes: vec![],
         depends_on: parents.iter().map(|s| s.to_string()).collect(),
         goal: goal.into(),
         context: String::new(),

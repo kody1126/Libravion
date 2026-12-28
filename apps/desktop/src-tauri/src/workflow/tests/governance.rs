@@ -85,7 +85,7 @@ fn paired_computation_requires_equal_sources_and_never_discloses_the_peer() -> R
     let f = finish(&st, &f, Some("private answer of first participant"))?;
     assert!(act(&st, &f, "judge", "approve", "").is_err());
     let next = Flow::load(&st.0, 1, 1)?;
-    let (_, blind) = next.message(1)?;
+    let (_, blind) = next.message(&st, 1)?;
     assert_eq!(first["prompt"], blind);
     assert!(!blind.contains("private answer") && !blind.contains("antigravity"));
     assert_eq!(f["nodes"][2]["state"], "blocked");

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { roleNames, type Role, type Definition, type Flow, type NodeKind, type NodeSpec, type Proposal, type Ref } from './contract'
 import * as host from './host'
+import { ProjectNotes } from './ProjectNotes'
 import { estimate } from './estimate'
 import { issue, kinds, layers, limits, lines, linkHint, newNode, policyFields } from './model'
 import { AgentSelect, NodePicker, TextField } from './Parts'
@@ -14,7 +15,8 @@ type EditorProps = {
   onCancel: () => void
 }
 
-function NodeEditor({ nodes, node, update, remove, pair }: {
+function NodeEditor({ projectId, nodes, node, update, remove, pair }: {
+  projectId: number
   pair: () => void
   nodes: NodeSpec[]
   node: NodeSpec
@@ -24,7 +26,7 @@ function NodeEditor({ nodes, node, update, remove, pair }: {
   const [confirm, setConfirm] = useState(false)
   const requires = nodes.filter(item => item.dependsOn.includes(node.id))
   function kindChanged(kind: NodeKind) {
-    update({ kind, agent: null, role: undefined, fallback: undefined, blindPeer: undefined })
+    update({ kind, projectNotes: undefined, agent: null, role: undefined, fallback: undefined, blindPeer: undefined })
   }
 
   return <section className="lr-detail wf-stack" aria-label="编辑节点">
@@ -94,6 +96,8 @@ function NodeEditor({ nodes, node, update, remove, pair }: {
       onChange={acceptance => update({ acceptance })} />
     <TextField label="节点上下文（可选）" rows={3} limit={limits.context} value={node.context}
       onChange={context => update({ context })} hint="只填写本节点需要的背景，不要包含凭据。" />
+    {node.kind === 'agent' && <ProjectNotes projectId={projectId} items={node.projectNotes ?? []}
+      change={items => update({ projectNotes: items.length ? items : undefined })} />}
     <TextField label="工程引用（可选）" rows={2} value={node.links.join('\n')} hint={linkHint}
       onChange={text => update({ links: text.split('\n') })} />
   </section>
@@ -205,7 +209,7 @@ export function Editor({ projectId, draft, onSaved, onCancel }: EditorProps) {
           <p>按依赖排列有 {plan.layers} 层，人工交付或审批 {plan.manual} 次。串行需 {plan.planned} 批，
             按层最多并行 {plan.width} 项时需 {plan.passes} 批。实际并行还受可用服务和共享账户限制。</p>
           <p>本轮最多可为现有节点再试 {plan.retries} 次，追加任务也会占用剩余轮次。预计传递 {plan.handoffs} 份上游资料。</p>
-          <p>节点目标、验收条件和已填资料合计约 {plan.inputBytes} 字节。尚未计入会话历史、上游结果和模型回复，费用与耗时未知。</p>
+          <p>节点目标、验收条件和已填资料合计约 {plan.inputBytes} 字节。尚未计入引用的项目资料、会话历史、上游结果和模型回复，费用与耗时未知。</p>
         </details>}
         {agents > policy.maxAgentTurns && <p className="wf-note">共有 {agents} 个 Agent 节点。
           {policy.maxAgentTurns === 0 ? '零轮次可保存草稿，启动前需调整预算或改为人工交付。' : '当前轮次不足，增加预算后才能启动。'}
@@ -217,7 +221,7 @@ export function Editor({ projectId, draft, onSaved, onCancel }: EditorProps) {
       </div>
       <div className="wf-columns">
         <NodePicker nodes={nodes} selected={selected} choose={setSelected} />
-        <NodeEditor key={selected} node={active} nodes={nodes} remove={remove} pair={pair}
+        <NodeEditor key={projectId + '/' + selected} projectId={projectId} node={active} nodes={nodes} remove={remove} pair={pair}
           update={changes => patch({ nodes: nodes.map(node => node === active ? { ...node, ...changes } : node) })} />
       </div>
     </fieldset>

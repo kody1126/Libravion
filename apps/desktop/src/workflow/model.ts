@@ -1,5 +1,5 @@
 import { ACCOUNT_AGENT_FACTS } from '../agentAccountModel.ts'
-import type { Agent, Definition, Flow, NodeKind, NodeSpec, Policy, Ref } from './contract.ts'
+import type { Agent, Definition, Flow, NodeKind, NodeSpec, NotePick, Policy, Ref } from './contract.ts'
 
 export const kinds: Record<NodeKind, string> = {
   human: '人工交付', approval: '人工审批', agent: 'Agent 任务', checkpoint: '本地快照',
@@ -16,6 +16,20 @@ export const policyFields: Array<[Exclude<keyof Policy, 'delegation'>, string, n
   ['ttlMinutes', '运行时限（分钟）', 5, 10080],
   ['maxDepth', '依赖层数上限', 1, 16],
 ]
+export function validNotes(items: NotePick[] | undefined) {
+  if (items === undefined) return true
+  return Array.isArray(items) && items.length <= 8 && items.every(n =>
+    n && typeof n.id === 'string' && /^[a-f0-9]{32}$/.test(n.id) &&
+    Number.isSafeInteger(n.version) && n.version > 0 &&
+    typeof n.stamp === 'string' && /^[a-f0-9]{64}$/.test(n.stamp) &&
+    (n.mode === 'extract' || n.mode === 'full') && Object.keys(n).length === 4) &&
+    new Set(items.map(n => n.id)).size === items.length
+}
+
+function noteKey(n: NodeSpec) {
+  return JSON.stringify(n.projectNotes?.map(p => [p.id,p.version,p.stamp,p.mode]) ?? [])
+}
+
 export const limits = { name: 80, goal: 2000, context: 4000, acceptance: 1000, result: 4000, nodes: 32, links: 8 }
 export const lengthOf = (text: string) => Array.from(text).length
 export const lines = (values: string[]) => values.map(line => line.trim()).filter(Boolean)
@@ -82,6 +96,8 @@ export function issue(def: Definition): string {
     if (!node.acceptance.trim() || lengthOf(node.acceptance) > limits.acceptance) return prefix + '请填写验收标准，最多 1000 字。'
     if (!Number.isInteger(node.priority) || node.priority < 0 || node.priority > 9) return prefix + '优先级应为 0 到 9 的整数。'
     if (node.kind !== 'agent' && (node.role || node.fallback || node.blindPeer)) return prefix + '请先清除 Agent 的角色设置。'
+    if (!validNotes(node.projectNotes) || (node.kind !== 'agent' && node.projectNotes?.length))
+      return prefix + '请为 Agent 重新选择至多 8 条不同的项目资料。'
     if (node.fallback && node.agent === node.fallback) return prefix + '备用 Agent 需与主选不同。'
     if (node.role === 'auditor') {
       const upstream = new Set(node.dependsOn)
@@ -89,7 +105,7 @@ export function issue(def: Definition): string {
       if (node.blindPeer) {
         const peer = def.nodes.find(other => other.id === node.blindPeer)
         const readers = def.nodes.filter(n => n.dependsOn.includes(node.id) || n.dependsOn.includes(node.blindPeer!))
-        if (!peer || peer.kind !== 'agent' || (peer.role && peer.role !== 'executor') ||
+        if (!peer || peer.kind !== 'agent' || !validNotes(peer.projectNotes) || noteKey(node) !== noteKey(peer) || (peer.role && peer.role !== 'executor') ||
             !readers.length || readers.some(n => !n.dependsOn.includes(node.id) || !n.dependsOn.includes(peer.id)) ||
             ['goal','acceptance','context','links','dependsOn'].some(k =>
               JSON.stringify(node[k as keyof NodeSpec]) !== JSON.stringify(peer[k as keyof NodeSpec])))

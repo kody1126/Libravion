@@ -68,7 +68,7 @@ impl Core {
     }
 
     fn execute_tracked(&self, req: Request, reserved: &mut bool,
-        admission: Option<&mut crate::workflow::Admission>) -> Result<()> {
+        mut admission: Option<&mut crate::workflow::Admission>) -> Result<()> {
         if req.prompt.trim().starts_with(crate::workflow::HEADER) != admission.is_some() {
             return Err(crate::workflow::CHANGED.into());
         }
@@ -80,7 +80,7 @@ impl Core {
             db.check_request(&req.request_id, &req.prompt)?;
             (db.thread(req.session)?, db.last_turn(req.session)?)
         };
-        if let Some(gate) = admission {
+        if let Some(gate) = admission.as_deref_mut() {
             gate.admit(crate::workflow::Send {
                 agent: crate::provider_driver::Provider::Codex,
                 session: &req.session.to_string(),
@@ -100,7 +100,11 @@ impl Core {
             } else {
                 s.events.emit("thread.started");
             }
-            let id = self.db()?.reserve(
+            let mut db = self.db()?;
+            if let Some(gate) = admission.as_deref() {
+                gate.before_codex_turn(&db)?;
+            }
+            let id = db.reserve(
                 req.session,
                 &p.thread_id,
                 &req.model,

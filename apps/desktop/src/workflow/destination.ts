@@ -62,5 +62,9 @@ export function resolveDispatch(projectId: number, selection: SendSelection, cho
       prior.effort !== current.effort || prior.runtimeId !== current.runtimeId ||
       prior.catalogEpoch !== current.catalogEpoch) throw new Error('请重新预览当前会话和模型。')
   const binding: WorkflowBinding = { projectId, flow, nodeId, digest: preview.digest }
+  if (preview.reviewInputs) {
+    if (!preview.digest || selection.reviewedInputs !== preview.digest) throw new Error('请核对独立复算的共用资料。')
+    binding.reviewedInputs = selection.reviewedInputs
+  } else if (selection.reviewedInputs !== undefined) throw new Error('请重新预览当前任务。')
   return { selected, target: current, binding }
 }

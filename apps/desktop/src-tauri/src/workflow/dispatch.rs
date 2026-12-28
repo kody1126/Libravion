@@ -46,7 +46,19 @@ impl Flow {
         spec.role == Some(Role::Auditor) || super::routing::paired(&self.data.definition, &spec.id)
     }
 
-    pub(super) fn message(&self, i: usize) -> Result<(Provider, String)> {
+    pub(super) fn check_notes(&self, store: &Store) -> Result<()> {
+        for spec in &self.data.definition.nodes {
+            if !spec.project_notes.is_empty() {
+                crate::project_context::node_inputs::render(
+                    store,
+                    self.project,
+                    &spec.project_notes,
+                )?;
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn message(&self, store: &Store, i: usize) -> Result<(Provider, String)> {
         if !self.allowed(i).contains(&Action::Dispatch) {
             return Err(CHANGED.into());
         }
@@ -69,6 +81,13 @@ impl Flow {
         }
         let mut body = json!({"工作流":self.id,"任务":spec.id,"目标":spec.goal,"验收条件":spec.acceptance,
             "人工上下文":spec.context,"引用":spec.links,"前置任务":inputs});
+        if !spec.project_notes.is_empty() {
+            body["项目资料"] = Value::Array(crate::project_context::node_inputs::render(
+                store,
+                self.project,
+                &spec.project_notes,
+            )?);
+        }
         if self.may_propose(i) {
             body["建议格式"] = json!(self.proposal_instruction(i));
         }
@@ -96,15 +115,16 @@ impl Flow {
 
     pub(super) fn preview(
         &self,
-        db: &Connection,
+        store: &Store,
         host: Option<&Host>,
         index: usize,
         session: &str,
         target: &Destination,
         now: i64,
     ) -> Result<Value> {
+        let db = &store.0;
         super::interlock::open(db)?;
-        let (agent, prompt) = self.message(index)?;
+        let (agent, prompt) = self.message(store, index)?;
         let fresh = self.needs_new_session(index);
         let stamp = if agent == Provider::Codex {
             if fresh
@@ -157,7 +177,11 @@ impl Flow {
         let digest = hash((&nonce, &proof))?;
         db.execute("INSERT OR REPLACE INTO workflow_previews(flow,node,digest,issued,stamp) VALUES (?,?,?,?,?)",
             params![self.id,node,digest,now,proof])?;
-        Ok(json!({"prompt":prompt,"digest":digest,"agent":agent,"sessionId":session}))
+        let mut view = json!({"prompt":prompt,"digest":digest,"agent":agent,"sessionId":session});
+        if super::routing::paired(&self.data.definition, node) {
+            view["reviewInputs"] = json!(true);
+        }
+        Ok(view)
     }
 }
 
@@ -168,6 +192,35 @@ pub(crate) struct Ticket {
     pub index: usize,
     pub request: String,
     acp_reserved: Option<String>,
+    spec: String,
+}
+
+impl Ticket {
+    /// Recheck inside the same database guard as the last durable native
+    /// transition. A pause, project switch or source change during preflight
+    /// must not authorize a stale prompt. This never contacts a provider.
+    pub(super) fn active(&self, db: &Store, now: i64) -> Result<Flow> {
+        super::interlock::open(&db.0)?;
+        ledger::selected(&db.0, self.project)?;
+        let f = Flow::load(&db.0, self.project, self.flow)?;
+        let n = f.data.nodes.get(self.index).ok_or(CHANGED)?;
+        let spec = &f.data.definition.nodes[self.index];
+        let agent = spec.agent.ok_or(CHANGED)?;
+        if f.state != Status::Active
+            || (agent == Provider::Codex) != self.acp_reserved.is_none()
+            || n.state != State::Running
+            || n.request_id.as_ref() != Some(&self.request)
+            || hash(spec)? != self.spec
+            || f.updated > now
+            || f.data.expires_at.is_none_or(|deadline| deadline <= now)
+        {
+            return Err(CHANGED.into());
+        }
+        if !spec.project_notes.is_empty() {
+            crate::project_context::node_inputs::render(db, self.project, &spec.project_notes)?;
+        }
+        Ok(f)
+    }
 }
 
 pub(crate) struct Send<'a> {
@@ -191,7 +244,11 @@ pub(super) fn reserve(
     let mut flow = Flow::current(&tx, project, binding.flow, now)?;
     flow.expire(now);
     let i = flow.index(&binding.node_id)?;
-    let (agent, prompt) = flow.message(i)?;
+    let (agent, prompt) = flow.message(store, i)?;
+    let paired = super::routing::paired(&flow.data.definition, &binding.node_id);
+    if binding.reviewed_inputs.as_ref() != paired.then_some(&binding.digest) {
+        return Err("请重新预览，独立复算还需核对共用资料和外部文件未包含另一方答案。".into());
+    }
     if turn.agent != agent
         || prompt != turn.prompt
         || binding.digest.len() != 64
@@ -255,15 +312,24 @@ pub(super) fn reserve(
     tx.execute("INSERT INTO workflow_attempts(flow,project,node,attempt,agent,session,request,proof,stamp,started,outcome)
         VALUES (?,?,?,?,?,?,?,?,?,?,'running')",params![flow.id,project,n.id,n.attempt,json!(agent).as_str(),
         turn.session,turn.request,proof,acp_reserved.as_ref().unwrap_or(&stamp),now])?;
-    flow.record(Some(i), "登记本轮请求");
+    flow.record(
+        Some(i),
+        if paired {
+            "登记本轮请求，已确认核查独立复算的共用资料"
+        } else {
+            "登记本轮请求"
+        },
+    );
     flow.advance(&tx)?;
     flow.save(&tx, now)?;
+    let spec = hash(&flow.data.definition.nodes[i])?;
     tx.commit()?;
     Ok(Ticket {
         project,
         flow: flow.id,
         index: i,
         request: turn.request.to_owned(),
+        spec,
         acp_reserved,
     })
 }
@@ -294,6 +360,16 @@ impl<'a> Admission<'a> {
         self.ticket = Some(reserve(&db, &self.binding, turn, now_ms()?)?);
         Ok(())
     }
+    /// Codex preflight may take time. Re-check the project and the exact
+    /// sources under the database lock used to reserve its native turn.
+    pub(crate) fn before_codex_turn(&self, db: &Store) -> Result<()> {
+        let ticket = self.ticket.as_ref().ok_or(CHANGED)?;
+        if ticket.acp_reserved.is_some() {
+            return Err(CHANGED.into());
+        }
+        ticket.active(db, now_ms()?)?;
+        Ok(())
+    }
     /// Last check inside AcpTransport::submit, before the writer owns bytes.
     /// The durable one-way transition consumes the only negative proof. Even
     /// a crash after commit but before queueing is an ambiguous submission.
@@ -302,21 +378,9 @@ impl<'a> Admission<'a> {
         let before = ticket.acp_reserved.as_deref().ok_or(CHANGED)?;
         let db = self.core.db()?;
         let tx = db.0.unchecked_transaction()?;
-        super::interlock::open(&tx)?;
-        ledger::selected(&tx, ticket.project)?;
-        let f = Flow::load(&tx, ticket.project, ticket.flow)?;
+        let f = ticket.active(&db, now_ms()?)?;
         let n = f.data.nodes.get(ticket.index).ok_or(CHANGED)?;
         let agent = f.data.definition.nodes[ticket.index].agent.ok_or(CHANGED)?;
-        let now = now_ms()?;
-        if f.state != Status::Active
-            || agent == Provider::Codex
-            || n.state != State::Running
-            || n.request_id.as_ref() != Some(&ticket.request)
-            || f.updated > now
-            || f.data.expires_at.is_none_or(|deadline| deadline <= now)
-        {
-            return Err(CHANGED.into());
-        }
         let (started,proof):(i64,String)=tx.query_row(
             "SELECT started,proof FROM workflow_attempts WHERE request=? AND stamp=? AND outcome='running' AND settled IS NULL",
             params![ticket.request,before],|r|Ok((r.get(0)?,r.get(1)?)))?;
