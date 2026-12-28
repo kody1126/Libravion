@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { missingDeclarations } from '../scripts/ensure-focus-order.mjs'
+import { controlCounts, missingDeclarations } from '../scripts/ensure-focus-order.mjs'
 
 // WKWebView - the engine the macOS app ships with - leaves a plain <button>
 // or <a> out of the sequential focus order. Only the form controls and the
@@ -58,6 +58,12 @@ test('the rule of the focus order is not written too loose', () => {
   // A form control is in the order of the engine on its own.
   assert.equal(missingDeclarations('<input aria-label="x" />').length, 0)
   assert.equal(missingDeclarations('<summary>head</summary>').length, 0)
+  // Where the declaration sits inside the tag does not matter to the engine.
+  assert.equal(missingDeclarations('<button type="button" tabIndex={0}>x</button>').length, 0)
+  assert.equal(missingDeclarations('<a href="#x" tabIndex={0}>x</a>').length, 0)
+  // A control that declares nothing is still missing, arrow and all.
+  assert.equal(missingDeclarations('<button type="button" onClick={() => x}>y</button>').length, 1)
+  assert.equal(missingDeclarations('<button type="button" onClick={() => x} tabIndex={0}>y</button>').length, 0)
 })
 
 test('the declarations and the controls of the app add up', () => {
@@ -67,11 +73,9 @@ test('the declarations and the controls of the app add up', () => {
   let controls = 0
   let declared = 0
   for (const file of files) {
-    const source = readFileSync(file, 'utf8')
-    controls += (source.match(/<button/g) || []).length
-    declared += (source.match(/<button tabIndex=\{0\}/g) || []).length
-    controls += (source.match(/<a(?=\s+[A-Za-z][A-Za-z0-9]*\s*=)/g) || []).length
-    declared += (source.match(/<a tabIndex=\{0\}/g) || []).length
+    const counts = controlCounts(readFileSync(file, 'utf8'))
+    controls += counts.controls
+    declared += counts.declared
   }
   assert.ok(controls > 200, 'the app has this many interactive controls: ' + controls)
   assert.equal(declared, controls, 'every control has to declare its place in the focus order')

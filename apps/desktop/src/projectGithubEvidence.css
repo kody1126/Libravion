@@ -1,7 +1,7 @@
 .alpha2-github-card .github-evidence {
   min-width: 0;
   max-width: 100%;
-  font-size: 12px;
+  font-size: var(--lr-type-12);
   color: var(--sub);
   overflow-wrap: anywhere;
   line-height: 1.55;

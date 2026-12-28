@@ -13,30 +13,96 @@
 // The rule is the one the contract test holds, and the one the focus order
 // of the app depends on: a control that relies on the default order of the
 // engine works in the browser and disappears in the app.
+//
+// Where the declaration sits inside the tag does not matter to the engine.
+// A control that declares it after its other attributes is in the focus
+// order just the same, and it is reported as missing only when it declares
+// nothing at all.
 
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const srcDir = path.resolve(here, '..', 'src')
 
-const BUTTON = /<button(?!\s+tabIndex)(?=[\s>/])/g
-const LINK = /<a(?!\s+tabIndex)(?=\s+[A-Za-z][A-Za-z0-9]*\s*=)/g
+const DECLARED = /\btabIndex\s*=/
+
+/**
+ * The end of an opening tag. A ">" inside an expression or a string belongs
+ * to the expression, not to the tag.
+ */
+function tagEnd(source, from) {
+  let quote = null
+  let braces = 0
+  for (let index = from; index < source.length; index += 1) {
+    const char = source[index]
+    if (quote) {
+      if (char === quote) quote = null
+      continue
+    }
+    if (char === '"' || char === "'") { quote = char; continue }
+    if (char === '{') { braces += 1; continue }
+    if (char === '}') { braces = Math.max(0, braces - 1); continue }
+    if (char === '>' && braces === 0) return index
+  }
+  return -1
+}
+
+/** The opening tags of the controls of a source. */
+function controlTags(source) {
+  const found = []
+  const opener = /<(button|a)(\s|>)/g
+  let match
+  while ((match = opener.exec(source))) {
+    const name = match[1]
+    const end = tagEnd(source, match.index + 1 + name.length)
+    if (end === -1) break
+    const attrs = source.slice(match.index + 1 + name.length, end)
+    opener.lastIndex = end + 1
+    // A link only counts when it goes somewhere.
+    if (name === 'a' && !/\bhref\s*=/.test(attrs)) continue
+    found.push({
+      index: match.index,
+      name,
+      kind: name === 'a' ? 'link' : 'button',
+      attrs,
+    })
+  }
+  return found
+}
 
 /** The controls of a source that never join the focus order. */
 export function missingDeclarations(source) {
-  const missing = []
-  for (const match of source.matchAll(BUTTON)) missing.push({ index: match.index, kind: 'button' })
-  for (const match of source.matchAll(LINK)) missing.push({ index: match.index, kind: 'link' })
-  return missing.sort((a, b) => a.index - b.index)
+  return controlTags(source)
+    .filter(control => !DECLARED.test(control.attrs))
+    .map(control => ({ index: control.index, kind: control.kind }))
+}
+
+/** How many controls a source holds, and how many of them declare their place. */
+export function controlCounts(source) {
+  let controls = 0
+  let declared = 0
+  for (const control of controlTags(source)) {
+    controls += 1
+    if (DECLARED.test(control.attrs)) declared += 1
+  }
+  return { controls, declared }
 }
 
 /** The same source with the missing places declared. */
 export function declareFocusOrder(source) {
+  const tags = controlTags(source)
   let added = 0
-  let out = source.replace(BUTTON, () => { added += 1; return '<button tabIndex={0}' })
-  out = out.replace(LINK, () => { added += 1; return '<a tabIndex={0}' })
+  let out = ''
+  let cursor = 0
+  for (const control of tags) {
+    if (DECLARED.test(control.attrs)) continue
+    out += source.slice(cursor, control.index) + '<' + control.name + ' tabIndex={0}'
+    cursor = control.index + 1 + control.name.length
+    added += 1
+  }
+  out += source.slice(cursor)
   return { source: out, added }
 }
 
@@ -50,35 +116,60 @@ function sources(dir) {
   return found
 }
 
-const check = process.argv.includes('--check')
-const files = sources(srcDir)
-const problems = []
-let added = 0
+/**
+ * The command line part of the rule.
+ *
+ * It is only run when this file is the program that is started. A test that
+ * imports the rule above must never change the source of the app: a rule
+ * that repairs the code while it is being checked cannot be trusted to
+ * report anything.
+ */
+export function run(argv = process.argv.slice(2)) {
+  const check = argv.includes('--check')
+  const srcIndex = argv.indexOf('--src')
+  const dir = srcIndex === -1 ? srcDir : path.resolve(argv[srcIndex + 1] ?? srcDir)
+  const files = sources(dir)
+  const problems = []
+  let added = 0
 
-for (const file of files) {
-  const before = readFileSync(file, 'utf8')
-  const missing = missingDeclarations(before)
-  if (missing.length > 0) {
-    const lines = before.split('\n')
-    for (const item of missing) {
-      const line = before.slice(0, item.index).split('\n').length
-      problems.push(path.relative(srcDir, file) + ':' + line + ' ' + item.kind)
+  for (const file of files) {
+    const before = readFileSync(file, 'utf8')
+    const missing = missingDeclarations(before)
+    if (missing.length > 0) {
+      for (const item of missing) {
+        const line = before.slice(0, item.index).split('\n').length
+        problems.push(path.relative(dir, file) + ':' + line + ' ' + item.kind)
+      }
+      if (!check) {
+        const result = declareFocusOrder(before)
+        writeFileSync(file, result.source)
+        added += result.added
+      }
     }
-    if (!check) {
-      const result = declareFocusOrder(before)
-      writeFileSync(file, result.source)
-      added += result.added
-    }
+  }
+  return { problems, added, files: files.length }
+}
+
+function startedAsThisProgram() {
+  const entry = process.argv[1]
+  if (!entry) return false
+  try {
+    return realpathSync(path.resolve(entry)) === realpathSync(fileURLToPath(import.meta.url))
+  } catch {
+    return path.resolve(entry) === fileURLToPath(import.meta.url)
   }
 }
 
-if (check) {
-  if (problems.length > 0) {
-    console.error('these controls never join the keyboard order in WKWebView:')
-    for (const problem of problems) console.error('  ' + problem)
-    process.exit(1)
+if (startedAsThisProgram()) {
+  const result = run()
+  if (process.argv.includes('--check')) {
+    if (result.problems.length > 0) {
+      console.error('these controls never join the keyboard order in WKWebView:')
+      for (const problem of result.problems) console.error('  ' + problem)
+      process.exit(1)
+    }
+    console.log('every interactive control declares its place in the focus order')
+  } else {
+    console.log('declared ' + result.added + ' controls in ' + result.files + ' files')
   }
-  console.log('every interactive control declares its place in the focus order')
-} else {
-  console.log('declared ' + added + ' controls in ' + files.length + ' files')
 }

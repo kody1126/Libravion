@@ -112,7 +112,7 @@
   background: var(--brand-accent-soft);
   border-bottom: 1px solid var(--line);
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--lr-type-12);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
