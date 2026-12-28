@@ -449,10 +449,31 @@ final class Shot: NSObject, WKNavigationDelegate {
             self.readSampling()
             return
         }
+        // The engine hides the page of an app that is not in front, and a
+        // hidden page has its timers throttled to one tick per second. The
+        // app is kept in front while the window runs, so the reading is a
+        // reading of the page.
+        self.keepFront(self.sampleMs / 400 + 2)
         webView.evaluateJavaScript(lagProbeScript) { [weak self] _, _ in
             guard let self else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(self.sampleMs)) {
                 self.readSampling()
+            }
+        }
+    }
+
+    func keepFront(_ remaining: Int) {
+        guard remaining > 0 else { return }
+        // The app is only brought to the front when the engine says the page
+        // is hidden, so the user's own window keeps its place the rest of
+        // the time.
+        webView.evaluateJavaScript("document.visibilityState") { [weak self] result, _ in
+            guard let self else { return }
+            if (result as? String) != "visible" {
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(400)) { [weak self] in
+                self?.keepFront(remaining - 1)
             }
         }
     }

@@ -178,7 +178,15 @@ function shoot(binary, target, state) {
         resolve({ name: name(state), error: 'the snapshot tool wrote no measurement' })
         return
       }
-      resolve({ name: name(state), file: path.basename(png), ...measurement })
+      // A timing reading is only a reading when the engine saw the page
+      // as visible: a hidden page has its timers throttled to one tick per
+      // second, and the gap would be the throttling.
+      const lag = measurement.lag || {}
+      const expectedTicks = state.sampleMs ? Math.round(state.sampleMs / 50) : 0
+      const lagComparable = !state.lag || (
+        measurement.visibilityAtSample === 'visible' &&
+        (expectedTicks === 0 || (lag.ticks || 0) >= expectedTicks * 0.9))
+      resolve({ name: name(state), file: path.basename(png), lagComparable, ...measurement })
     })
   })
 }
@@ -210,7 +218,16 @@ async function main() {
   try {
     for (const state of await states()) {
       if (only && !name(state).includes(only)) continue
-      const shot = await shoot(binary, url(origin, state), state)
+      let shot = await shoot(binary, url(origin, state), state)
+      // A state whose timing could not be read is run again: the engine
+      // hides the page of an app that is not in front, and a hidden page
+      // has its timers throttled.
+      let attempts = 1
+      while (shot.lagComparable === false && attempts < 3) {
+        attempts += 1
+        shot = await shoot(binary, url(origin, state), state)
+      }
+      shot.attempts = attempts
       results.states.push(shot)
       if (shot.error) {
         console.log('FAIL ' + shot.name + '  ' + shot.error)
@@ -223,7 +240,8 @@ async function main() {
         '  elements=' + shot.overflowCount +
         '  scrollbar=' + shot.scrollbarWidth +
         '  ready=' + shot.harnessReady +
-        '  visible=' + shot.visibilityState +
+        '  visible=' + (shot.visibilityAtSample || shot.visibilityState) +
+        (shot.lagComparable === false ? '  (timing not comparable)' : '') +
         (shot.harnessError ? '  error=' + shot.harnessError : ''),
       )
     }
