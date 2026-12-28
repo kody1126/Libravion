@@ -1,5 +1,26 @@
 use super::*;
 
+// Darwin can present /var/... or /tmp as aliases of physical directories.
+// Only the synthetic fixture resolves its own temporary parent. Production
+// must continue rejecting symbolic links in any component of a supplied root.
+fn physical_fixture() -> tempfile::TempDir {
+    tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap()
+}
+
+#[test]
+fn linked_fixture_parent_cannot_create_or_claim_an_exit_marker() {
+    let temp = physical_fixture();
+    let actual = temp.path().join("direct");
+    let alias = temp.path().join("link");
+    std::fs::create_dir(&actual).unwrap();
+    std::os::unix::fs::symlink(&actual, &alias).unwrap();
+    assert!(mac_antigravity::mark_start(&alias).is_err());
+    assert!(!mac_antigravity::exit_marker_exists(&actual));
+    let owner = mac_antigravity::mark_start(&actual).unwrap();
+    assert!(mac_antigravity::mark_start(&alias).is_err());
+    assert!(mac_antigravity::clear_exit_marker(&actual, &owner));
+}
+
 struct Peer {
     host: Host,
     accounts: crate::agent_auth::Host,
@@ -9,7 +30,7 @@ struct Peer {
 
 impl Peer {
     fn connect(scenario: &str) -> Self {
-        let root = tempfile::tempdir().unwrap();
+        let root = physical_fixture();
         let accounts = crate::agent_auth::Host::new(false, false);
         let host = host_at(root.path(), scenario)
             .with_auth_host(accounts.clone())
@@ -63,7 +84,7 @@ fn strict_hello_rejects_cross_product_wrong_version_and_ambiguous_login() {
         "mac-agy-terminal",
         "mac-agy-duplicate-method",
     ] {
-        let root = tempfile::tempdir().unwrap();
+        let root = physical_fixture();
         let host = host_at(root.path(), scenario)
             .with_auth_host(crate::agent_auth::Host::new(false, false));
         assert!(call(&host, json!({"op":"connect","agent":"antigravity"})).is_err());
@@ -338,7 +359,7 @@ fn unresolved_launch_retains_owner_across_restarts_until_exit_is_observed() {
 
 #[test]
 fn replaced_exit_marker_cannot_be_erased_by_a_stale_owner() {
-    let root = tempfile::tempdir().unwrap();
+    let root = physical_fixture();
     let first = mac_antigravity::mark_start(root.path()).unwrap();
     assert!(mac_antigravity::mark_start(root.path()).is_err());
     let path = root
