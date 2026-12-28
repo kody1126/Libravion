@@ -41,6 +41,15 @@ function validInput(overrides = {}) {
   }
 }
 
+test('Mac-only manifest binds its archive, build and digest independently of Windows', () => {
+  const url = releaseDownloadUrl('1.2.3', 'Libravion.app.tar.gz')
+  const manifest = buildUpdaterManifest(validInput({ macBuild: 420, url }))
+  assert.deepEqual(Object.keys(manifest.platforms), ['darwin-aarch64'])
+  assert.deepEqual(manifest.platforms['darwin-aarch64'], { url, signature: 'dummy-signature', sha256: DIGEST, build: 420 })
+  for (const macBuild of [0, -1, 1.5, 1e10, '420']) assert.throws(() => buildUpdaterManifest(validInput({ macBuild, url })))
+  assert.throws(() => buildUpdaterManifest(validInput({ macBuild: 420 })))
+})
+
 test('channel/version naming policy is strict and tags use v prefix', () => {
   assert.equal(validateChannelVersion('stable', '1.2.3').ok, true)
   assert.equal(validateChannelVersion('stable', '1.2.3-preview.1').ok, false)

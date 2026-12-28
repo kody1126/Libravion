@@ -234,7 +234,7 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics', macHost = false
 
   const progressPercent = useMemo(() => {
     if (!progress || progress.phase !== 'downloading' || !progress.total) return null
-    return Math.max(0, Math.min(100, Math.round(((progress.downloaded ?? 0) / progress.total) * 100)))
+    return Math.max(0, Math.min(100, Math.floor(((progress.downloaded ?? 0) / progress.total) * 100)))
   }, [progress])
 
   const progressText = useMemo(() => {

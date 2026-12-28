@@ -71,6 +71,10 @@ export function generateManifestFiles({ spec }) {
   // distinct digest and signed version, never the install DMG or dependency.
   if ('macos-archive' in spec || 'macos-signature' in spec) {
     if (macBuild !== undefined) throw new Error('重复的 Mac 更新包')
+    const build = 'macos-build' in spec ? Number(required(spec, 'macos-build')) : undefined
+    if (build !== undefined && (!Number.isSafeInteger(build) || build <= 0 || build > 9999999999)) {
+      throw new Error('无效的 Mac Build')
+    }
     const archive = required(spec, 'macos-archive')
     const sidecar = required(spec, 'macos-signature')
     if (basename(archive) !== 'Libravion.app.tar.gz') throw new Error('预期 Libravion.app.tar.gz')
@@ -81,6 +85,7 @@ export function generateManifestFiles({ spec }) {
     manifest.platforms['darwin-aarch64'] = {
       url: releaseDownloadUrl(version, basename(archive)),
       signature: macSignature,
+      ...(build === undefined ? {} : { build }),
       sha256: createHash('sha256').update(bytes).digest('hex'),
     }
   }
