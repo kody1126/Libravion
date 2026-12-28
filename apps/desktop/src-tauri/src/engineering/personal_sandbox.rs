@@ -292,6 +292,29 @@ pub(crate) fn now_secs() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct TestDir(PathBuf);
+    impl TestDir {
+        fn new(label: &str) -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(1);
+            let path = std::env::temp_dir().join(format!(
+                "lv-personal-sandbox-{}-{label}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     #[test]
     fn auth_b4_t1a_gate_remains_closed() {
@@ -300,7 +323,7 @@ mod tests {
 
     #[test]
     fn validate_patch_target_rejects_escapes_sensitive_paths_and_oversized_diffs() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("validate");
         let root = dir.path().canonicalize().unwrap();
         let ok = validate_patch_target(&root, Path::new("sandbox/hello.txt"), b"+hi\n").unwrap();
         assert_eq!(ok.relative_path, "sandbox/hello.txt");
@@ -330,7 +353,7 @@ mod tests {
 
         #[cfg(unix)]
         {
-            let outside = tempfile::tempdir().unwrap();
+            let outside = TestDir::new("outside");
             let link = root.join("escape-link");
             std::os::unix::fs::symlink(outside.path(), &link).unwrap();
             assert!(validate_patch_target(&root, Path::new("escape-link/pwn.txt"), b"+x\n").is_err());
@@ -339,7 +362,7 @@ mod tests {
 
     #[test]
     fn recovery_snapshot_restore_and_audit_trail_roundtrip() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("snapshot");
         let root = dir.path().join("worktree");
         let snap_dir = dir.path().join("snapshot");
         let audit_path = dir.path().join("audit.jsonl");
