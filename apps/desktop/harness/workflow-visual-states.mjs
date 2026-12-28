@@ -106,12 +106,16 @@ const probePage = extra => '/harness/perf-probe.html?transport=provider&view=ses
 
 export const states = sizes => {
   const list = []
+  // The shell follows the system appearance unless the theme is pinned, so
+  // the pictures are pinned to one theme.
+  const theme = 'dark'
   for (const size of sizes) {
     // The comparison: the same shell without the workflow surface.
     list.push({
       name: 'baseline-session',
       size,
       path: '/harness/index.html?view=session&turns=40&' + MANY,
+      theme,
       afterScript: readSurface,
       lag: true,
       sampleMs: 4000,
@@ -122,6 +126,7 @@ export const states = sizes => {
       name: 'clock-tick',
       size,
       path: '/harness/index.html?view=session&turns=40&' + MANY,
+      theme,
       script: openDiagnostics,
       expect: '.diagnostic-commands',
       watch: watchClock,
@@ -132,6 +137,7 @@ export const states = sizes => {
       name: 'workflow-library',
       size,
       path: '/harness/index.html?view=session&turns=40&' + MANY,
+      theme,
       script: openLibrary,
       expect: '.workflow-panel .lr-row',
       afterScript: readSurface,
@@ -142,6 +148,7 @@ export const states = sizes => {
       name: 'workflow-run',
       size,
       path: '/harness/index.html?view=session&turns=40&' + MANY,
+      theme,
       script: openRun,
       expect: 'section[aria-label="事件记录"]',
       afterScript: readSurface,
@@ -152,6 +159,7 @@ export const states = sizes => {
       name: 'workflow-run-32-nodes',
       size,
       path: '/harness/index.html?view=session&turns=40&' + MANY + '&workflow_scale=32',
+      theme,
       script: openRun,
       expect: 'section[aria-label="事件记录"]',
       afterScript: readSurface,
@@ -166,6 +174,7 @@ export const states = sizes => {
     name: 'clock-on-baseline',
     size: first,
     path: probePage(''),
+    theme,
     afterScript: readSurface,
     lag: true,
     sampleMs: 4000,
@@ -174,6 +183,7 @@ export const states = sizes => {
     name: 'clock-off-baseline',
     size: first,
     path: probePage('&clock=off'),
+    theme,
     afterScript: readSurface,
     lag: true,
     sampleMs: 4000,
@@ -182,6 +192,7 @@ export const states = sizes => {
     name: 'clock-on-workflow-32',
     size: first,
     path: probePage('&workflow_scale=32'),
+    theme,
     script: openRun,
     expect: 'section[aria-label="事件记录"]',
     afterScript: readSurface,
@@ -192,6 +203,7 @@ export const states = sizes => {
     name: 'clock-off-workflow-32',
     size: first,
     path: probePage('&workflow_scale=32&clock=off'),
+    theme,
     script: openRun,
     expect: 'section[aria-label="事件记录"]',
     afterScript: readSurface,

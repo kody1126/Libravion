@@ -216,6 +216,10 @@ let sampleMs = Int(argument("sample-ms", "0")) ?? 0
 // leaves its reading in window.__lvWatch, and the run reads it after the
 // window.
 let watchScript = argument("watch", "")
+// The theme the shell renders in. Without it the shell follows the
+// system appearance, and a picture taken at dusk is not the picture taken
+// at noon.
+let theme = argument("theme", "")
 // A running indicator pulses forever, so two pictures of the same state
 // taken at different moments are not the same picture. Freezing the
 // animation before the picture makes the comparison possible.
@@ -306,6 +310,16 @@ final class Shot: NSObject, WKNavigationDelegate {
         })()
         """, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         config.userContentController.addUserScript(timers)
+        // The theme is written before the shell reads its preference, so
+        // the picture does not depend on the system appearance of the day.
+        if !theme.isEmpty {
+            let appearance = WKUserScript(source: """
+            (function () {
+              try { localStorage.setItem('libravion.theme', " + jsonLiteral(theme) + ") } catch (error) {}
+            })()
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+            config.userContentController.addUserScript(appearance)
+        }
         self.webView = WKWebView(frame: NSRect(x: 0, y: 0, width: width, height: height), configuration: config)
         super.init()
         webView.navigationDelegate = self
