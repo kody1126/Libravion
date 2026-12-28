@@ -1,37 +1,49 @@
 # Mac 个人预览版使用与核对
 
-　　对应 [#49](https://github.com/waynewayne893/Libravion/issues/49)。本次从 Build 418 的 7e7b87164c6563f5137367d79d71a2c01a8ca5b1 接续。分支为 `codex/mac-personal-runtime-49`。独立复核与人工验收待办。
+　　对应 [#49](https://github.com/waynewayne893/Libravion/issues/49)。本分支 `agy/mac-personal-delivery-49` 从 Codex [PR #61](https://github.com/waynewayne893/Libravion/pull/61)（`3b072d4062d9a00b3b5494138dd8b208f64146e2`）接续，已完整继承 Build 418 (`7e7b8716`)、Kody #55 (`4a24eaae`)、MiniMax #57 (`ecfb0b1a`)、统一 Alpha #58 (`99e06f77`)、本机接入 #59 (`0b2151c3`) 与 ACP 生命周期 #60 (`c0d3183d`)。
 
-## 连接管理
+## 六个本机 Agent 实机核对矩阵（macOS ARM64）
 
-| 客户端 | 可复核的范围 | 限制 |
-| --- | --- | --- |
-| Codex | 使用已核验的 0.179.0、独立登录与普通订阅额度。在「Agent 与账户」重新核对连接，选择模型与强度后发送。 | 同进程可继续临时线程，退出后保留本地历史。没有工程授权。 |
-| Antigravity | 绑定已核验的 Google ARM64 程序，主动读取模型和分组额度。 | 模型目录含有可能已耗尽的分组。无法证明额外付费已关闭。 |
-| DeepSeek Harness | 签名核验后离线创建、关闭、恢复和关闭临时空会话。 | 未接入用户配置中的扩展、登录及计费。 |
-| MiniMax Code | 校验 Node 和客户端目录，在临时环境中核对官方会话协议。 | 个人资料的查询会发起本地迁移。未授权数据库变更。 |
-| Cursor | 核对独立命令行客户端的登录状态。 | 登录须由用户在官方客户端完成，按量计费状态未确认。 |
-| Grok Build | 保留应用发现与限制说明。 | 编辑器启动器会委托 Cursor，不能证明独立 Grok 账号或模型可用。 |
+| 客户端 | 本机安装与核验 | 协议与认证探测结果 | 工作台对话 / 工程 | 限制与技术依据 |
+| --- | --- | --- | --- | --- |
+| Codex | 独立版 `0.179.0`（`/Library/Application Support/Libravion/providers/codex/0.179.0/bin/codex`） | 已有 app-server 路线；Codex `live4.log` 实测收到订阅账号、9 模型、额度、流式输出、停止及线程复用 | 对话已实现；工程受限 | 强化 `workspaceRoutingReady` 跨 `model/list` 阶段的身份核对（`native/chat/mod.rs`）。`AUTH-B3` 拒绝、`AUTH-B4-T1A` 暂停。 |
+| Antigravity | `~/.local/bin/agy` `1.6.4`，Google LLC (`EQHXZ8M8AV`)，SHA-256 `13582618…f926` 匹配 | `agy usage --json` 实测 Gemini 周 84% / 5h 93%，Claude/GPT 周 0%；`agy models` 返回 23 模型；隔离 `agy acp --stdio` 返回 ACP v1（`1.6.4`），但 `auth/status` 返回 `-32601` | 未开放工作台对话 | `mac_antigravity.rs` 已放开 `KNOWN`（1.6.2–1.6.4）；因无法证明额外 AI credits 已关闭且缺独立进程树退出证明，保持 `MAC_PREVIEW_CLOSED`。 |
+| DeepSeek Harness | `/Applications/DeepSeek Harness.app` `0.3.0-rc.4`，Apple 签名 `com.deepseek.dsh` / `NAN929V4UM` | 隔离 `dsh --profile acp` 返回 ACP v1（支持 `close`/`list`/`resume`），实测建立/关闭/恢复空会话，模型 `deepseek-v4-flash`（`off/low/high/max`） | 未开放工作台对话 | 用户目录 `~/.dsh/.credentials.yaml` 存在但未读取；`deepseek-official` 属 API 计费，未经授权不发付费请求。 |
+| MiniMax Code | `~/.minimax-code/releases/0.9.2`（树 SHA-256 `3b97f498…d88f`）+ fnm Node `v24.24.0`（`83f766c7…9c37`） | 隔离 HOME 下 `cli.js acp` 返回 ACP v1（`list/fork/resume/close`）；`session/new` 返回 `-32000 Authentication required: Run mcode login` | 未开放工作台对话 | 查询个人 `~/.minimax` 会触发本地数据库迁移，未授权变更。 |
+| Cursor | `~/.local/share/cursor-agent/versions/2026.12.15-99da7c2`（树 SHA-256 `e827e8b2…50d9`） | `cursor-agent status --output-format json` 实测 `Not logged in`；`cursor-agent models` 需登录；`cursor-agent acp` 返回 ACP v1（仅声明 `loadSession` 与 `list`，无 `resume/close`） | 未开放工作台对话 | 须由用户先执行 `cursor-agent login`，且订阅/按量计费边界待确认。 |
+| Grok Build | `/Applications/Grok Build.app`（Bundle ID `com.todesktop.230313mzl4w4u92`，可执行文件 `Cursor`） | `grok-build` 启动器直接委托 `~/.local/bin/cursor-agent`；`~/.grok/agent-host-daemon` 为签名内部桌面 worker | 无独立运行时 | 严格禁止将 Cursor 账号或内部 daemon 冒充为独立 Grok Build 运行时。 |
 
-　　后五项不可通过此版发送消息。状态核对均须点击并确认。程序或签名改变时保留原设置并停止核对。连接选择与查询结果均不授予执行权限。Skill 及 MCP 在本地资源库按项目选择。仅在明确预览后投影公开字段，MCP 声明不能启动外部服务。AUTH-B3 继续拒绝，AUTH-B4-T1A 与交互终端保持原门禁。工作目录本身无法约束子进程、网络及文件系统访问。
+## 本机配置与资源复用
 
-## 更新、数据与恢复
+- **Skill 共享库**：`local_resources.rs` 已覆盖 `~/.agents/skills`（185 项）、`~/.codex/skills`（31 项）、`~/.dsh/skills`（12 项），并按项目只读发现、显式预览公开字段。`~/.cursor/skills-cursor`（31 项）与 `~/.minimax/.builtin-skills` 为内置目录，默认不混入用户项目选择。
+- **MCP 配置**：`~/.codex/config.toml`（4997 bytes）含 `mcp_servers` 表 `node_repl` 与 `codebase-memory-mcp`，由 `local_resources/preview/mcp.rs` 仅投影公开元数据，不读密钥、不自动启动外部服务。
+- **项目目录与 Git 工作树**：`project_folder_git_mac.rs` 通过 Darwin 卷 UUID + inode 绑定目录并只读核对分支与 worktree 注册（`7/7` 单测通过）。
+- **Human Terminal**：`REVIEWED_HUMAN_PTY` 维持 `false`（`10/10` 单测通过），等待单独审批。
 
-　　Build 418 缺少公钥。只在应用空闲并正常退出后做一次引导安装。保留旧应用、工作区与更新状态的受保护本机备份。保持原标识和数据目录，不迁移供应商认证。若 macOS 拦截，停止操作。预览版本只有本地完整性签名，未使用 Apple Developer ID 或公证。
+## 更新信任链、私钥轮换与 Build 418 迁移
 
-　　引导版本为 0.2.0-preview.5。安装后在「软件更新」点击「检查更新」，核对新版本与说明，确认后等待自动重启。网络中断可以重新检查。遇到未结清的任务时先核对原运行。安装前校验签名、签署版本和文件摘要，创建数据库快照。版本和构建号都必须增加。
+- **Build 418 核验结论**：当前 `/Applications/Libravion.app`（`0.2.0` Build `418` / `7e7b8716`）二进制内**未嵌入** `LIBRAVION_UPDATER_PUBKEY`（`configured_pubkey() == ""`，fail-closed）。无论使用旧密钥还是新密钥，Build 418 都**无法**校验任何在线更新签名，必须执行**最后一次人工引导安装**进入签名更新信任链。
+- **签名私钥口令策略（已获 Human 授权）**：原私钥 `TAURI_SIGNING_PRIVATE_KEY` 加密口令无法恢复（仓库无 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`，本机无 `~/.tauri`）。已重新生成**无非空口令**的 Minisign 密钥对并写入 GitHub Actions Secret/Variable（私钥签发验证后已立即从本机临时目录删除）：
+  - 公钥 ID：`92BEA8DBFCF8719A`
+  - 公钥 SHA-256：`30f25f24992516dcdd8e6ba9f488820b811a9a9467bd91263547f41ccd59bd90`
+  - 保留 `requireSignedVersion: true`、Minisign 签名校验、版本绑定、篡改拒绝与 SHA-256 完整性检查。
+- **Windows 兼容提示**：已公开发布的 Windows `v0.2.0-preview.4` 使用旧公钥 `0DD1B292737CB118`；后续 Windows 新版本发布时需同样基于新公钥完成一次引导更新或同步说明。
 
-　　无法启动时先保留现场和新数据，正常退出后恢复原应用副本。出现数据格式不兼容时停止，使用与备份匹配的版本核对快照，未经确认不覆盖当前数据库。旧引导版没有公开签名包时不能通过在线回滚获取。保留本地恢复副本。
+## 安装、更新、回滚与数据保护
 
-## 维护
+1. **最后一次人工引导安装**：在 Libravion 空闲并完全退出后，备份 `/Applications/Libravion.app` 与 `~/Library/Application Support/com.libravion.desktop.personal`（保留 `.codex-b1-opt-in`、`updater/`、`workspace-v1/`），安装引导版 `0.2.0-preview.6`（Build `423`）并保持原标识和数据目录。若 macOS 拦截，立即停止。
+2. **后续应用内更新**：打开「软件更新」（仅保留「检查更新」作为主要入口），发现新版本（如 `0.2.0-preview.7` Build `424`）后确认下载、校验签名与 SHA-256、创建数据库快照、原子替换并自动重启；保留原有账号、会话、项目、Skill、MCP 及偏好。
+3. **失败恢复与回滚**：安装或新版本启动数据库校验失败时，保留现场快照与故障副本，退出后恢复备份应用与匹配的数据库快照。未确认退出的任务与 `AUTH-B3` / `AUTH-B4-T1A` 门禁会阻止更新覆盖正在运行的会话。
 
-　　签名工作流只允许指定任务分支和一次预览请求文件。它以只读仓库权限生成签名产物，不能发布。下一次发布须独立授权，审查版本、分支、请求文件与公钥指纹。沿用完整历史、锁定依赖和同一签名脚本。核验构建、跨平台回归、签名与篡改拒绝后，使用对应提交和唯一版本标签，上传同一产物的归档、签名与 latest.json。保留旧版本，不覆盖 Windows 资产。未来联合发布时须给每个平台提供各自的摘要、签名和 Mac 构建号。
+## 与 Kody 后续成果的增量集成
 
-　　接续 Kody 时先核对 #55、#59 与集成基线的最新提交。在新的临时工作树检查共同祖先、已包含变更和冲突，优先核对运行时、原生进程、数据迁移和更新互锁。重新做两平台回归和授权范围内的实机复验。不得直接把预览发布请求并入后续构建。
+- 当前基线已包含 Kody PR #55 (`4a24eaae6e218459596a4a4d55e158e845df6218`)，远端核对 Kody 分支 `collab/macos-personal-delivery-001` 仍停留在 `4a24eaae`。
+- 后续 Kody 提交新增量时，在独立临时工作树执行 `git merge-tree` 预检，重点核对 `native/chat/mod.rs`、`native_preview/mac_antigravity.rs`、`mac_environment/*`、`updates.rs` 与 `.github/workflows/*`，重新运行双平台回归后合入。
 
-## 人工验收
+## 人工验收清单
 
-- [ ] 重新核对 Codex 登录与真实额度并在授权内验证一次对话及停止。
-- [ ] 查看其余客户端状态和限制，核对资源库及项目绑定。
-- [ ] 核对更新说明、重启后的版本、现有项目、会话、配置及授权。
-- [ ] 在独立复核后决定是否接受当前受限范围。
+- [ ] 核验 `0.2.0-preview.6`（Build `423`）引导包并在备份后完成最后一次人工引导安装。
+- [ ] 在应用内「软件更新」点击「检查更新」，确认检出 `0.2.0-preview.7`（Build `424`）、校验签名并完成自动重启升级。
+- [ ] 重新核对 Codex 登录与额度，完成真实对话、流式输出、停止与恢复。
+- [ ] 在「Agent 与账户」核对其他五个客户端的状态与限制（如需 Cursor 登录，请先在终端运行 `cursor-agent login`）。
+- [ ] 核对现有项目、会话、Skill/MCP 声明与偏好在升级后完整保留。
