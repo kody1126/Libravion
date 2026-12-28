@@ -61,21 +61,25 @@ function buildTool() {
   return binary
 }
 
+// The moment the fixture is built around. The page reads it from the URL
+// and the probe pins its clock to it, so the two agree.
+const FIXTURE_NOW = 1767225600000
+
 function builtInStates() {
   const list = []
   for (const size of sizes) {
     for (const view of ['home', 'session']) {
       for (const theme of ['dark', 'light']) {
-        list.push({ size, view, theme, sidebar: 'expanded', drawer: 'open', notice: null, empty: null })
+        list.push({ size, view, theme, sidebar: 'expanded', drawer: 'open', notice: null, empty: null, now: FIXTURE_NOW })
       }
     }
   }
   // The boundary states a user meets when the host misbehaves.
   const first = sizes[0]
   for (const notice of ['pending', 'failed', 'disconnected', 'loading']) {
-    list.push({ size: first, view: 'session', theme: 'dark', sidebar: 'expanded', drawer: 'closed', notice, empty: null })
+    list.push({ size: first, view: 'session', theme: 'dark', sidebar: 'expanded', drawer: 'closed', notice, empty: null, now: FIXTURE_NOW })
   }
-  list.push({ size: first, view: 'session', theme: 'light', sidebar: 'expanded', drawer: 'closed', notice: null, empty: 'messages' })
+  list.push({ size: first, view: 'session', theme: 'light', sidebar: 'expanded', drawer: 'closed', notice: null, empty: 'messages', now: FIXTURE_NOW })
   return list
 }
 
@@ -149,6 +153,9 @@ function shoot(binary, target, state) {
     if (state.lag) args.push('--lag', 'true')
     if (state.watch) args.push('--watch', state.watch)
     if (state.theme) args.push('--theme', state.theme)
+    // The clock of the page is pinned, so a picture of a running task
+    // carries the same number of seconds every time.
+    if (state.now) args.push('--now', String(state.now))
     if (freezeAnimations || state.freezeAnimations) args.push('--freeze-animations', 'true')
     if (state.sampleMs) args.push('--sample-ms', String(state.sampleMs))
     const child = spawn(binary, args, {

@@ -104,6 +104,7 @@ let measureScript = """
     // fired. The shell keeps a one-second clock of its own, and this is
     // the proof that it ran during the measurement.
     intervals: window.__lvIntervals || null,
+    errors: (window.__lvErrors || []).slice(0, 5),
     intervalFires: window.__lvIntervalFires || null,
     // Whether the engine sees the page as visible. A page that is not
     // visible gets its timers throttled, and a timer reading taken there
@@ -216,6 +217,10 @@ let sampleMs = Int(argument("sample-ms", "0")) ?? 0
 // leaves its reading in window.__lvWatch, and the run reads it after the
 // window.
 let watchScript = argument("watch", "")
+// The clock of the page. A picture of a running task carries the number
+// of seconds it has been running, so without a pinned clock two pictures of
+// the same state are never the same picture.
+let pinnedNow = Int(argument("now", "0")) ?? 0
 // The theme the shell renders in. Without it the shell follows the
 // system appearance, and a picture taken at dusk is not the picture taken
 // at noon.
@@ -312,6 +317,29 @@ final class Shot: NSObject, WKNavigationDelegate {
         config.userContentController.addUserScript(timers)
         // The theme is written before the shell reads its preference, so
         // the picture does not depend on the system appearance of the day.
+        // The errors of the page are collected, so a run that finds
+        // nothing says why.
+        let errors = WKUserScript(source: """
+        (function () {
+          window.__lvErrors = [];
+          window.addEventListener('error', function (event) {
+            window.__lvErrors.push(String(event.message || event.error || 'error'));
+          });
+          window.addEventListener('unhandledrejection', function (event) {
+            window.__lvErrors.push('rejection: ' + String(event.reason));
+          });
+          return true;
+        })()
+        """, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        config.userContentController.addUserScript(errors)
+        if pinnedNow > 0 {
+            let clock = WKUserScript(source: """
+            (function () {
+              try { Date.now = function () { return \(pinnedNow) } } catch (error) {}
+            })()
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+            config.userContentController.addUserScript(clock)
+        }
         if !theme.isEmpty {
             let appearance = WKUserScript(source: """
             (function () {
