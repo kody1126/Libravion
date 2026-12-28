@@ -8,6 +8,8 @@
 - 308 · `540dc55c93e97a6433e84b9193b9c453b3ba6cc7`，#52 合入 `a96aa91b6ac25ba6c38860958d84385b6aa65582`。[独立回执](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8123995641) 前端 503/503，配置 3/3，F-03/F-04 延迟测试 5/5，SQLite v12 约束与回滚通过。沿用该范围，不外推。
 - 314 · `809783f15af5045ecc999fb765ffebc02f9c2617`。[独立增量核验](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8126378742) CONDITIONAL_PASS 仅限三项 P1。[原生 CI](https://github.com/waynewayne893/Libravion/actions/runs/52140632106) Mac 720 通过、7 忽略，Windows 428 通过、3 忽略。
 - 318 · `1f0def67a4bcb18a814612e4665c9c057e0e041d`。[CI](https://github.com/waynewayne893/Libravion/actions/runs/52152122364) Windows 原生 441 通过、3 忽略，Mac 托管运行器未获分配，作业取消，整体失败。见[固定回执](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8135535646)。[316 的两项回归](https://github.com/waynewayne893/Libravion/actions/runs/52151424183) 涉及迁移版号和工作流折叠时输入框挂载，`2a018f7eaefc2151ec113a97cbe0f09c8dbb9125` 保留切换断言并增加 v13 表校验。本地专项 53/53，前端 541/541，相关 Rust 172 通过、2 忽略。ARM64 DMG 0.2.0-preview.4 摘要 `350a48b2b57479f205938d73148a068e623d0531028be532e80bfce0fe9b969c`。本机隔离启动和从 288、314 的合成库升级均通过。
+- [318 独立增量复验](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8135663700) 在 Linux 完成 96 项前端回归与 v13 SQL 层检查，提出 P1-04。工程 HOLD，日用 BLOCKED。
+- 320 · `809119f54be969c062ff0468ef1bc8d3052a5e39` 的 [CI](https://github.com/waynewayne893/Libravion/actions/runs/52203683668) 失败。[回执](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8136124209) 记录 Windows 451 通过、3 忽略，Mac 759 通过、12 失败、7 忽略。使用 `TMPDIR=/tmp` 复现 Darwin 临时根别名被禁止跟随符号链接的检查拒绝。仅修复合成测试的临时父目录，`8e94753cd80a4a3201e54f977e450eb845f16d4f` 同一条件下 14 项通过，包括拒绝路径别名的反测。未更改生产路径检查。
 - [#56 脱敏 Task Relay](https://github.com/waynewayne893/Libravion/blob/f79b1dc2ad4564d3fde26ad33ab6e1c3db74393c/research/agent-system/task-relay/SKILL.md) 已取得。对照 [工程反馈](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8133200501) 和 [Asuka 离线复核](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8133237471) 采用有限建议、同一输入独立复算、未知保留占用和人工接续原则。未安装 Skill，未合入研究分支或重跑其 Python 实验。来源仓库根未见独立再分发许可，使用原生自有实现。
 - 缺口 · 未取得完整 37 项审计和上一份 Complete Personal Product & Workflow Goal。公开材料未能确认 R2-A、R2-B 与完整 P0/P1/P2 的逐条映射。按 Human 指示以公开证据继续，保留未核对状态。不能将摘要、旧协议或同名工具当作原件。收到原件后先比对差异和复用许可。
 - 代码路径相对 `apps/desktop/src` 和 `apps/desktop/src-tauri/src`，JS 测试相对 `apps/desktop/test`。历史真实记录仅说明当时版本。Windows 以单 Agent 回归为限，保留 Job Object，未在 Windows GUI 运行本轮候选。
@@ -55,6 +57,16 @@
 | 上下文与记忆按来源、版本、项目控制 | project_context、transfer、workflow/dispatch，318 | 项目资料和直接依赖离线验证。跨设备记忆未验证，未引入 PowerContext 或未经核验的 Skill |
 | 任务领取、租约、证据交付与对账 | continuity、agent_adapter、GitHub 半自动交接 | 318 · 核心原型可复用。产品端外部领取与真实异地接续未验证，无常驻监听 |
 | Venture Engine 通用项目 | workflow/templates、planner，318 | 工程、研究、内容与通用交付草稿离线验证。实际项目验收受限，不含支付、推广或 SaaS 部署 |
+
+### P1-04 · ACP 请求中断和隔离
+
+| 位置 | 验收判据 | 增量验证与限制 |
+| --- | --- | --- |
+| `workflow/dispatch.rs`、`native_preview/workflow_barrier.rs` | 提交前的完整原账本和未消耗的登记摘要一致，或仅追加了同一预登记，才能结清未发送 | 本机离线。合成 ACP 记录 10 个时点的 SQLite 与文件现场。保留、临时文件同步、替换、目录同步、registered 共 5 处明确未发送，许可消耗至回复落盘前 3 处 UNKNOWN，终态落盘及通知后 2 处核对同一结果。每次重开两次，未触发重发 |
+| `native_preview/workflow_recovery_tests.rs` | 损坏、缺失、原生身份或内容漂移、孤立 notSent 不作否定证明。旧请求只接纳核对通过的终态 | 合成测试覆盖写入和目录同步故障、原子更新失败、账户所属项目和请求身份变化、登记与提交之间撤权。现场回放和错误注入不能代替物理断电或实际 Provider 测试 |
+| `workflow/ledger.rs`、`updates.rs`、`NodeDetail.tsx` | 手动隔离记录原因与证据，阻止本流程后续派发。未结清前原会话和更新仍被拦截 | 即使原生账本缺轮次也不能复用。回执写入成功但 SQLite 提交失败可再次核对。没有强制开锁、退款或替代执行。待 Asuka 增量复验与 Human 验收 |
+
+复验可在 `apps/desktop/src-tauri` 运行 `cargo test --offline --locked --bin Libravion -- --test-threads=1 workflow_recovery::`。只使用仓库内合成 stdio 对端。若当前文件与完整预登记不符，请在工作流中选择“无法核对，记录并隔离”，记录不含隐私的原因和证据，核对保留的原始来源。不得删除账本、手工清除占用或恢复单边快照来重试。
 
 ### v14 变更与回退
 

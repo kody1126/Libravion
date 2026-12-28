@@ -167,6 +167,7 @@ pub(crate) struct Ticket {
     pub flow: i64,
     pub index: usize,
     pub request: String,
+    acp_reserved: Option<String>,
 }
 
 pub(crate) struct Send<'a> {
@@ -232,9 +233,28 @@ pub(super) fn reserve(
     flow.data.used_agent_turns += 1;
     // No second reservation of an unsettled session or a used request ID,
     // even across projects, workflows or a rapid double-click.
+    let proof = hash(&prompt)?;
+    let acp_reserved = if agent != Provider::Codex {
+        Some(
+            super::Target {
+                project,
+                flow: flow.id,
+                node: &n.id,
+                attempt: n.attempt,
+                started: now,
+                agent,
+                session: turn.session,
+                request: turn.request,
+                proof: &proof,
+            }
+            .reserved(&stamp)?,
+        )
+    } else {
+        None
+    };
     tx.execute("INSERT INTO workflow_attempts(flow,project,node,attempt,agent,session,request,proof,stamp,started,outcome)
         VALUES (?,?,?,?,?,?,?,?,?,?,'running')",params![flow.id,project,n.id,n.attempt,json!(agent).as_str(),
-        turn.session,turn.request,hash(&prompt)?,stamp,now])?;
+        turn.session,turn.request,proof,acp_reserved.as_ref().unwrap_or(&stamp),now])?;
     flow.record(Some(i), "登记本轮请求");
     flow.advance(&tx)?;
     flow.save(&tx, now)?;
@@ -244,6 +264,7 @@ pub(super) fn reserve(
         flow: flow.id,
         index: i,
         request: turn.request.to_owned(),
+        acp_reserved,
     })
 }
 
@@ -251,6 +272,7 @@ pub(crate) struct Admission<'a> {
     core: &'a Core,
     binding: Binding,
     ticket: Option<Ticket>,
+    acp_armed: std::sync::OnceLock<String>,
 }
 impl<'a> Admission<'a> {
     pub(crate) fn new(core: &'a Core, binding: Binding) -> Self {
@@ -258,6 +280,7 @@ impl<'a> Admission<'a> {
             core,
             binding,
             ticket: None,
+            acp_armed: Default::default(),
         }
     }
     pub(crate) fn project(&self) -> i64 {
@@ -271,6 +294,73 @@ impl<'a> Admission<'a> {
         self.ticket = Some(reserve(&db, &self.binding, turn, now_ms()?)?);
         Ok(())
     }
+    /// Last check inside AcpTransport::submit, before the writer owns bytes.
+    /// The durable one-way transition consumes the only negative proof. Even
+    /// a crash after commit but before queueing is an ambiguous submission.
+    pub(crate) fn arm_acp(&self, prior: &str, session_stamp: &str, prompt: &str) -> Result<()> {
+        let ticket = self.ticket.as_ref().ok_or(CHANGED)?;
+        let before = ticket.acp_reserved.as_deref().ok_or(CHANGED)?;
+        let db = self.core.db()?;
+        let tx = db.0.unchecked_transaction()?;
+        super::interlock::open(&tx)?;
+        ledger::selected(&tx, ticket.project)?;
+        let f = Flow::load(&tx, ticket.project, ticket.flow)?;
+        let n = f.data.nodes.get(ticket.index).ok_or(CHANGED)?;
+        let agent = f.data.definition.nodes[ticket.index].agent.ok_or(CHANGED)?;
+        let now = now_ms()?;
+        if f.state != Status::Active
+            || agent == Provider::Codex
+            || n.state != State::Running
+            || n.request_id.as_ref() != Some(&ticket.request)
+            || f.updated > now
+            || f.data.expires_at.is_none_or(|deadline| deadline <= now)
+        {
+            return Err(CHANGED.into());
+        }
+        let (started,proof):(i64,String)=tx.query_row(
+            "SELECT started,proof FROM workflow_attempts WHERE request=? AND stamp=? AND outcome='running' AND settled IS NULL",
+            params![ticket.request,before],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        let target = super::Target {
+            project: ticket.project,
+            flow: ticket.flow,
+            node: &n.id,
+            attempt: n.attempt,
+            started,
+            agent,
+            session: n.session_id.as_deref().ok_or(CHANGED)?,
+            request: &ticket.request,
+            proof: &proof,
+        };
+        if hash(prompt)? != proof || target.reserved(prior)? != before {
+            return Err(CHANGED.into());
+        }
+        let armed = target.armed(session_stamp)?;
+        if tx.execute("UPDATE workflow_attempts SET stamp=? WHERE request=? AND stamp=? AND outcome='running' AND settled IS NULL",
+            params![armed,ticket.request,before])?!=1 {return Err(CHANGED.into())}
+        tx.commit()?;
+        self.acp_armed.set(armed).map_err(|_| CHANGED)?;
+        Ok(())
+    }
+
+    // The transport rejected the write before taking ownership AND the host
+    // durably recorded that outcome. This receipt is not available over IPC.
+    pub(crate) fn record_unqueued(&self) -> Result<()> {
+        let Some(armed) = self.acp_armed.get() else {
+            return Ok(());
+        };
+        let ticket = self.ticket.as_ref().ok_or(CHANGED)?;
+        let db = self.core.db()?;
+        let refused = hash(("acp/unqueued/v1", armed))?;
+        if db.0.execute(
+            "UPDATE workflow_attempts SET stamp=? WHERE request=? AND stamp=? AND settled IS NULL",
+            params![refused, ticket.request, armed],
+        )? != 1
+        {
+            return Err(CHANGED.into());
+        }
+        Ok(())
+    }
+
     // Called after the provider has returned. A failed checkpoint cannot
     // turn a submitted turn back into a draft or release its budget.
     pub(crate) fn finish(self, host: Option<&Host>, not_sent: bool) -> Result<()> {

@@ -52,15 +52,6 @@ impl ProviderDriver for Acp {
             needs_admission(&command),
             events,
             move |app, stream| {
-                if let Command::SessionLifecycle { agent, id, .. } = &command {
-                    let key = if *agent == native_preview::PreviewAgent::Dsh {
-                        "deepseek-harness"
-                    } else {
-                        agent.key()
-                    };
-                    crate::workflow::session_clear(&app.state::<Core>().db()?.0, key, id)
-                        .map_err(|_| "请先核对关联的工作流请求。")?;
-                }
                 match &command {
                     #[cfg(target_os = "macos")]
                     Command::Connect { agent: native_preview::PreviewAgent::Antigravity } => {
@@ -79,7 +70,7 @@ impl ProviderDriver for Acp {
                     _ => {}
                 }
                 app.state::<native_preview::Host>()
-                    .handle_ipc(command, |event| stream.emit(event))
+                    .handle_checked(&app.state::<Core>(), command, |event| stream.emit(event))
             },
         )
         .await

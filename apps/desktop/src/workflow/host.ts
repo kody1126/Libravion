@@ -4,7 +4,7 @@ import { agents, roleNames, type Agent, type Command, type Destination, type Def
   type Proposal, type Ref, type Summary } from './contract.ts'
 import { kinds, layers, limits, policyFields } from './model.ts'
 
-export type Mutation = Extract<Command, { op: 'control' | 'node' | 'delegate' }>
+export type Mutation = Extract<Command, { op: 'control' | 'node' | 'delegate' | 'isolate' }>
 
 const ask = <T>(projectId: number, request: Command) => invoke<T>('workflow_request', { projectId, request })
 const int = (n: number) => Number.isSafeInteger(n) && n >= 0
@@ -52,7 +52,7 @@ function checked(flow: Flow, projectId: number, id?: number): Flow {
     check(node && remaining.delete(node.id) && nodeStates.includes(node.state) &&
       text(node.detail) && int(node.attempt) && text(node.result) && texts(node.evidence) &&
       (node.requestId === null || text(node.requestId)) && (node.sessionId === null || text(node.sessionId)) &&
-      texts(node.allowed))
+      texts(node.allowed) && (node.isolated === undefined || (node.state === 'unknown' && typeof node.isolated === 'boolean')))
     if (node.routes !== undefined) {
       check(Array.isArray(node.routes) && node.routes.length <= agents.length &&
         new Set(node.routes.map(r => r.agent)).size === node.routes.length)

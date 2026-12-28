@@ -2736,3 +2736,6 @@ fn ws03a_r3_host_send_pre_rename_and_post_rename_dir_sync_consistency() {
 
 #[path = "session_lifecycle_tests.rs"]
 mod session_lifecycle;
+
+#[path = "workflow_recovery_tests.rs"]
+mod workflow_recovery;

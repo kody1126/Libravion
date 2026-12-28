@@ -131,7 +131,7 @@ fn backup_v1(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 impl Host {
-    pub(super) fn change_session(&self, request: Request) -> Result<Value, String> {
+    pub(super) fn change_session(&self, request: Request, core: Option<&crate::Core>) -> Result<Value, String> {
         let Request::SessionLifecycle {
             agent,
             id,
@@ -147,6 +147,9 @@ impl Host {
         // Never queue a change behind an active prompt. Recheck under the same
         // book lock used by send/resume so the observed ownership cannot race.
         let mut inner = self.inner.try_lock().map_err(|_| LOCKED)?;
+        if let Some(core) = core {
+            super::workflow_access::ordinary(core, agent, &id)?;
+        }
         if self.active.try_lock().map_err(|_| LOCKED)?.is_some() {
             return Err(LOCKED.into());
         }

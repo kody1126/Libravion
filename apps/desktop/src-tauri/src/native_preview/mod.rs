@@ -22,6 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod project_context_access;
 mod workflow_access;
+mod workflow_barrier;
 #[cfg(target_os = "macos")]
 mod mac_antigravity;
 pub(crate) use session_lifecycle::Action as LifecycleAction;
@@ -325,6 +326,11 @@ fn parse_book(bytes: &[u8]) -> Result<Book, String> {
         for turn in &mut session.turns {
             if turn.request.trim().is_empty() || !seen_requests.insert(turn.request.clone()) {
                 return Err("preview state has an empty or duplicate turn request id".into());
+            }
+            if turn.state == workflow_barrier::PREPARING {
+                turn.state = PreviewTurnState::Unknown.as_str().into();
+                turn.reconciled = false;
+                continue;
             }
             match PreviewTurnState::parse(&turn.state) {
                 Some(PreviewTurnState::Pending) => {
@@ -1808,19 +1814,29 @@ impl Host {
 
     // A rejected invoke alone never proves non-delivery. Registration is
     // synchronous here, even if the WebView never receives its channel event.
+    #[cfg(test)]
     pub fn handle_ipc(&self, request: Request, emit: impl FnMut(Value)) -> Result<Value, String> {
         self.handle_admitted(request, emit, None)
     }
 
-    pub(crate) fn handle_admitted(&self, request: Request, mut emit: impl FnMut(Value),
+    pub(crate) fn handle_checked(&self, core: &crate::Core, request: Request, emit: impl FnMut(Value)) -> Result<Value, String> {
+        self.guarded(request, emit, None, Some(core))
+    }
+
+    pub(crate) fn handle_admitted(&self, request: Request, emit: impl FnMut(Value),
         admission: Option<&mut crate::workflow::Admission>) -> Result<Value, String> {
+        self.guarded(request, emit, admission, None)
+    }
+
+    fn guarded(&self, request: Request, mut emit: impl FnMut(Value),
+        admission: Option<&mut crate::workflow::Admission>, core: Option<&crate::Core>) -> Result<Value, String> {
         let identity = match &request {
             Request::Send { agent, id, request, .. } =>
                 Some(json!({"notSent": {"agent":agent, "id":id, "request":request}})),
             _ => None,
         };
         let mut not_sent = true;
-        let result = self.handle_inner(request, admission, |event| {
+        let result = self.handle_inner(request, admission, core, |event| {
             not_sent = event["kind"] == "notSent";
             emit(event);
         });
@@ -1833,11 +1849,12 @@ impl Host {
         }
     }
 
+    #[cfg(test)]
     pub fn handle(&self, request: Request, emit: impl FnMut(Value)) -> Result<Value, String> {
-        self.handle_inner(request, None, emit)
+        self.handle_inner(request, None, None, emit)
     }
 
-    fn handle_inner(&self, request: Request, admission: Option<&mut crate::workflow::Admission>,
+    fn handle_inner(&self, request: Request, admission: Option<&mut crate::workflow::Admission>, core: Option<&crate::Core>,
         mut emit: impl FnMut(Value)) -> Result<Value, String> {
         if let Request::Cancel { agent, id, request } = request {
             let mut slot = self.active.lock().map_err(|_| UNKNOWN)?;
@@ -1864,11 +1881,20 @@ impl Host {
                 self.detect_lost_connections(&mut inner);
                 Ok(self.snapshot(&inner))
             }
-            lifecycle @ Request::SessionLifecycle { .. } => self.change_session(lifecycle),
+            lifecycle @ Request::SessionLifecycle { .. } => self.change_session(lifecycle, core),
             other => {
                 let mut inner = self.inner.lock().map_err(|_| "Native Preview 状态已锁定".to_string())?;
                 if inner.closed {
                     return Err("工作台已关闭，拒绝新的 Native Preview 操作".into());
+                }
+                // Recheck after taking the same book lock as admission. An
+                // orphan is active even if it has no native turn yet.
+                if let Some(core) = core {
+                    if let Request::Resume { agent, id } | Request::Select { agent, id, .. }
+                        | Request::RecheckConfig { agent, id } | Request::Send { agent, id, .. } = &other
+                    {
+                        workflow_access::ordinary(core, *agent, id)?;
+                    }
                 }
                 // A stale WebView must not bypass archive by invoking an older IPC op.
                 if let Request::Resume { agent, id } | Request::Select { agent, id, .. }
@@ -3125,7 +3151,7 @@ impl Host {
         text: &str,
         selection: &ExpectedSelection,
         emit: &mut dyn FnMut(Value),
-        admission: Option<&mut crate::workflow::Admission>,
+        mut admission: Option<&mut crate::workflow::Admission>,
     ) -> Result<(), String> {
         if text.trim().starts_with(crate::workflow::HEADER) != admission.is_some() {
             return Err(crate::workflow::CHANGED.into());
@@ -3250,12 +3276,13 @@ impl Host {
             if slot.is_some() {
                 return Err("已有一个 Preview 轮次正在运行，请等待或取消".into());
             }
-            if let Some(gate) = admission {
+            if let Some(gate) = admission.as_deref_mut() {
+                workflow_barrier::verify_before(self, inner, request)?;
                 workflow_access::admit(inner, gate, agent, id, request, text)?;
             }
             *slot = Some(Active { agent: key.clone(), id: id.to_string(), request: request.to_string(), cancel: false });
         }
-        let result = self.do_send(inner, index, agent, id, request, text, emit);
+        let result = self.do_send(inner, index, agent, id, request, text, emit, admission.as_deref());
         if let Ok(mut slot) = self.active.lock() {
             *slot = None;
         }
@@ -3271,6 +3298,7 @@ impl Host {
         request: &str,
         text: &str,
         emit: &mut dyn FnMut(Value),
+        admission: Option<&crate::workflow::Admission>,
     ) -> Result<(), String> {
         let key = agent.key().to_string();
         let sid = inner.book.sessions[index].native_session_id.clone().ok_or("会话没有原生 session ID")?;
@@ -3279,7 +3307,11 @@ impl Host {
         inner.book.sessions[index].turns.push(TurnRecord {
             request: request.to_string(),
             prompt: text.to_string(),
-            state: PreviewTurnState::Pending.as_str().into(),
+            state: if admission.is_some() {
+                workflow_barrier::PREPARING
+            } else {
+                PreviewTurnState::Pending.as_str()
+            }.into(),
             outcome: None,
             cancel_registered: false,
             reconciled: false,
@@ -3339,7 +3371,10 @@ impl Host {
                 request,
                 text,
                 prompt_wait,
-                &mut || Ok(()),
+                &mut || match admission {
+                    Some(gate) => workflow_barrier::arm(self, &mut inner.book, index, request, &runtime, gate),
+                    None => Ok(()),
+                },
                 &mut submitted,
                 |progress: &AcpPromptProgress| {
                     if progress.permission_requested && !denial_reported {
@@ -3440,6 +3475,13 @@ impl Host {
                         (false, None)
                     }
                 };
+                if saved && !submitted {
+                    if let Some(gate) = admission {
+                        // Losing this seal is safe. The workflow remains
+                        // unresolved if the two durable receipts disagree.
+                        let _ = gate.record_unqueued();
+                    }
+                }
                 // A timeout keeps the original ACP reader available for late
                 // evidence. Transport/protocol faults and post-rename dir-sync
                 // failures quarantine the pipe.

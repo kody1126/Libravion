@@ -711,3 +711,29 @@ test('rework asks for confirmation and submits only the selected ancestor agains
   assert.deepEqual(ui.calls.at(-1).request, {op:'node',flow:{id:9,revision:1},nodeId:'review',
     action:'rework',text:'prepare',agent:null,evidence:[]})
 })
+
+test('isolation requires a reason bound to this request and never offers authority to resend', async t => {
+  const unknown = { state: 'unknown', allowed: ['reconcile'], sessionId: session.id, requestId: 'req-9', isolated: false }
+  let flow = single(unknown, { state: 'unknown', controls: ['stop'] })
+  const ui = await mount(t, request => {
+    if (request.op === 'list') return [flow]
+    if (request.op === 'read') return flow
+    if (request.op === 'isolate') return (flow = single({ ...unknown, isolated: true },
+      { revision: 4, state: 'stopping', controls: [] }))
+    assert.fail('unexpected operation')
+  })
+  await ui.open()
+  await ui.click('无法核对，记录并隔离')
+  const confirm = '确认隔离并停止后续派发'
+  assert.ok(ui.button(confirm).props.disabled)
+  await ui.input('无法核对的原因', '等待原设备核对')
+  await ui.input('核对证据（可选）', 'file:///private')
+  assert.ok(ui.button(confirm).props.disabled)
+  await ui.input('核对证据（可选）', issueUrl)
+  await ui.click(confirm)
+  assert.deepEqual(ui.calls.at(-1).request, { op: 'isolate', flow: { id: 9, revision: 3 },
+    nodeId: flow.nodes[0].id, requestId: 'req-9', reason: '等待原设备核对', evidence: [issueUrl] })
+  assert.match(ui.text(), /已保留隔离记录/)
+  assert.doesNotMatch(ui.text(), /确认发送一轮|重试失败节点|已停止/)
+  assert.ok(!ui.button('核对请求结果').props.disabled)
+})

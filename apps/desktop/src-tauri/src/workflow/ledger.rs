@@ -208,6 +208,10 @@ impl Flow {
             if !closed && self.may_propose(i) {
                 n["proposals"] = json!(self.proposals(i));
             }
+            if self.data.nodes[i].state == State::Unknown {
+                let request = self.data.nodes[i].request_id.as_deref().ok_or(INVALID)?;
+                n["isolated"] = json!(self.isolated(db, request)?);
+            }
             n["allowed"] = json!(allowed);
         }
         out["events"] = events(db, self.id, None)?;
@@ -270,4 +274,46 @@ pub(crate) fn attach_codex(
         return Err(super::CHANGED.into());
     }
     Ok(())
+}
+
+const ISOLATION: &str = "已隔离未结清的请求，保留会话与轮次占用";
+
+impl Flow {
+    fn isolated(&self, db: &Connection, request: &str) -> Result<bool> {
+        Ok(db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM workflow_events WHERE flow=? AND
+            json_extract(event,'$.requestId')=? AND json_extract(event,'$.label')=?)",
+            params![self.id, request, ISOLATION],
+            |r| r.get(0),
+        )?)
+    }
+    // This is an audit-only stopping path. No new dispatch, release, forced
+    // outcome, copy of the prompt or user assertion of provider completion.
+    pub(super) fn isolate(
+        &mut self,
+        db: &Connection,
+        i: usize,
+        request: &str,
+        reason: String,
+        evidence: Vec<String>,
+        now: i64,
+    ) -> Result<()> {
+        let node = &self.data.nodes[i];
+        if node.state != State::Unknown
+            || node.request_id.as_deref() != Some(request)
+            || self.isolated(db, request)?
+        {
+            return Err(STALE.into());
+        }
+        text(&reason, 512, false)?;
+        links(&evidence)?;
+        if !self.data.stop_requested {
+            self.control(Control::Stop, now)?
+        }
+        self.record(Some(i), ISOLATION);
+        let event = self.changes.last_mut().ok_or(INVALID)?;
+        event.result = reason;
+        event.evidence = evidence;
+        Ok(())
+    }
 }

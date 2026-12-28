@@ -16,7 +16,12 @@ pub(crate) enum Receipt {
     Failed(&'static str),
 }
 
+#[derive(serde::Serialize)]
 pub(crate) struct Target<'a> {
+    pub flow: i64,
+    pub node: &'a str,
+    pub attempt: u8,
+    pub started: i64,
     pub project: i64,
     pub agent: Provider,
     pub session: &'a str,
@@ -25,6 +30,14 @@ pub(crate) struct Target<'a> {
 }
 
 impl Target<'_> {
+    // Domain separation is essential: neither a legacy stamp nor an armed
+    // attempt proves non-delivery, even if its native record disappears.
+    pub(crate) fn reserved(&self, prior: &str) -> Result<String> {
+        hash(("acp/preflight/v1", self, prior))
+    }
+    pub(crate) fn armed(&self, session: &str) -> Result<String> {
+        hash(("acp/submit/v1", self, session))
+    }
     fn codex(&self, db: &Connection) -> Result<Receipt> {
         let row=db.query_row(
             "SELECT s.project,t.session,t.prompt,t.state,t.native_id,t.reply,t.runtime_id,s.thread
@@ -69,10 +82,14 @@ impl Flow {
         }
         let request = node.request_id.as_deref().ok_or(CHANGED)?;
         let agent = self.data.definition.nodes[i].agent.ok_or(CHANGED)?;
-        let proof:String=db.query_row(
-            "SELECT proof FROM workflow_attempts WHERE request=? AND flow=? AND node=? AND attempt=? AND settled IS NULL",
-            params![request,self.id,node.id,node.attempt],|r|r.get(0))?;
+        let (proof,started,stamp):(String,i64,String)=db.query_row(
+            "SELECT proof,started,stamp FROM workflow_attempts WHERE request=? AND flow=? AND node=? AND attempt=? AND settled IS NULL",
+            params![request,self.id,node.id,node.attempt],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
         let target = Target {
+            flow: self.id,
+            node: &node.id,
+            attempt: node.attempt,
+            started,
             project: self.project,
             agent,
             session: node.session_id.as_deref().ok_or(CHANGED)?,
@@ -82,12 +99,12 @@ impl Flow {
         let receipt = if agent == Provider::Codex {
             target.codex(db)?
         } else if let Some(host) = host {
-            host.workflow_receipt(target)?
+            host.workflow_receipt(target, &stamp)?
         } else {
             Receipt::Unknown
         };
         let receipt = match receipt {
-            Receipt::Absent if not_sent => {
+            Receipt::Absent if not_sent && agent == Provider::Codex => {
                 Receipt::Failed("宿主已确认本轮未送出，请核对账户、模型和额度")
             }
             other => other,

@@ -229,6 +229,13 @@ pub(crate) enum Command {
         evidence: Vec<String>,
         agent: Option<Provider>,
     },
+    Isolate {
+        flow: Ref,
+        node_id: String,
+        request_id: String,
+        reason: String,
+        evidence: Vec<String>,
+    },
     Delegate {
         flow: Ref,
         parent: String,

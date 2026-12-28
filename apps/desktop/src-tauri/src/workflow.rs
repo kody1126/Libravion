@@ -129,6 +129,19 @@ fn execute(
             f.save(&tx, now)?;
             f.view(&tx)?
         }
+        Isolate {
+            flow,
+            node_id,
+            request_id,
+            reason,
+            evidence,
+        } => {
+            let mut f = Flow::current(&tx, project, flow, now)?;
+            let index = f.index(&node_id)?;
+            f.isolate(&tx, index, &request_id, reason, evidence, now)?;
+            f.save(&tx, now)?;
+            f.view(&tx)?
+        }
         Delegate {
             flow,
             parent,

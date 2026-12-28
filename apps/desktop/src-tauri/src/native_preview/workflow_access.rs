@@ -6,7 +6,7 @@ use crate::{
     workflow::{hash, Admission, Receipt, Send, Target, CHANGED, UNAVAILABLE},
 };
 
-fn session<'a>(
+pub(super) fn session<'a>(
     inner: &'a Inner,
     project: i64,
     agent: Provider,
@@ -31,18 +31,7 @@ fn stamp(inner: &Inner, project: i64, agent: Provider, id: &str) -> crate::Resul
     if connection.blocked || !connection.open.contains(native) {
         return Err(UNAVAILABLE.into());
     }
-    hash((
-        project,
-        agent,
-        id,
-        native,
-        connection.client.runtime_id(),
-        row.lifecycle().revision,
-        row.turns.len(),
-        &row.model,
-        &row.effort,
-        row.created_at,
-    ))
+    super::workflow_barrier::fingerprint(&inner.book, connection.client.runtime_id())
 }
 
 pub(super) fn admit(
@@ -71,7 +60,7 @@ pub(super) fn admit(
         .map_err(|_| CHANGED.to_owned())
 }
 
-fn receipt(inner: &Inner, target: Target<'_>) -> crate::Result<Receipt> {
+pub(super) fn receipt(inner: &Inner, target: Target<'_>) -> crate::Result<Receipt> {
     let Some(row) = session(inner, target.project, target.agent, target.session) else {
         return Ok(Receipt::Unknown);
     };
@@ -174,10 +163,24 @@ impl Host {
         }
         stamp(&inner, project, agent, id)
     }
-    pub(crate) fn workflow_receipt(&self, target: Target<'_>) -> crate::Result<Receipt> {
-        let Ok(inner) = self.inner.try_lock() else {
+    pub(crate) fn workflow_receipt(
+        &self,
+        target: Target<'_>,
+        stamp: &str,
+    ) -> crate::Result<Receipt> {
+        let Ok(mut inner) = self.inner.try_lock() else {
             return Ok(Receipt::Unknown);
         };
-        receipt(&inner, target)
+        super::workflow_barrier::reconcile(self, &mut inner, target, stamp)
     }
+}
+
+pub(super) fn ordinary(core: &crate::Core, agent: PreviewAgent, id: &str) -> Result<(), String> {
+    let key = if agent == PreviewAgent::Dsh {
+        "deepseek-harness"
+    } else {
+        agent.key()
+    };
+    crate::workflow::session_clear(&core.db()?.0, key, id)
+        .map_err(|_| "这段会话有未结清的工作流请求，请先到工作流中核对。".into())
 }

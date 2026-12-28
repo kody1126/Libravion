@@ -23,6 +23,30 @@ export function Evidence({ items }: { items: string[] }) {
   return <ul className="wf-evidence">{items.map((item, index) => <li key={index}><code>{conversationText(item)}</code></li>)}</ul>
 }
 
+function Isolation({ flow, run, disabled, change }: Pick<Args, 'flow' | 'run' | 'disabled' | 'change'>) {
+  const [open, setOpen] = useState(false)
+  const [reason, setReason] = useState('')
+  const [proof, setProof] = useState('')
+  const requestId = run.requestId
+  const evidence = lines(proof.split('\n'))
+  const invalid = linkProblem(evidence)
+  if (!requestId || run.isolated === undefined) return null
+  if (run.isolated) return <p>已保留隔离记录。此流程不再派发，原请求仍待核对。请勿在其他会话重复执行。</p>
+  if (!open) return <button tabIndex={0} type="button" disabled={disabled} onClick={() => setOpen(true)}>无法核对，记录并隔离</button>
+  return <div className="wf-stack">
+    <p>确认后本流程不能再派发。不会取消其他在途请求，也不会释放会话、返还预算或解除更新限制。</p>
+    <p>请留存原始数据。仅在核对原会话和对应请求后再查结果，勿重复执行。</p>
+    <TextField label="无法核对的原因" value={reason} onChange={setReason} disabled={disabled} rows={2} limit={512} />
+    <TextField label="核对证据（可选）" value={proof} onChange={setProof} disabled={disabled} rows={2} hint={linkHint} />
+    {invalid && <small className="wf-error">{invalid}</small>}
+    <div className="wf-line">
+      <button tabIndex={0} type="button" disabled={disabled} onClick={() => setOpen(false)}>返回</button>
+      <button tabIndex={0} type="button" disabled={disabled || !reason.trim() || !!invalid || lengthOf(reason) > 512}
+        onClick={() => change({ op: 'isolate', flow: reference(flow), nodeId: run.id, requestId, reason: reason.trim(), evidence })}>确认隔离并停止后续派发</button>
+    </div>
+  </div>
+}
+
 function Actions({ flow, node, run, disabled, pending, sessions, send, change }: Args) {
   const [note, setNote] = useState('')
   const [proof, setProof] = useState('')
@@ -44,6 +68,7 @@ function Actions({ flow, node, run, disabled, pending, sessions, send, change }:
   if (unknown) return <div className="wf-note wf-stack">
     <p>尚未确认结果，已暂停新的操作。先核对会话和事件，再读取已有请求记录。核对不会重新发送。</p>
     <button tabIndex={0} type="button" disabled={disabled || !allowed('reconcile')} onClick={() => act('reconcile')}>核对请求结果</button>
+    <Isolation key={run.requestId} flow={flow} run={run} disabled={disabled || !allowed('reconcile')} change={change} />
   </div>
   if (flow.state === 'unknown') return null
   if (flow.state === 'draft' || flow.state === 'done' || flow.state === 'stopped') return null

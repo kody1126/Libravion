@@ -45,6 +45,7 @@ export type NodeRun = {
   sessionId: string | null
   requestId: string | null
   allowed: Action[]
+  isolated?: boolean
   routes?: Route[]
   rework?: Array<{ source: string; affected: string[] }>
   proposals?: Array<{ before: string; digest: string; child: NodeSpec }>
@@ -78,6 +79,7 @@ export type Command =
   | { op: 'save'; prior: Ref | null; definition: Definition }
   | { op: 'control'; flow: Ref; action: 'start' | 'pause' | 'resume' | 'stop' | 'delete' }
   | { op: 'node'; flow: Ref; nodeId: string; action: Exclude<Action,'dispatch'>; text: string; evidence: string[]; agent: Agent | null }
+  | { op: 'isolate'; flow: Ref; nodeId: string; requestId: string; reason: string; evidence: string[] }
   | { op: 'delegate'; flow: Ref; parent: string; before: string; digest: string }
   | { op: 'preview'; flow: Ref; nodeId: string; sessionId: string; target?: Destination }
 export type SendSelection = {

@@ -2221,6 +2221,13 @@ pub fn persisted_store_tasks(store: &Store) -> Vec<String> {
         )],
         Err(_) => vec!["Codex 持久轮次状态无法核验，需先只读核对".into()],
     };
+    // The native turn may not have reached its own ledger. The workflow
+    // reservation alone blocks installation until explicitly reconciled.
+    match store.0.query_row("SELECT count(*) FROM workflow_attempts WHERE settled IS NULL", [], |r| r.get::<_, i64>(0)) {
+        Ok(0) => (),
+        Ok(count) => tasks.push(format!("工作流有 {count} 个请求未结清，请先在对应任务中核对")),
+        Err(_) => tasks.push("工作流请求账本无法核验".into()),
+    }
     match crate::engineering::unresolved(store, None) {
         Ok(false) => (),
         Ok(true) => tasks.push("工程任务或终端退出仍待核对".into()),

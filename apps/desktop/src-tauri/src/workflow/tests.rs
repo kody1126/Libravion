@@ -827,3 +827,22 @@ fn invalid_snapshot_cannot_defeat_the_workspace_stop() -> Result<()> {
 }
 
 mod governance;
+
+// Exercise the normal workflow parser and transaction from the synthetic ACP
+// crash matrix without adding any IPC endpoint or production fault switch.
+pub(crate) fn offline_acp_command(st: &Store, host: &Host, request: Value) -> Result<Value> {
+    let request = if request == json!("synthetic-acp") {
+        let mut step = spec("task", "agent", &[]);
+        step["agent"] = json!("deepseek-harness");
+        json!({"op":"save","prior":null,"definition":graph(vec![step])})
+    } else {
+        request
+    };
+    execute(
+        st,
+        Some(host),
+        1,
+        serde_json::from_value(request)?,
+        now_ms()?,
+    )
+}
