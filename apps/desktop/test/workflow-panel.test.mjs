@@ -737,3 +737,154 @@ test('isolation requires a reason bound to this request and never offers authori
   assert.doesNotMatch(ui.text(), /确认发送一轮|重试失败节点|已停止/)
   assert.ok(!ui.button('核对请求结果').props.disabled)
 })
+
+function exchange() {
+  const repository = 'example/demo'
+  const list = { repository, binding:'d'.repeat(64), paused:false, items:[] }
+  const topic = { issue:issueUrl, title:'核对布局', inputSha:commit, goal:'检查菜单', criteria:'提供证据', limits:'离线',
+    next:'核对宽度', issuer:'alice', receiver:'bob', ttlMinutes:60 }
+  const card = { uid:'c'.repeat(32), created:time, topic, events:[] }
+  const info = { uid:card.uid, revision:1, title:topic.title, issue:topic.issue, updatedAt:time, actor:'bob',
+    issuer:false, expired:false, status:{ state:'offered', receiver:'bob', attempt:1, until:time + 3600000,
+      confirmed:false, uncertain:false, complete:false } }
+  const digest = 'e'.repeat(64)
+  const packet = JSON.stringify({protocol:'libravion.task.v1', card, digest})
+  const preview = {info,card,digest,inspected:time,review:'f'.repeat(64),new:true}
+  const record = {info,card,digest,version:'1'.repeat(64),allowed:['claim'],first:1,packet}
+  return {list,topic,card,info,digest,packet,preview,record}
+}
+
+test('project queue is opt-in, rejects foreign snapshots and opens the selected node from a fresh read', async t => {
+  const flow = fixture(templates[0],{state:'paused',controls:['resume','stop']})
+  const node = flow.definition.nodes.at(-1)
+  const item = { flowId:9,revision:1,flow:flow.name,flowState:'paused',nodeId:node.id,title:node.title,
+    state:'blocked',attempt:0,kind:node.kind,priority:3,agent:null,remaining:1,expiresAt:time+60000 }
+  let owner = 8
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return [flow]
+    if (req.op === 'queue') return {projectId:owner,at:time,paused:false,items:[item]}
+    if (req.op === 'read') return flow
+    assert.fail('only read operations expected')
+  })
+  await ui.click(/^工作流/)
+  assert.deepEqual(ui.calls.map(c => c.request.op), ['list'])
+  await ui.click('本项目任务队列')
+  assert.match(ui.text(), /队列读取失败/)
+  owner = 7
+  await ui.click('刷新队列')
+  await ui.click(/优先级 3/)
+  assert.deepEqual(ui.calls.at(-1).request, {op:'read',id:9})
+  assert.ok(ui.text().includes(node.acceptance))
+  assert.deepEqual(ui.calls.map(c => c.request.op), ['list','queue','queue','read'])
+})
+
+test('a handoff import previews the exact text, invalidates edits and keeps historical copies read-only', async t => {
+  const { list, card, info, digest, packet, preview, record } = exchange()
+  const changed = { ...card, events:[{actor:'bob',at:time,previous:digest,action:{kind:'claim',nonce:'3'.repeat(32)}}] }
+  const digest2 = '4'.repeat(64)
+  const claimed = { ...record, card:changed, digest:digest2, version:'2'.repeat(64), allowed:[],
+    info:{...info, revision:2, status:{...info.status,state:'claimed'}},
+    packet: JSON.stringify({protocol:'libravion.task.v1', card:changed, digest:digest2}) }
+  const ui = await mount(t, (req,project) => {
+    assert.equal(project,7)
+    if (req.op === 'list') return []
+    assert.equal(req.op,'relay')
+    switch (req.request.op) {
+      case 'list': return list
+      case 'inspect': return preview
+      case 'import':
+        assert.deepEqual(req.request, {op:'import',packet,review:preview.review,inspected:time})
+        return record
+      case 'change':
+        assert.deepEqual(req.request,{op:'change',uid:card.uid,version:record.version,action:{kind:'claim',nonce:''}})
+        return claimed
+      case 'export':
+        assert.deepEqual(req.request,{op:'export',uid:card.uid,version:claimed.version,revision:1})
+        return {revision:1,digest,packet}
+      default: assert.fail('unexpected handoff action')
+    }
+  })
+  await ui.click(/^工作流/)
+  await ui.click('任务接续卡')
+  await ui.click('接收接续卡')
+  await ui.input('粘贴接续卡', packet)
+  await ui.click('检查接续卡')
+  assert.match(ui.text(), /新接续卡预览.*核对布局/)
+  assert.doesNotMatch(ui.text(), /申请领取/)
+  await ui.input('粘贴接续卡', packet.replace('检查菜单','伪造目标'))
+  assert.doesNotMatch(ui.text(), /存入项目/)
+  await ui.click('检查接续卡')
+  assert.match(ui.text(), /未能核对接续记录/)
+  await ui.input('粘贴接续卡', packet)
+  await ui.click('检查接续卡')
+  await ui.click('已核对身份和内容，存入项目')
+  await ui.click('申请领取')
+  assert.ok(ui.button('保存本次记录').props.disabled)
+  await ui.input(ui.all('input').find(n => n.props.type === 'checkbox'), true)
+  await ui.click('保存本次记录')
+  assert.match(ui.text(), /等待确认领取人/)
+  assert.doesNotMatch(ui.text(), /交付或交还/)
+  await ui.click('查看传递文本')
+  await ui.input('补传版本','1')
+  const copy = ui.all('textarea').find(n => n.props['aria-label'] === '接续卡传递文本')
+  assert.equal(copy.props.value,packet)
+  assert.equal(copy.props.readOnly,true)
+  assert.match(ui.text(), /历史版本 1/)
+  assert.equal(ui.calls.filter(c => c.request.request?.op === 'change').length,1)
+})
+
+test('handoff form binds the project, never grants network access and ignores a late result after switch', async t => {
+  const {list,topic,record,info} = exchange()
+  let resolve
+  const ui = await mount(t, (req,project) => {
+    if (req.op==='list') return []
+    assert.equal(project,7)
+    if (req.request.op==='list') return list
+    assert.deepEqual(req.request,{op:'create',binding:list.binding,topic})
+    return new Promise(done => {resolve=done})
+  })
+  await ui.click(/^工作流/)
+  await ui.click('任务接续卡')
+  await ui.click('发出接续卡')
+  for (const [label,value] of [['GitHub Issue 编号','42'],['任务名称',topic.title],['输入提交号（40 位）',commit],
+    ['发起人 GitHub 用户名','Alice'],['指定领取人 GitHub 用户名','Alice'],['唯一目标',topic.goal],
+    ['验收方法与产物',topic.criteria],['限制、预算与停止条件',topic.limits],['唯一下一步',topic.next]]) await ui.input(label,value)
+  assert.ok(ui.button('生成本地接续卡').props.disabled)
+  await ui.input('指定领取人 GitHub 用户名','Bob')
+  await ui.click('生成本地接续卡')
+  assert.ok(ui.button('生成本地接续卡').props.disabled)
+  await ui.update({ projectId:8 })
+  await act(async () => resolve({...record,info:{...info,actor:'alice',issuer:true},allowed:['close']}))
+  assert.doesNotMatch(ui.text(), /核对布局|example\/demo|alice/)
+  assert.equal(ui.all('textarea').length,0)
+  assert.equal(ui.calls.filter(c => c.request.request?.op==='create').length,1)
+})
+
+test('an edit after confirming a handoff invalidates the acknowledgment and cannot mark completion by default', async t => {
+  const {list,record,info} = exchange()
+  const pending = {...record,allowed:['deliver'],info:{...info,status:{...info.status,state:'claimed',confirmed:true}}}
+  const ui = await mount(t, req => {
+    if (req.op==='list') return []
+    if (req.request.op==='list') return {...list,items:[pending.info]}
+    if (req.request.op==='read') return pending
+    assert.fail('no submission expected')
+  })
+  await ui.click(/^工作流/)
+  await ui.click('任务接续卡')
+  await ui.click(/^核对布局/)
+  await ui.click('交付或交还')
+  await ui.input('交付摘要与未解决问题','检查完毕')
+  await ui.input('已经发生的操作','未写入')
+  await ui.input('同库证据（每行一个）','https://github.com/example/demo/pull/14')
+  const checks=ui.all('input').filter(n=>n.props.type==='checkbox')
+  assert.equal(checks[0].props.checked,false)
+  await ui.input(checks[1],true)
+  assert.ok(ui.button('保存本次记录').props.disabled)
+  await ui.input('原实例和下游停止依据','退出证明待核对')
+  assert.equal(checks[1].props.checked,false)
+  await ui.input(checks[1],true)
+  assert.ok(!ui.button('保存本次记录').props.disabled)
+  await ui.input(checks[0],true)
+  assert.ok(ui.button('保存本次记录').props.disabled)
+  assert.equal(ui.calls.filter(c=>c.request.request?.op==='change').length,0)
+})

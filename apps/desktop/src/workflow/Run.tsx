@@ -110,9 +110,9 @@ function initialSelection(flow: Flow) {
     flow.nodes.find(n => n.state === 'waiting' || n.state === 'running') ?? flow.nodes[0]!
 }
 
-export function Run(props: RunProps & Edit) {
+export function Run(props: RunProps & Edit & { selectedNode?: string | undefined }) {
   const { flow, reading, writing, readError, error, awaiting, pending, refresh, change, dispatch, disabled } = useRun(props)
-  const [selection, choose] = useState('')
+  const [selection, choose] = useState(props.selectedNode ?? '')
   const run = flow && (flow.nodes.find(n => n.id === selection) ?? initialSelection(flow))
   const node = flow?.definition.nodes.find(n => n.id === run?.id)
   const policy = flow?.definition.policy

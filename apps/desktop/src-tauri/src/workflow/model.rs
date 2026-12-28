@@ -207,6 +207,10 @@ pub(crate) struct Binding {
 )]
 pub(crate) enum Command {
     List {},
+    Queue {},
+    Relay {
+        request: super::relay::Request,
+    },
     Read {
         id: i64,
     },

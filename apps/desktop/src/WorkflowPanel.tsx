@@ -5,13 +5,15 @@ import { Editor, type Draft } from './workflow/Editor'
 import { layers, lengthOf, limits } from './workflow/model'
 import { Stamp, Status, TextField } from './workflow/Parts'
 import { Run } from './workflow/Run'
+import { Queue } from './workflow/Queue'
+import { Relay } from './workflow/Relay'
 import { blank, templates } from './workflow/templates'
 import * as host from './workflow/host'
 import './workflow/panel.css'
 
 export type { WorkflowPanelProps } from './workflow/contract'
 
-type Page = { view: 'list' } | { view: 'edit'; draft: Draft } | { view: 'run'; id: number; initial?: Flow }
+type Page = { view: 'list' } | { view: 'relay' } | { view: 'edit'; draft: Draft } | { view: 'run'; id: number; initial?: Flow; node?: string }
 
 function Library({ projectId, visible, navigate }: {
   projectId: number
@@ -23,6 +25,7 @@ function Library({ projectId, visible, navigate }: {
   const [loading, setLoading] = useState(false)
   const [goal, setGoal] = useState('')
   const [planning, setPlanning] = useState(false)
+  const [queue, setQueue] = useState(false)
   const [error, setError] = useState('')
   const [planError, setPlanError] = useState('')
   const planningRef = useRef(false)
@@ -78,6 +81,13 @@ function Library({ projectId, visible, navigate }: {
       </div>
       {planError && <p className="wf-error" role="alert">{planError}</p>}
     </div>
+    <div className="wf-line">
+      <button tabIndex={0} type="button" disabled={planning} aria-expanded={queue} onClick={() => setQueue(!queue)}>
+        {queue ? '收起任务队列' : '本项目任务队列'}
+      </button>
+      <button tabIndex={0} type="button" disabled={planning} onClick={() => navigate({ view: 'relay' })}>任务接续卡</button>
+    </div>
+    {queue && <Queue projectId={projectId} open={(id, node) => navigate({ view: 'run', id, node })} />}
     <details>
       <summary>从模板创建 · {templates.length}</summary>
       <div className="wf-templates">
@@ -118,15 +128,16 @@ function ProjectWorkflows(props: WorkflowPanelProps) {
     <button tabIndex={0} type="button" className="wf-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
       <Workflow aria-hidden="true" />
       <strong>工作流</strong>
-      <small>{page.view === 'edit' ? '草稿编辑' : page.view === 'run' ? '运行详情' : '规划任务、交接与验收'}</small>
+      <small>{page.view === 'edit' ? '草稿编辑' : page.view === 'run' ? '运行详情' : page.view === 'relay' ? '任务接续卡' : '规划任务、交接与验收'}</small>
       {open ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
     </button>
     <div id={id} className="lr-page" hidden={!open}>
       {page.view === 'list' && <Library projectId={props.projectId} visible={open} navigate={setPage} />}
+      {open && page.view === 'relay' && <Relay projectId={props.projectId} back={home} />}
       {page.view === 'edit' && <Editor projectId={props.projectId} draft={page.draft}
         onSaved={flow => setPage({ view: 'run', id: flow.id, initial: flow })}
         onCancel={() => page.draft.prior ? setPage({ view: 'run', id: page.draft.prior.id }) : home()} />}
-      {page.view === 'run' && <Run {...props} visible={open} id={page.id} initial={page.initial}
+      {page.view === 'run' && <Run {...props} visible={open} id={page.id} selectedNode={page.node} initial={page.initial}
         onBack={home} onEdit={draft => setPage({ view: 'edit', draft })} />}
     </div>
   </section>

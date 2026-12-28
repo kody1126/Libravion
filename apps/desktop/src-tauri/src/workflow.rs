@@ -7,7 +7,9 @@ pub(crate) mod interlock;
 mod ledger;
 mod model;
 mod planner;
+mod queue;
 mod receipt;
+mod relay;
 mod routing;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -47,6 +49,8 @@ fn execute(
     ledger::selected(&tx, project)?;
     let value = match command {
         List {} => ledger::list(&tx, project)?,
+        Queue {} => queue::read(&tx, project, now)?,
+        Relay { request } => relay::execute(&tx, project, now, request)?,
         Propose { goal } => planner::propose(goal)?,
         Read { id } => {
             let mut f = Flow::load(&tx, project, id)?;
