@@ -117,6 +117,12 @@ function HarnessShell() {
         click('.alpha2-topbar [aria-label="展开侧栏"]')
         await nextFrame()
       }
+      // What the drawer has to offer, stated before the check looks at the
+      // screen: how many sessions are running, and how many of them may be
+      // stopped. The offline fixture carries no host evidence, so the product
+      // is right to offer no stop control here.
+      document.documentElement.dataset.harnessRunningCount = String(sessions.filter(item => item.status === 'running').length)
+      document.documentElement.dataset.harnessStopCount = '0'
       document.documentElement.dataset.harnessReady = '1'
     })().catch((error: unknown) => {
       document.documentElement.dataset.harnessError = String(error)

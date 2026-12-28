@@ -301,6 +301,10 @@ function pageMeasure(L) {
         }
       }),
       buttons: qa('button', drawer).map(el => ({ name: describe(el), ...visibility(el) })),
+      // The controls of the running sessions only. The drawer opens every
+      // running session and stops one only when the host allows it, so these
+      // are the controls the expectation is about.
+      cardButtons: qa('.alpha2-activity-card .alpha2-activity-actions button', drawer).map(el => describe(el)),
       foot: visibility(q('.alpha2-drawer-foot')),
     }
   }
@@ -432,6 +436,10 @@ function pageMeasure(L) {
     dock: dockInfo,
     composer,
     overlaps,
+    // What the page states it holds. The check compares the drawer against
+    // this instead of against itself.
+    expectedRunning: de.dataset.harnessRunningCount === undefined ? null : Number(de.dataset.harnessRunningCount),
+    expectedStop: de.dataset.harnessStopCount === undefined ? null : Number(de.dataset.harnessStopCount),
     harnessError: de.dataset.harnessError ?? null,
   }
 }
@@ -1020,8 +1028,14 @@ function evaluateChecks(m, end, focus, flows, controls, state) {
     set('drawer.requiredButtonsPresent',
       required.some(b => b.name.includes('前往收件箱处理')) &&
       required.some(b => b.name.includes('收起活动抽屉')))
-    set('drawer.stopControlPresent', required.some(b => b.name.includes('停止')) ? true : undefined)
-    set('drawer.openControlPresent', required.some(b => b.name.includes('打开')) ? true : undefined)
+    // The expectation comes from the state the page was given, not from what
+    // the drawer happens to show. A control that is missing has to fail the
+    // check instead of quietly leaving it out. Only a page that states no
+    // expectation at all is skipped.
+    const openButtons = d.cardButtons.filter(name => name.includes('打开')).length
+    const stopButtons = d.cardButtons.filter(name => name.includes('停止')).length
+    if (m.expectedRunning !== null) set('drawer.openControlPresent', openButtons === m.expectedRunning)
+    if (m.expectedStop !== null) set('drawer.stopControlPresent', stopButtons === m.expectedStop)
     // Without scrolling: nothing is cut off at the side of the drawer.
     set('drawer.buttonsNotClippedX', required.every(button => button.hw >= 0.99))
     set('drawer.clearOfDock', !m.overlaps.drawerxdock)
