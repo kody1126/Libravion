@@ -1,7 +1,7 @@
 name: Signed Mac preview
 on:
   push:
-    branches: [codex/mac-personal-runtime-49]
+    branches: [codex/mac-personal-runtime-49, agy/mac-personal-delivery-49]
     paths: ['.github/mac-preview-request.md']
 
 permissions:
@@ -13,13 +13,12 @@ concurrency:
 
 jobs:
   bundle:
-    if: github.repository == 'waynewayne893/Libravion' && github.ref == 'refs/heads/codex/mac-personal-runtime-49'
+    if: github.repository == 'waynewayne893/Libravion' && (github.ref == 'refs/heads/codex/mac-personal-runtime-49' || github.ref == 'refs/heads/agy/mac-personal-delivery-49')
     runs-on: macos-15
     timeout-minutes: 50
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/../mac-build
       LIBRAVION_UPDATER_PUBKEY: ${{ vars.LIBRAVION_UPDATER_PUBKEY }}
-      VERSION: 0.2.0-preview.6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -31,9 +30,10 @@ jobs:
           package-manager-cache: false
       - name: Validate source and prepare locked dependencies
         run: |
+          VERSION="$(node -p 'require("./apps/desktop/src-tauri/tauri.conf.json").version')"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(uname -m)" = arm64
-          test "$(node -p 'require("./apps/desktop/src-tauri/tauri.conf.json").version')" = "$VERSION"
           grep -Fx "version = \"$VERSION\"" apps/desktop/src-tauri/Cargo.toml
           npm ci --ignore-scripts --no-audit --no-fund
           cargo fetch --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --target aarch64-apple-darwin
@@ -43,7 +43,6 @@ jobs:
       - name: Bind version to package
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           test -n "$TAURI_SIGNING_PRIVATE_KEY"
           apps/desktop/scripts/signing/node_modules/.bin/tauri signer sign --app-version "$VERSION" "$RUNNER_TEMP/mac/Libravion.app.tar.gz" </dev/null >/dev/null

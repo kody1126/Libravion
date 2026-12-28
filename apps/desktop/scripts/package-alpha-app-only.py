@@ -23,7 +23,7 @@ verify = runpy.run_path(str(SCRIPTS / 'verify-macos-dmg.py'))
 require, sha = build['require'], build['sha']
 
 
-def package(destination, *, update_only=False):
+def package(destination, *, update_only=False, with_archive=False):
     require((platform.system(), platform.machine()) == ('Darwin', 'arm64'), 'Apple Silicon required')
     require(os.getuid() != 0, 'Normal user required')
     require(build['REPO'] not in (destination.resolve(), *destination.resolve().parents), 'Choose a new folder outside the checkout')
@@ -42,9 +42,9 @@ def package(destination, *, update_only=False):
         app = volume / 'Libravion.app'
         binary = app / 'Contents/MacOS/Libravion'
         digest = sha(binary)
-        if update_only:
+        if update_only or with_archive:
             key = os.environ.get('LIBRAVION_UPDATER_PUBKEY', '').strip().encode('ascii')
-            require(hashlib.sha256(key).hexdigest() == '9bf05164aa71b13f5e06a037aa6382f914216987269fbc25dfadc2091ffb99de'
+            require(hashlib.sha256(key).hexdigest() == '30f25f24992516dcdd8e6ba9f488820b811a9a9467bd91263547f41ccd59bd90'
                     and key in binary.read_bytes(), 'Missing trusted updater key')
             def normalize(entry):
                 require(entry.isfile() or entry.isdir(), 'Unexpected archive entry')
@@ -56,7 +56,8 @@ def package(destination, *, update_only=False):
             with tarfile.open(archive, 'x:gz', format=tarfile.USTAR_FORMAT) as out:
                 out.add(app, arcname=app.name, filter=normalize)
             print(f'ARCHIVE_SHA256={sha(archive)} BUILD={number} COMMIT={commit}', flush=True)
-            return
+            if update_only:
+                return
         (volume / 'Applications').symlink_to('/Applications', target_is_directory=True)
         notes = f'''# Libravion · Alpha unified candidate
 
@@ -106,5 +107,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('destination', type=Path)
     parser.add_argument('--update-only', action='store_true')
+    parser.add_argument('--both', action='store_true')
     args = parser.parse_args()
-    package(args.destination.absolute(), update_only=args.update_only)
+    package(args.destination.absolute(), update_only=args.update_only, with_archive=args.both)

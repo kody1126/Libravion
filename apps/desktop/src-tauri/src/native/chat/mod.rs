@@ -456,9 +456,11 @@ impl Server {
         // boundary requires matching identities on either side of model/list.
         // It cannot issue a billing receipt or reset an existing revocation.
         let first = self.call("account/read", json!({"refreshToken": false}))?;
-        let routed = !std::mem::take(&mut self.chat.as_mut().unwrap().awaiting_initial_route);
+        let routed_before_catalog = !self.chat.as_ref().unwrap().awaiting_initial_route;
         self.require_current_account()?;
         self.catalog()?;
+        let routed = !std::mem::take(&mut self.chat.as_mut().unwrap().awaiting_initial_route)
+            || routed_before_catalog;
         if routed {
             let before = policy::validate_account_response(&first, generation)?;
             let after = self.checked_chat_identity(generation)?;

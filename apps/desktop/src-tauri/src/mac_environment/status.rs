@@ -183,9 +183,31 @@ fn dsh(home: &Path, tmp: &Path) -> Check<String> {
     if !client.transport_mut().finish_check() {
         return Err("客户端退出未确认，请稍后核对。");
     }
+    let models: Vec<&str> = session
+        .config
+        .models
+        .iter()
+        .map(|m| m.name.as_str())
+        .filter(|name| {
+            !name.is_empty()
+                && name.len() <= 64
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b))
+        })
+        .take(16)
+        .collect();
+    let model_note = if models.is_empty() {
+        format!("模型选项 {} 个", session.config.models.len())
+    } else {
+        format!(
+            "模型选项 {} 个 · {}",
+            session.config.models.len(),
+            models.join(" / ")
+        )
+    };
     Ok(format!(
-        "隔离会话已建立、关闭并恢复，已结束连接。模型选项 {} 个。未读取个人配置或验证计费。",
-        session.config.models.len()
+        "隔离会话已建立、关闭并恢复，已结束连接。{model_note}。未读取个人配置或验证计费。"
     ))
 }
 
@@ -309,6 +331,17 @@ fn read(agent: LocalAgent, home: &Path) -> Check<String> {
                 .arg(node).arg(entry).arg("acp").env("CI","1").env("TERM","dumb");
             let mut client = AcpClient::new(StdioAcpTransport::spawn(cmd).map_err(|_| FAIL)?);
             let hello = client.initialize(WAIT).map_err(|_| FAIL)?;
+            let cwd = tmp.to_str().ok_or(FAIL)?;
+            let isolated_auth = match client.new_session(cwd, WAIT) {
+                Ok(session) => {
+                    let _ = client.close_session(&session.session_id, WAIT);
+                    "隔离会话可建立"
+                }
+                Err(err) if err.to_string().contains("Authentication required") => {
+                    "隔离环境下需先通过 mcode login 登录"
+                }
+                Err(_) => "隔离会话能力待核对",
+            };
             if !client.transport_mut().finish_check() {
                 return Err("客户端退出未确认，请稍后核对。");
             }
@@ -316,7 +349,7 @@ fn read(agent: LocalAgent, home: &Path) -> Check<String> {
                 return Err(FAIL);
             }
             Ok(format!(
-                "官方客户端已响应，已断开测试连接。{}。读取个人账号需要写入数据目录，未授权迁移。",
+                "官方客户端已响应，已断开测试连接。{}；{isolated_auth}。读取个人账号需要写入数据目录，未授权迁移。",
                 if hello.session_resume && hello.session_close {
                     "声明支持恢复和关闭会话"
                 } else {
@@ -344,12 +377,12 @@ fn read(agent: LocalAgent, home: &Path) -> Check<String> {
             )?;
             if text.to_lowercase().contains("not logged") {
                 return Ok(
-                    "Cursor Agent 尚未登录。请通过 cursor-agent login 完成官方登录，再重新核对。"
+                    "Cursor Agent 尚未登录。请通过 cursor-agent login 完成官方登录，再重新核对。ACP v1 仅声明 list，未声明 resume/close。"
                         .into(),
                 );
             }
             if text.to_lowercase().contains("logged in as") {
-                return Ok("Cursor Agent 已登录。订阅与按量付费状态待核对。".into());
+                return Ok("Cursor Agent 已登录。订阅与按量付费状态待核对。ACP v1 仅声明 list，未声明 resume/close。".into());
             }
             Err(FAIL)
         }
