@@ -12,6 +12,8 @@
 //! remains available for offline verification. OAuth onboarding and a generic
 //! credential manager are not implemented here.
 
+mod evidence;
+
 use crate::store::Store;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -816,30 +818,31 @@ fn parse_issue_row(item: &Value) -> Result<IssueRow, GateError> {
     let number = obj
         .get("number")
         .and_then(Value::as_u64)
-        .filter(|number| *number > 0)
+        .filter(|number| (1..=evidence::MAX_NUMBER).contains(number))
         .ok_or_else(|| invalid_response("Issue 缺少 number"))?;
     let title = obj
         .get("title")
         .and_then(Value::as_str)
-        .map(str::to_owned)
+        .map(|value| evidence::display(value, 2048, false))
         .ok_or_else(|| invalid_response("Issue 缺少 title"))?;
-    let state = obj.get("state").and_then(Value::as_str).unwrap_or("UNKNOWN").to_owned();
+    let state = evidence::state(obj.get("state").and_then(Value::as_str));
     let author = obj
         .get("user")
         .and_then(Value::as_object)
         .and_then(|user| user.get("login"))
         .and_then(Value::as_str)
-        .map(str::to_owned);
+        .map(evidence::label);
     let labels = obj
         .get("labels")
         .and_then(Value::as_array)
         .map(|labels| {
             labels
                 .iter()
+                .take(100)
                 .filter_map(|label| match label {
-                    Value::String(name) => Some(name.clone()),
+                    Value::String(name) => Some(evidence::label(name)),
                     Value::Object(map) => {
-                        map.get("name").and_then(Value::as_str).map(str::to_owned)
+                        map.get("name").and_then(Value::as_str).map(evidence::label)
                     }
                     _ => None,
                 })
@@ -849,18 +852,15 @@ fn parse_issue_row(item: &Value) -> Result<IssueRow, GateError> {
     let updated_at = obj
         .get("updated_at")
         .and_then(Value::as_str)
-        .map(str::to_owned);
+        .map(evidence::label);
     Ok(IssueRow { number, title, state, author, labels, updated_at })
 }
 
 fn tool_result_payload(result: &Value) -> Result<Value, GateError> {
-    if result.get("isError").and_then(Value::as_bool) == Some(true) {
-        let text = content_text(result)
-            .unwrap_or_else(|| "GitHub MCP 工具返回错误".to_owned())
-            .chars()
-            .take(500)
-            .collect::<String>();
-        return Err(GateError::new("transport_error", format!("GitHub MCP 工具返回错误：{text}")));
+    match result.get("isError") {
+        Some(Value::Bool(true)) => return Err(GateError::new("transport_error", "GitHub MCP 工具返回错误")),
+        None | Some(Value::Bool(false)) => {}
+        _ => return Err(invalid_response("GitHub MCP 错误标记无效")),
     }
     let payload = if let Some(structured) = result
         .get("structuredContent")
@@ -869,7 +869,7 @@ fn tool_result_payload(result: &Value) -> Result<Value, GateError> {
         structured.clone()
     } else if let Some(text) = content_text(result) {
         serde_json::from_str(&text)
-            .map_err(|e| invalid_response(format!("GitHub MCP text 内容不是 JSON：{e}")))?
+            .map_err(|_| invalid_response("GitHub MCP text 内容不是 JSON"))?
     } else {
         return Err(invalid_response("GitHub MCP 响应缺少 structuredContent 或 text 内容"));
     };
@@ -892,11 +892,12 @@ fn parse_issue_list_result(result: &Value) -> Result<(Vec<IssueRow>, Option<u64>
 }
 
 fn optional_text(value: &Value, key: &str) -> Option<String> {
-    value.get(key).and_then(Value::as_str).map(str::to_owned)
+    value.get(key).and_then(Value::as_str).map(evidence::label)
 }
 
 fn valid_object_sha(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
+        && value.bytes().any(|b| b != b'0')
 }
 
 fn parse_pull_request_row(item: &Value) -> Result<PullRequestRow, GateError> {
@@ -906,21 +907,21 @@ fn parse_pull_request_row(item: &Value) -> Result<PullRequestRow, GateError> {
     let number = obj
         .get("number")
         .and_then(Value::as_u64)
-        .filter(|number| *number > 0)
+        .filter(|number| (1..=evidence::MAX_NUMBER).contains(number))
         .ok_or_else(|| invalid_response("Pull Request 缺少 number"))?;
     let title = obj
         .get("title")
         .and_then(Value::as_str)
-        .map(str::to_owned)
+        .map(|value| evidence::display(value, 2048, false))
         .ok_or_else(|| invalid_response("Pull Request 缺少 title"))?;
-    let state = optional_text(item, "state").unwrap_or_else(|| "unknown".to_owned());
+    let state = evidence::state(obj.get("state").and_then(Value::as_str));
     let draft = obj.get("draft").and_then(Value::as_bool).unwrap_or(false);
     let author = obj
         .get("user")
         .and_then(Value::as_object)
         .and_then(|user| user.get("login"))
         .and_then(Value::as_str)
-        .map(str::to_owned);
+        .map(evidence::label);
     let updated_at = optional_text(item, "updated_at");
     Ok(PullRequestRow { number, title, state, draft, author, updated_at })
 }
@@ -939,8 +940,9 @@ fn parse_branch_row(item: &Value) -> Result<BranchRow, GateError> {
     let name = obj
         .get("name")
         .and_then(Value::as_str)
-        .filter(|name| !name.is_empty())
-        .map(str::to_owned)
+        .filter(|name| !name.is_empty() && !name.chars().any(char::is_control)
+            && crate::project_context::safe_text(name, 1024).is_ok())
+        .map(String::from)
         .ok_or_else(|| invalid_response("分支缺少 name"))?;
     let sha = obj
         .get("sha")
@@ -976,17 +978,17 @@ fn parse_commit_row(item: &Value) -> Result<CommitRow, GateError> {
     let message = commit
         .get("message")
         .and_then(Value::as_str)
-        .map(str::to_owned)
+        .map(|value| evidence::display(value, 8192, true))
         .ok_or_else(|| invalid_response("提交缺少 message"))?;
     let author = commit.get("author").and_then(Value::as_object);
     let author_name = author
         .and_then(|author| author.get("name"))
         .and_then(Value::as_str)
-        .map(str::to_owned);
+        .map(evidence::label);
     let authored_at = author
         .and_then(|author| author.get("date"))
         .and_then(Value::as_str)
-        .map(str::to_owned);
+        .map(evidence::label);
     Ok(CommitRow { sha, message, author_name, authored_at })
 }
 
@@ -1022,7 +1024,8 @@ fn parse_repository_info_payload(
         .ok_or_else(|| invalid_response("仓库缺少 full_name"))?;
     Ok(RepositoryInfo {
         full_name: full_name.to_ascii_lowercase(),
-        description: optional_text(item, "description"),
+        description: item.get("description").and_then(Value::as_str)
+            .map(|value| evidence::display(value, 2048, false)),
         default_branch: optional_text(item, "default_branch"),
         private: obj.get("private").and_then(Value::as_bool),
         archived: obj.get("archived").and_then(Value::as_bool),
@@ -1035,7 +1038,7 @@ fn parse_issue_list_response(
     response: &Value,
 ) -> Result<(Vec<IssueRow>, Option<u64>), GateError> {
     if let Some(error) = response.get("error") {
-        let message = error.get("message").and_then(Value::as_str).unwrap_or("未知错误");
+        let message = evidence::label(error.get("message").and_then(Value::as_str).unwrap_or("未知错误"));
         return Err(GateError::new("transport_error", format!("GitHub MCP 返回错误：{message}")));
     }
     let result = response
@@ -1178,20 +1181,16 @@ fn parse_mcp_messages(
 }
 
 fn rpc_result_for_id(messages: &[Value], id: i64) -> Result<Value, GateError> {
-    let Some(message) = messages
-        .iter()
-        .find(|message| message.get("id").and_then(Value::as_i64) == Some(id))
-    else {
+    let mut replies = messages.iter()
+        .filter(|message| message.get("id").and_then(Value::as_i64) == Some(id));
+    let Some(message) = replies.next() else {
         return Err(invalid_response("GitHub MCP 响应缺少本次请求的 id"));
     };
+    if replies.next().is_some() {
+        return Err(invalid_response("GitHub MCP 响应包含重复请求 id"));
+    }
     if let Some(error) = message.get("error") {
-        let detail = error
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("未知错误")
-            .chars()
-            .take(300)
-            .collect::<String>();
+        let detail = evidence::label(error.get("message").and_then(Value::as_str).unwrap_or("未知错误"));
         return Err(GateError::new("transport_error", format!("GitHub MCP 返回错误：{detail}")));
     }
     message
@@ -1337,6 +1336,7 @@ pub(crate) fn call_live_guarded(
 ) -> Result<GithubReadResult, GateError> {
     let payload = live_tool_result_payload(call, &recheck)?;
     recheck()?;
+    evidence::validate(call, &payload)?;
     let repository = call.repository.clone();
     let endpoint = call.endpoint;
     let result = match call.tool {

@@ -371,3 +371,162 @@ test('a malformed or wrong-endpoint result clears the previous view and shows an
     delete globalThis.__TAURI_INTERNALS__
   }
 })
+
+async function evidenceView(run, reply) {
+  const calls = []
+  globalThis.__TAURI_INTERNALS__ = {
+    async invoke(command, args) {
+      if (command === 'read_project_github_mcp' || command === 'set_project_github_mcp_enabled') {
+        return { projectId: args.projectId, repository: args.projectId === 7 ? 'acme/demo' : 'acme/second',
+          readOnlyEnabled: args.enabled ?? true, updatedAtMs: 1 }
+      }
+      assert.equal(command, 'github_mcp_call')
+      calls.push(args.request)
+      return reply(args.request)
+    },
+    transformCallback() { return 1 },
+    unregisterCallback() {},
+  }
+  const card = projectId => React.createElement(ProjectGithubMcpCard, { projectId })
+  let renderer
+  try {
+    await act(async () => { renderer = TestRenderer.create(card(7)) })
+    const root = renderer.root
+    const change = async (label, value) => act(async () => {
+      root.findByProps({ 'aria-label': label }).props.onChange({ target: { value } })
+    })
+    const click = async label => act(async () => { buttonByText(root, label).props.onClick() })
+    const input = value => change('同仓库证据', value)
+    await run({ root, calls, click, change, input,
+      submit: () => click('读取并核对'),
+      select: async id => act(async () => { renderer.update(card(id)) }),
+      written: () => root.findAllByProps({ 'aria-label': 'GitHub 引用地址' }).map(node => node.props.value),
+    })
+  } finally {
+    if (renderer) await act(async () => renderer.unmount())
+    delete globalThis.__TAURI_INTERNALS__
+  }
+}
+
+test('evidence reads only a bound canonical reference and only after a click', async () => {
+  const base = 'https://github.com/acme/demo/'
+  const sha = 'ab'.repeat(20)
+  await evidenceView(async ({ root, calls, input, change, submit, written }) => {
+    for (const invalid of [
+      '', '123', '#123', 'abcd123', '0'.repeat(40), 'a'.repeat(64),
+      base + 'issues/01', base + 'pull/0', base + 'pull/9007199254740992', base + 'issues/4#issuecomment-812',
+      base + 'issues/4?x=y', base + 'issues/4/', base + 'issues/4\n5', base + 'pull/%34',
+      base + 'pull/../issues/4', base + 'commit/' + sha + '/diff', 'https://github.com/acme/other/issues/4',
+      'https://github.com:443/acme/demo/issues/4', 'http://github.com/acme/demo/issues/4',
+      'https://a@github.com/acme/demo/issues/4', 'https://github.com.invalid/acme/demo/pull/4',
+    ]) {
+      await input(invalid)
+      assert.equal(buttonByText(root, '读取并核对').props.disabled, true)
+      await submit()
+    }
+    await input('https://github.com/ACME/Demo/issues/102')
+    await change('Issue 状态', 'CLOSED')
+    assert.equal(calls.length, 0)
+    await submit()
+    assert.deepEqual(calls, [{ projectId: 7, repository: 'acme/demo', tool: 'list_issues',
+      arguments: { owner: 'acme', repo: 'demo', state: 'CLOSED', perPage: 100 } }])
+    assert.match(textOf(root), /切换项目应被拒绝/)
+    assert.doesNotMatch(textOf(root), /实时样例：只读 Issue/)
+    assert.deepEqual(written(), [base + 'issues/102'])
+    await input(base + 'issues/555')
+    assert.deepEqual(written(), [])
+    await submit()
+    assert.match(textOf(root), /本次列表未找到目标，无法判断是否存在/)
+    assert.deepEqual(written(), [])
+    await input(base + 'pull/42')
+    await submit()
+    assert.deepEqual(calls.at(-1).arguments, { owner: 'acme', repo: 'demo', state: 'all', perPage: 100 })
+    assert.match(textOf(root), /closed/)
+    assert.doesNotMatch(textOf(root), /已合并|已通过验收/)
+    assert.deepEqual(written(), [base + 'pull/42'])
+    for (const ref of [sha.toUpperCase(), base + 'commit/' + sha]) {
+      await input(ref)
+      await submit()
+      assert.deepEqual(calls.at(-1).arguments, { owner: 'acme', repo: 'demo', sha, perPage: 1 })
+      assert.match(textOf(root), /可查看的提交说明/)
+      assert.deepEqual(written(), [base + 'commit/' + sha])
+    }
+    assert.equal(calls.length, 5)
+  }, request => {
+    if (request.tool === 'list_issues') return liveIssueList(request.repository)
+    const meta = { source: 'github_mcp', live: true, notice: NOTICE, repository: request.repository }
+    if (request.tool === 'list_pull_requests') {
+      return { ...meta, endpoint: PR_ENDPOINT, pullRequests: [
+        { number: 42, title: 'title', state: 'closed', draft: false, author: null, updatedAt: null },
+      ] }
+    }
+    return { ...meta, endpoint: REPOS_ENDPOINT, commits: [
+      { sha, message: '标题\n\n可查看的提交说明', authorName: null, authoredAt: null },
+    ] }
+  })
+})
+
+test('duplicates, conflicting states, wrong endpoints, SHA substitutions and secrets cannot pass as evidence', async () => {
+  const sha = 'ac'.repeat(20)
+  const issue = liveIssueList('acme/demo')
+  const meta = { source: 'github_mcp', live: true, notice: NOTICE, repository: issue.repository, endpoint: REPOS_ENDPOINT }
+  const row = { sha, authorName: null, authoredAt: null, message: 'unrelated' }
+  const bad = [
+    { ...issue, issues: [issue.issues[0], issue.issues[0]] },
+    { ...issue, issues: [{ ...issue.issues[0], state: 'CLOSED' }] },
+    { ...issue, endpoint: PR_ENDPOINT },
+    { ...issue, repository: 'acme/other' },
+    { ...issue, live: false },
+    { ...meta, commits: [{ ...row, sha: 'b'.repeat(40) }] },
+    { ...meta, commits: [{ ...row, sha: '0'.repeat(40) }] },
+    { ...meta, commits: [row, { ...row, sha: 'b'.repeat(40) }] },
+    { ...meta, commits: [row, { ...row, sha: sha.toUpperCase() }] },
+  ]
+  const responses = [...bad, { ...meta, commits: [{ ...row, message: 'fake\n\n<analysis>hidden</analysis>', authorName: 'token=secret-value' }] }]
+  await evidenceView(async ({ root, input, submit, written }) => {
+    for (const response of bad) {
+      await input(response.issues ? 'https://github.com/acme/demo/issues/101' : sha)
+      await submit()
+      assert.match(textOf(root), /未能读取 GitHub 数据/)
+      assert.doesNotMatch(textOf(root), /列表中匹配|unrelated/)
+      assert.deepEqual(written(), [])
+    }
+    await input(sha)
+    await submit()
+    assert.match(textOf(root), /内容已隐藏/)
+    assert.doesNotMatch(textOf(root), /fake|hidden|secret-value/)
+    assert.equal(responses.length, 0)
+  }, () => responses.shift())
+})
+
+test('a pending lookup is single-flight and cannot survive A to B to A, a repository edit, or opt-out', async () => {
+  let complete
+  await evidenceView(async ({ root, input, click, submit, change, calls, select, written }) => {
+    const url = 'https://github.com/acme/demo/issues/101'
+    await input(url)
+    await submit()
+    assert.equal(buttonByText(root, '读取并核对').props.disabled, true)
+    await submit()
+    await click('查看分支')
+    assert.equal(calls.length, 1)
+    await select(8)
+    await select(7)
+    await act(async () => { complete(liveIssueList('acme/demo')) })
+    assert.deepEqual(written(), [])
+    assert.equal(root.findByProps({ 'aria-label': '同仓库证据' }).props.value, '')
+    await input(url)
+    await submit()
+    assert.deepEqual(written(), [url])
+    await change('GitHub 仓库 owner/repo', 'other/demo')
+    assert.deepEqual(written(), [])
+    assert.equal(root.findAllByProps({ 'aria-label': '同仓库证据' }).length, 0)
+    await change('GitHub 仓库 owner/repo', 'acme/demo')
+    await input(url)
+    await submit()
+    assert.deepEqual(written(), [url])
+    await click('关闭只读')
+    assert.deepEqual(written(), [])
+    assert.equal(root.findAllByProps({ 'aria-label': '同仓库证据' }).length, 0)
+    assert.equal(calls.length, 3)
+  }, () => complete ? liveIssueList('acme/demo') : new Promise(resolve => { complete = resolve }))
+})

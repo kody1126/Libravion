@@ -16,6 +16,8 @@
 - 324 · [固定回执](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8137113828) 和 [Actions 双平台成功](https://github.com/waynewayne893/Libravion/actions/runs/52209052711)。macOS 前端 551/551、桌面配置 3/3、原生 788 通过、7 忽略，Windows 配置 3/3、原生 467 通过、3 忽略。包含 7 项 ACP 工作流恢复、14 项 Mac Antigravity 合成测试。不能替代独立验收。
 - 325 · `c36b784fef0b5562799285c5ea2e5e7866a3e5c2`。326 · `d1b0edce68c35bab8620671e9add3e75225eb2cc`。以下本机结果以 326 为准。本机原生 221、前端相关 127、配置 3 通过。[此版 CI](https://github.com/waynewayne893/Libravion/actions/runs/52212101836) 单列。ARM64 DMG SHA-256 `28992980292e72bab684e747835d3fc03fac02f99871a290e8145987b889806c`，在合成目录验证 288、314、318 和重建 v11 的备份、升级、重启及待核对保留，未验证正式安装。
 - [#56 脱敏 Task Relay](https://github.com/waynewayne893/Libravion/blob/f79b1dc2ad4564d3fde26ad33ab6e1c3db74393c/research/agent-system/task-relay/SKILL.md) 已取得。对照 [工程反馈](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8133200501) 和 [Asuka 离线复核](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8133237471) 采用有限建议、同一输入独立复算、未知保留占用和人工接续原则。未安装 Skill，未合入研究分支或重跑其 Python 实验。来源仓库根未见独立再分发许可，使用原生自有实现。
+- 327 · `5804f6eeccf589204d1947e28fce23b25d783e46`，接续停止凭据回归本机原生 92 通过、2 个在线测试忽略，前端相关 107、配置 3 通过。保留已完成旧版历史，未结算的文字核对须补证。
+- 328 · 只用已开放的 GitHub 列表。相关离线测试本机原生 120 通过、2 个在线测试忽略，前端 129、配置 3 通过。命令与对应远端 CI 按 [#55](https://github.com/waynewayne893/Libravion/pull/55) 的 Build 分开记录。
 - 缺口 · 未取得完整 37 项审计和上一份 Complete Personal Product & Workflow Goal。公开材料未能确认 R2-A、R2-B 与完整 P0/P1/P2 的逐条映射。按 Human 指示以公开证据继续，保留未核对状态。不能将摘要、旧协议或同名工具当作原件。收到原件后先比对差异和复用许可。
 - 代码路径相对 `apps/desktop/src` 和 `apps/desktop/src-tauri/src`，JS 测试相对 `apps/desktop/test`。历史真实记录仅说明当时版本。Windows 以单 Agent 回归为限，保留 Job Object，未在 Windows GUI 运行本轮候选。
 
@@ -29,7 +31,7 @@
 | 02.5–6 实际身份、订阅和模型一致 | 见下表，产品 Google 身份与供应商授权独立 | 314、318 · agent-account、quota、provider-driver 离线验证 | 登录、换号、余额与计费待 Human 验收 |
 | 02.7–8 搜索、移动、归档、恢复、输入和设置 | 共用生命周期与交互，独立设置窗口受限 | 318 · stage02-session-search、桌面与设置回归离线验证 | 与 MiniMax [#54](https://github.com/waynewayne893/Libravion/pull/54) 独立，待联合视觉复核 |
 | 02.9、05 实际日用、稳定准入 | 两端均保留开发候选，未发布 | 318 · 阻塞 | 真实设备、独立审计、Human 验收 |
-| 03.1、03.5 项目只读 GitHub 与 MCP 回传 | 共用 github_mcp、ProjectGithubMcpCard，Mac 逐次核准。Issue、PR、分支、提交列表 | 308、318 · project-github-mcp-card、github_mcp 离线验证 | 真实调用受限，任意 MCP 进程与凭据导入未开放 |
+| 03.1、03.5 项目只读 GitHub 与 MCP 回传 | 共用 github_mcp/evidence、ProjectGithubMcpCard、ProjectGithubEvidence，Mac 逐次核准。绑定库 Issue 与 PR 按编号匹配首页、提交按完整 SHA 匹配，分支可复制完整提交引用 | 328 · project-github-mcp-card、github_mcp 离线验证。宿主检查返回条数、重复标识与可用的归属地址，隐藏疑似凭据和内部消息。界面检查切换、撤权、迟到响应与未命中 | [官方字段定义](https://github.com/github/github-mcp-server/blob/abadc771cdadacb4de16dc59dd8faf748ee82ab6/pkg/github/minimal_types.go) 仅供协议对照。未实连。列表未命中不能判定不存在，关闭不能判定合并。评论、CI 与分支可达性仍需外部核对。任意 MCP 进程与凭据导入未开放 |
 | 03.2、03.8–9 目录和工作区权限、真实改写与命令 | project_folder、engineering，Mac 独立目录绑定，Windows 原路径保留 | 318 · 目录与拒绝路径离线验证，Agent 工程写入阻塞 | 逐项复核、撤权、真实项目验收需独立授权 |
 | 03.3 Git 状态、差异及工作树中断恢复 | Mac project_git、ProjectGitPanel，Windows 不使用 Mac 写路径 | 314 · project-git、project_git::，P1-03 独立增量通过 | 验证外部竞争与掉电。提交、推送不继承工作树许可 |
 | 03.4、04.3 Human 终端隔离与清理 | Mac human_terminal、darwin_pty 与独立账本。Windows 保留 Job Object | 318 · human-terminal、human_terminal::，无进程 PTY 离线验证 | Human PTY 启动关闭。进程组空不能证明全部后代已退出 |

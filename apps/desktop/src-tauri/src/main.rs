@@ -312,8 +312,8 @@ async fn github_mcp_call(
         {
             recheck().map_err(|e| e.code.to_owned())?;
             let message = format!(
-                "使用本机 GitHub CLI 登录，通过官方 GitHub MCP 只读端点读取 {}。\n本次操作为 {}，不会上传工作区文件。",
-                authorized.repository, authorized.tool,
+                "使用本机 GitHub CLI 登录，通过官方 GitHub MCP 只读端点读取 {}。\n本次操作为 {}。{}不会上传工作区文件。",
+                authorized.repository, authorized.tool, authorized.read_scope(),
             );
             let (send, receive) = std::sync::mpsc::sync_channel(1);
             window.run_on_main_thread(move || {
