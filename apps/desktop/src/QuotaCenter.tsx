@@ -17,6 +17,7 @@ import {
   type QuotaAgent, type QuotaHost, type QuotaView,
 } from './quotaModel'
 import { QuotaDetails } from './QuotaDetails'
+import { pageScrollProps, useScrollSurface } from './useOverflowFocus'
 import './quota.css'
 
 type Snapshot = CodexAccountSnapshot
@@ -36,7 +37,7 @@ export function QuotaButton({ agentId, modelId }: { agentId: QuotaAgent; modelId
   const hint = isCodex ? [codex.status, readAt ? formatClock(readAt * 1000) : null, codex.title, text]
     .filter(Boolean).join(' · ') : '查看额度来源与查询方式'
   return (
-    <button type="button" className="control-chip quota-shortcut" aria-haspopup="dialog"
+    <button tabIndex={0} type="button" className="control-chip quota-shortcut" aria-haspopup="dialog"
       data-attention={isCodex && (codex.allowed === false || ['failed', 'expired'].includes(codex.state))}
       title={name + ' · ' + hint} aria-label={'打开额度中心，' + name + '，' + hint}
       onClick={event => {
@@ -209,6 +210,9 @@ export function QuotaCenter({ children, light, ...nativeHost }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const open = !!agent
+  // The body of the dialog scrolls, and everything in it is a button, so the
+  // keyboard can only reach it when the body itself takes the focus.
+  const quotaScrolls = useScrollSurface(scroll, open)
   useLayoutEffect(() => {
     const node = dialog.current
     if (!open || !node) return
@@ -232,18 +236,18 @@ export function QuotaCenter({ children, light, ...nativeHost }: Props) {
           <header className="quota-header">
             <Gauge size={19} aria-hidden="true" />
             <h2 id="quota-center-title">额度中心</h2>
-            <button type="button" className="quota-action" aria-label="管理 Agent"
+            <button tabIndex={0} type="button" className="quota-action" aria-label="管理 Agent"
               onClick={() => window.dispatchEvent(new CustomEvent('libravion:open-agent-settings', { detail: selected }))}>
               <SlidersHorizontal size={14} aria-hidden="true" />管理 Agent
             </button>
-            <button type="button" className="quota-close" aria-label="关闭额度中心" onClick={() => setSelected(null)}>
+            <button tabIndex={0} type="button" className="quota-close" aria-label="关闭额度中心" onClick={() => setSelected(null)}>
               <X size={17} aria-hidden="true" />
             </button>
           </header>
-          <div className="quota-body" ref={scroll}>
+          <div className="quota-body" ref={scroll} role="region" {...pageScrollProps(quotaScrolls, '额度明细')}>
             <nav className="quota-agents" aria-label="选择额度来源">
               {sources.map((item, index) => (
-                <button type="button" key={item.id} data-agent={item.id}
+                <button tabIndex={0} type="button" key={item.id} data-agent={item.id}
                   aria-pressed={item.id === selected} aria-controls="quota-details"
                   aria-label={item.name} aria-describedby={'quota-source-' + item.id}
                   onKeyDown={event => {
@@ -275,7 +279,7 @@ export function QuotaCenter({ children, light, ...nativeHost }: Props) {
                 <h3>{agent.name}</h3>
                 <span className="quota-connection">{view.connection}</span>
                 {selected === 'codex' && (!blocked || host.codexBusy && view.receipt) && (
-                  <button type="button" className="quota-action quota-refresh" aria-label="刷新 Codex 额度"
+                  <button tabIndex={0} type="button" className="quota-action quota-refresh" aria-label="刷新 Codex 额度"
                     disabled={!!blocked || reading} title={blocked ?? '只读核对账户与额度'}
                     onClick={() => void refresh()}>
                     <RefreshCw size={14} aria-hidden="true" />{reading ? '刷新中…' : '刷新额度'}

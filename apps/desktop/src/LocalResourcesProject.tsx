@@ -76,7 +76,7 @@ export function ProjectChoice({ choices, item, label, removeOnly = false }: {
   if (!existing && removeOnly) return null
   const text = !existing ? '选入项目' : existing.revision === item.revision ? '移出项目' : '移除旧选择'
   const projectName = choices.project.name
-  return <button type="button" className="control-chip" disabled={choices.busy}
+  return <button tabIndex={0} type="button" className="control-chip" disabled={choices.busy}
     title={text + ' · ' + projectName}
     aria-label={text + ' ' + label} onClick={() => {
       if (!mounted.current) return
@@ -99,11 +99,11 @@ export function ProjectChoices({ choices, inventory, previews, preferences }: {
     <div className="local-project-header">
       {busy && <span role="status">{items ? '正在保存选择…' : '正在读取选择…'}</span>}
       {unknown && <p role="status">未能确认项目选择，请重新读取。如文件有变更，请重新扫描。
-        <button type="button" className="control-link" onClick={() => choices.refresh()}>重新读取</button>
+        <button tabIndex={0} type="button" className="control-link" onClick={() => choices.refresh()}>重新读取</button>
       </p>}
       {items && !busy && <span role="status">本项目已选 {items.length - stale} 项
         {!!stale && ' · ' + stale + ' 项已变更或无法核对'}</span>}
-      <button type="button" className="control-chip" aria-expanded={github}
+      <button tabIndex={0} type="button" className="control-chip" aria-expanded={github}
         onClick={() => setGithub(!github)}>GitHub 只读工具</button>
     </div>
     {items && items.length > 0 && <details className="local-selected-rows">

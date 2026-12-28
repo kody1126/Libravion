@@ -89,7 +89,7 @@ export function MacConnectionPrompt({ local, activation, reason }: {
   return (
     <div className="mac-connection-prompt">
       <p role="status">{message}</p>
-      <button type="button" className={activation.available && !activation.disabled ? 'primary' : 'control-link'}
+      <button tabIndex={0} type="button" className={activation.available && !activation.disabled ? 'primary' : 'control-link'}
         disabled={activation.pending}
         onClick={() => {
           window.dispatchEvent(new Event('libravion:open-agent-settings'))

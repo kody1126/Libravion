@@ -59,7 +59,7 @@ export function SessionOrganization({ target, archived, projects, onChange, onCl
       onCancel={event => { event.preventDefault(); if (!lock.current) onClose() }}>
       <header>
         <strong>{title}</strong>
-        <button type="button" className="icon" aria-label="关闭" disabled={pending} onClick={onClose}><X /></button>
+        <button tabIndex={0} type="button" className="icon" aria-label="关闭" disabled={pending} onClick={onClose}><X /></button>
       </header>
       {target === 'archive' ? <>
         <input type="search" aria-label="查找已归档会话" placeholder="标题、项目或 Agent"
@@ -75,7 +75,7 @@ export function SessionOrganization({ target, archived, projects, onChange, onCl
                 <small>{hit.project} · {hit.agent}</small>
                 {reason && <small>{reason}</small>}
               </div>
-              <button type="button" className="control-chip" onClick={() => change(row, 'restore')}
+              <button tabIndex={0} type="button" className="control-chip" onClick={() => change(row, 'restore')}
                 aria-label={'恢复并打开 ' + hit.title} disabled={pending || !onChange || !!reason}>
                 <RotateCcw size={14} /> 恢复并打开
               </button>
@@ -103,17 +103,17 @@ export function SessionOrganization({ target, archived, projects, onChange, onCl
           </label>
           {issue && <small role="alert">{issue}</small>}
           <footer>
-            <button type="button" className="control-chip" disabled={pending}
+            <button tabIndex={0} type="button" className="control-chip" disabled={pending}
               onClick={() => { setRename(null); setError(''); composing.current = false }}>取消</button>
-            <button type="button" className="primary"
+            <button tabIndex={0} type="button" className="primary"
               disabled={pending || !onChange || !!issue || rename.trim() === target.title}
               onClick={() => { if (!composing.current) void change(target, { rename }) }}>保存名称</button>
           </footer>
         </> : confirming ? <>
           <p>归档后会话将从侧栏隐藏。消息和项目归属都会保留，随时可在「已归档」中恢复。</p>
           <footer>
-            <button type="button" className="control-chip" disabled={pending} onClick={() => setConfirming(false)}>取消</button>
-            <button type="button" className="primary" disabled={pending || !onChange} onClick={() => change(target, 'archive')}>确认归档</button>
+            <button tabIndex={0} type="button" className="control-chip" disabled={pending} onClick={() => setConfirming(false)}>取消</button>
+            <button tabIndex={0} type="button" className="primary" disabled={pending || !onChange} onClick={() => change(target, 'archive')}>确认归档</button>
           </footer>
         </> : <>
           <label>移动到
@@ -125,15 +125,15 @@ export function SessionOrganization({ target, archived, projects, onChange, onCl
           <small>只更改会话归属。不会迁移文件、更改运行目录或授予权限。</small>
           <footer>
             {target.agentId === 'codex' && (
-              <button type="button" className="control-chip" disabled={pending || !onChange}
+              <button tabIndex={0} type="button" className="control-chip" disabled={pending || !onChange}
                 onClick={() => { setRename(target.title); setError('') }}>
                 <Pencil size={14} /> 重命名
               </button>
             )}
-            <button type="button" className="control-chip" disabled={pending || !onChange} onClick={() => setConfirming(true)}>
+            <button tabIndex={0} type="button" className="control-chip" disabled={pending || !onChange} onClick={() => setConfirming(true)}>
               <Archive size={14} /> 归档
             </button>
-            <button type="button" className="primary" disabled={pending || !onChange || project === target.projectId}
+            <button tabIndex={0} type="button" className="primary" disabled={pending || !onChange || project === target.projectId}
               onClick={() => change(target, 'move')}>移动</button>
           </footer>
         </>}

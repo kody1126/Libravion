@@ -57,6 +57,14 @@ export type QuickStatus = {
   modelCount: number
 }
 
+// The dock chip carries the same four fields as the panel it opens, and the
+// names of the fields travel with them: a reader of the chip alone has to
+// know what "未读取" is about.
+export function agentStatusDetail(status: QuickStatus): string {
+  const account = status.accountLabel === '已登录' ? '上次核对时已登录' : status.accountLabel
+  return `连接${status.connectionLabel}，账号${account}，额度${status.quotaLabel}，${status.tasks.label}`
+}
+
 export type QuickStatusInput = {
   accountHost?: Pick<AccountHost, 'codexRuntime' | 'codexDiscovered' | 'noProviderMode'> & {
     macConnection?: 'available' | 'connecting' | 'restricted' | 'missing' | 'unverified' | 'rejected' | 'enabled' | undefined

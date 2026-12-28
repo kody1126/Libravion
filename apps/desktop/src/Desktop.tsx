@@ -1,6 +1,6 @@
 import { streamingContextUsage } from './providers/contextUsage'
 import { invoke } from '@tauri-apps/api/core'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Check, Pencil, Plus, Trash2 } from 'lucide-react'
 import { ActivityPanel } from './ActivityPanel'
 import { useAutomaticConnection, useProviderAccess } from './providers/useProviderAccess'
@@ -77,6 +77,7 @@ import {
   type RuntimeActivityState,
   type RuntimeEvent,
 } from './runtime'
+import { PROCESS_UNKNOWN_LABEL } from './userCopy'
 import { Dialog } from './parts'
 import { createRequestGate } from './requestGate'
 import { runContextBoundContinuityWrite, type ContinuityWriteOutcome } from './continuityWrite'
@@ -118,18 +119,26 @@ import {
   type HostAgentId,
 } from './agentCapability'
 import {
-  codexSessionsToUnified,
-  codexTurnsToMessages,
   dshSessionMessages,
-  previewSessionsToUnified,
   previewStreamMatches,
   previewStreamTargetsSession,
   previewTurnRequiresAttention,
   verifiedNewCodexSession,
   verifiedNewPreviewSession,
-  groupUnifiedSessions,
   type UnifiedSession,
 } from './unifiedSession'
+import {
+  NO_CODEX_SESSIONS,
+  NO_CODEX_TURNS,
+  useDerivedSessions,
+  type CodexIssue,
+} from './sessionDerivation'
+import {
+  NO_MESSAGES,
+  NO_TURNS,
+  codexConversationMessages,
+  useStableMessages,
+} from './messageDerivation'
 import type { PendingDecision } from './GlobalActivityDrawer'
 import { lastPermissionDenied, matchesPreviewTurn, previewNotSentUserCopy, type PreviewAgent, type PreviewSession } from './nativePreviewModel'
 import {
@@ -184,8 +193,6 @@ import './alpha2.css'
 // A fresh object for each edit distinguishes retyped text from the submitted revision.
 type Draft = { text: string; request?: string }
 const handoffStopped = '交接未通过复核，消息未发送。草稿只保留原始问题。如需交接，请回到项目重新选择记录并预览。'
-
-type CodexIssue = { kind: 'send' | 'cancel' | 'preflight'; request: string | null; detail?: string }
 
 // Only an explicit native pre-reservation refusal can prove non-delivery.
 function notSentNotice(error: unknown): string | null {
@@ -1174,7 +1181,7 @@ export function Desktop() {
       if (event.kind === 'process.unknown') {
         sawUnknownStopOrProcess = true
         clearConnection(true)
-        setError('子进程退出待确认，已禁止发起新连接')
+        setError(PROCESS_UNKNOWN_LABEL)
         return
       }
       if (changed || lifecycle || owner?.settled) return
@@ -1308,49 +1315,31 @@ export function Desktop() {
   }
   const manifests = orderedManifests([codexManifest, ...previews])
 
+  // The project labels reach the sidebar rows. A fresh array every render
+  // would rebuild the whole tree, so they follow the workspace snapshot.
+  const projectLabels = useMemo(
+    () => data?.projects.map(item => ({ id: item.id, name: item.name })) ?? [],
+    [data?.projects],
+  )
+
   // ---- Cross-vendor unified session list ---------------------------------
-  const unifiedCodex = codexSessionsToUnified({
-    sessions: data?.sessionDirectory ?? data?.sessions ?? [],
-    turns: data?.turns ?? [],
+  // The shell keeps a one-second clock, so it re-renders every second. The
+  // session lists only change when their evidence changes, so they are
+  // derived once per change instead of once per second.
+  const { allSessions, unifiedSessions, archivedSessions, sessionGroups } = useDerivedSessions({
+    codexSessions: data?.sessionDirectory ?? data?.sessions ?? NO_CODEX_SESSIONS,
+    codexTurns: data?.turns ?? NO_CODEX_TURNS,
     selectedSessionId: session?.id ?? null,
     activityState,
-    busy: busy === '等待 Codex 回复',
+    codexBusy: busy === '等待 Codex 回复',
     submittingSessionId: streamingSessionId,
     projectId: data?.project ?? null,
+    previewSnapshot: preview.snapshot,
+    previewStream: preview.stream,
+    previewTimings: preview.timings,
+    activityOrigin: codexActivityOrigin,
+    codexIssues,
   })
-  const unifiedHost = previewSessionsToUnified(
-    preview.snapshot,
-    preview.stream,
-    preview.timings,
-  )
-  // Older workspace snapshots only list the currently selected project.
-  // Keep the last locally launched Codex turn visible by its captured origin,
-  // using the same runtime events and exact cancellation binding as the sidebar.
-  const backgroundCodex = codexActivityOrigin &&
-    !unifiedCodex.some(item => item.sourceId === String(codexActivityOrigin.id))
-    ? codexSessionsToUnified({
-        sessions: [codexActivityOrigin],
-        turns: [],
-        selectedSessionId: null,
-        activityState,
-        busy: false,
-        submittingSessionId: streamingSessionId,
-        projectId: codexActivityOrigin.projectId,
-      }).filter(item => item.activity !== undefined || codexIssues[Number(item.sourceId)]?.kind === 'send')
-    : []
-  // An invoke error with neither a matching native event nor a journal row
-  // is not proof of non-delivery. Suppress older success and stop controls
-  // until the owning session can be re-read. Do not manufacture a task ID.
-  const codexSessions = [...unifiedCodex, ...backgroundCodex].map((item): UnifiedSession => {
-    const problem = codexIssues[Number(item.sourceId)]
-    if (problem?.kind === 'preflight' && problem.request && item.status !== 'needs_human') {
-      return { ...item, activity: { stage: 'notSent', requestId: problem.request, startedAt: null, finishedAt: null } }
-    }
-    if (problem?.kind !== 'send' || item.activity?.requestId === problem.request) return item
-    return { ...item, status: 'needs_human',
-      activity: { stage: 'unknown', requestId: null, startedAt: null, finishedAt: null } }
-  })
-  const allSessions = [...codexSessions, ...unifiedHost]
   const offline = noProviderMode || agentAuth?.noProviderMode || preview.snapshot?.noProviderMode
   const modeHint = offline ? '离线模式下可查看记录和编辑草稿。'
     : noProviderMode === null ? '尚未确认本机连接权限，暂时无法发送。' : ''
@@ -1368,9 +1357,6 @@ export function Desktop() {
     if (state?.authState === 'needsLogin') return '请先在「Agent 与账户」中核对登录。'
     return state?.blocked === false && !state.connecting ? '' : '暂时无法开始新会话，请检查连接。'
   }
-  const unifiedSessions = allSessions.filter(item => !item.lifecycle?.archived)
-  const archivedSessions = allSessions.filter(item => item.lifecycle?.archived)
-  const sessionGroups = groupUnifiedSessions(unifiedSessions)
   const activeSessionKey = activePreviewSession
     ? activePreviewSession.agent + ':' + activePreviewSession.id
     : !activePreview && session
@@ -1484,6 +1470,13 @@ export function Desktop() {
 
   const inFlight = submittedMessage && submittedMessage.session === session?.id &&
     !data?.turns.some(turn => turn.requestId === submittedMessage.request) ? submittedMessage : null
+  // The conversation list only changes when its own content changes. Stable
+  // message objects are what let the memoized message row skip the re-render
+  // on every clock tick.
+  const codexMessages = useStableMessages(() =>
+    codexConversationMessages(data?.turns ?? NO_TURNS, inFlight))
+  const previewMessages = useStableMessages(() =>
+    activePreviewSession ? dshSessionMessages(activePreviewSession) : NO_MESSAGES)
   const codexView: CodexSessionViewModel | null =
     activePreview || !session || !workspaceReady
       ? null
@@ -1492,17 +1485,7 @@ export function Desktop() {
           draft: inFlight && drafts[session.id] === inFlight.revision ? '' : draft,
           canCheck: !modeHint && !busy && !!unresolvedTurn?.requestId,
           canReconnect: !modeHint && !busy && !stopBlocked && chatAdmitted && adapter?.blocked === false,
-          messages: [...codexTurnsToMessages(
-            (data?.turns ?? []).map(turn => ({
-              id: turn.id,
-              prompt: turn.prompt,
-              reply: turn.reply,
-              state: turn.state,
-            })),
-          ), ...(inFlight ? [{
-            id: 'codex-pending-' + inFlight.request, role: 'user' as const,
-            text: inFlight.prompt, state: 'normal' as const,
-          }] : [])],
+          messages: codexMessages,
           modelId: model,
           thinking: effort,
           canSend:
@@ -1545,7 +1528,7 @@ export function Desktop() {
           ? preview.stream!.request : null,
         title: activePreviewSession.title,
         draft: previewDraft,
-        messages: dshSessionMessages(activePreviewSession),
+        messages: previewMessages,
         contextUsage: streamingContextUsage(activePreviewSession, preview.stream),
         modelId: unboundProduct ? '' :
           previewManifest.models.find(item => item.id === activePreviewSession.model)?.id ??
@@ -1656,6 +1639,18 @@ export function Desktop() {
     else if (isPreviewHostAgent(current.agentId)) void select(current.projectId, null, { agent: hostAgentOf(current.agentId), id: current.sourceId })
     else setNavigationError('这段会话没有可用的本机连接。')
   }
+
+  // The sidebar rows are memoized, so the opener they receive must keep its
+  // identity. It always calls the current implementation. The ref is written
+  // after the commit, so a discarded render can never leave it pointing at
+  // state that was never committed.
+  const selectUnifiedSessionRef = useRef(selectUnifiedSession)
+  useLayoutEffect(() => {
+    selectUnifiedSessionRef.current = selectUnifiedSession
+  })
+  const openUnifiedSession = useCallback(
+    (item: UnifiedSession) => selectUnifiedSessionRef.current(item), [],
+  )
 
   async function sendToCodex(
     target: Item & { projectId: number | null },
@@ -2513,7 +2508,7 @@ export function Desktop() {
               {' · '}{archivedSessions.filter(item => item.projectId === project.id).length} 条已归档
             </small>}
           </div>
-          <button
+          <button tabIndex={0}
             aria-label="重命名项目"
             className="icon"
             disabled={!!busy}
@@ -2543,7 +2538,7 @@ export function Desktop() {
             <strong>项目资源 · {data.resources.length}</strong>
             <small>可保存文本或链接，不会自动发送给模型</small>
           </div>
-          <button
+          <button tabIndex={0}
             aria-label="添加资源"
             className="icon"
             disabled={!!busy}
@@ -2556,7 +2551,7 @@ export function Desktop() {
           <details key={item.id}>
             <summary>{item.name}</summary>
             <div>{item.text}</div>
-            <button
+            <button tabIndex={0}
               className="outline"
               disabled={!!busy}
               onClick={() => {
@@ -2722,8 +2717,8 @@ export function Desktop() {
         destination={destination}
         switching={switching}
         navigationError={workspaceError}
-        onSelectSession={selectUnifiedSession}
-        projects={data.projects.map(item => ({ id: item.id, name: item.name }))}
+        onSelectSession={openUnifiedSession}
+        projects={projectLabels}
         activeProjectId={data.project}
         onSelectProject={projectId => void select(projectId)}
         onNewConversation={() => {
@@ -2950,7 +2945,7 @@ export function Desktop() {
               </>
             )}
             {error && <div role="alert">{error}</div>}
-            <button
+            <button tabIndex={0}
               className="primary"
               disabled={
                 !!busy ||

@@ -1,0 +1,268 @@
+// A small, safe Markdown reader for the conversation surface.
+//
+// The renderer only ever produces React elements, never HTML, so a provider
+// answer cannot inject markup. Links are limited to http and https. The
+// parser is streaming safe: an answer that is still arriving is parsed with
+// the same rules, and an unterminated fence becomes a code block.
+//
+// No dependency is added: the product ships no Markdown library today and
+// this keeps the supply chain and the bundle small.
+
+export type Inline =
+  | { kind: 'text'; value: string }
+  | { kind: 'code'; value: string }
+  | { kind: 'strong'; children: Inline[] }
+  | { kind: 'em'; children: Inline[] }
+  | { kind: 'strike'; children: Inline[] }
+  | { kind: 'link'; href: string; children: Inline[] }
+
+export type ListItem = { checked: boolean | null; children: Inline[] }
+
+export type Block =
+  | { kind: 'paragraph'; children: Inline[] }
+  | { kind: 'heading'; level: number; children: Inline[] }
+  | { kind: 'code'; lang: string; value: string }
+  | { kind: 'list'; ordered: boolean; items: ListItem[] }
+  | { kind: 'quote'; blocks: Block[] }
+  | { kind: 'table'; header: Inline[][]; rows: Inline[][][]; align: ('left' | 'center' | 'right')[] }
+  | { kind: 'rule' }
+
+const SAFE_LINK = /^https?:\/\//i
+
+function isSafeHref(href: string): boolean {
+  return SAFE_LINK.test(href.trim())
+}
+
+// --------------------------------------------------------------- inline
+
+function pushText(items: Inline[], value: string) {
+  if (!value) return
+  const last = items.at(-1)
+  if (last && last.kind === 'text') last.value += value
+  else items.push({ kind: 'text', value })
+}
+
+function findClose(text: string, marker: string, from: number): number {
+  const index = text.indexOf(marker, from)
+  return index
+}
+
+export function parseInline(text: string): Inline[] {
+  const items: Inline[] = []
+  let buffer = ''
+  let index = 0
+  const flush = () => {
+    pushText(items, buffer)
+    buffer = ''
+  }
+  while (index < text.length) {
+    const char = text[index]!
+    if (char === '\\' && index + 1 < text.length) {
+      buffer += text[index + 1]
+      index += 2
+      continue
+    }
+    if (char === '`') {
+      const close = findClose(text, '`', index + 1)
+      if (close > index) {
+        flush()
+        items.push({ kind: 'code', value: text.slice(index + 1, close) })
+        index = close + 1
+        continue
+      }
+    }
+    if (char === '[') {
+      const labelEnd = text.indexOf(']', index + 1)
+      if (labelEnd > index && text[labelEnd + 1] === '(') {
+        const hrefEnd = text.indexOf(')', labelEnd + 2)
+        if (hrefEnd > labelEnd) {
+          const label = text.slice(index + 1, labelEnd)
+          const href = text.slice(labelEnd + 2, hrefEnd).trim().split(/\s+/)[0] ?? ''
+          if (isSafeHref(href)) {
+            flush()
+            items.push({ kind: 'link', href: href.trim(), children: parseInline(label) })
+            index = hrefEnd + 1
+            continue
+          }
+        }
+      }
+    }
+    if (text.startsWith('**', index) || text.startsWith('__', index)) {
+      const marker = text.slice(index, index + 2)
+      const close = findClose(text, marker, index + 2)
+      if (close > index) {
+        flush()
+        items.push({ kind: 'strong', children: parseInline(text.slice(index + 2, close)) })
+        index = close + 2
+        continue
+      }
+    }
+    if (text.startsWith('~~', index)) {
+      const close = findClose(text, '~~', index + 2)
+      if (close > index) {
+        flush()
+        items.push({ kind: 'strike', children: parseInline(text.slice(index + 2, close)) })
+        index = close + 2
+        continue
+      }
+    }
+    if (char === '*' || char === '_') {
+      const next = text[index + 1]
+      const previous = index > 0 ? (text[index - 1] ?? '') : ''
+      // An underscore inside a word stays part of the word.
+      const insideWord = char === '_' && /[A-Za-z0-9]/.test(previous)
+      if (!insideWord && next && next !== ' ') {
+        const close = findClose(text, char, index + 1)
+        const beforeClose = close > index ? text[close - 1] : ''
+        if (close > index && beforeClose && beforeClose !== ' ') {
+          flush()
+          items.push({ kind: 'em', children: parseInline(text.slice(index + 1, close)) })
+          index = close + 1
+          continue
+        }
+      }
+    }
+    buffer += char
+    index += 1
+  }
+  flush()
+  return items
+}
+
+// ---------------------------------------------------------------- blocks
+
+const FENCE = /^\s*(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/
+const HEADING = /^\s*(#{1,6})\s+(.*?)\s*#*\s*$/
+const RULE = /^\s*([-*_])\s*(?:\1\s*){2,}$/
+const QUOTE = /^\s*>\s?(.*)$/
+const LIST_ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/
+const TASK_ITEM = /^(\s*)([-*+]|\d+[.)])\s+\[([ xX])\]\s*(.*)$/
+const TABLE_SEPARATOR = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
+
+function splitRow(line: string): string[] {
+  return line.replace(/^\s*\|/, '').replace(/\|\s*$/, '').split('|').map(cell => cell.trim())
+}
+
+function isTableRow(line: string): boolean {
+  return line.includes('|') && splitRow(line).length > 1
+}
+
+function alignOf(cell: string): 'left' | 'center' | 'right' {
+  const value = cell.trim()
+  const left = value.startsWith(':')
+  const right = value.endsWith(':')
+  if (left && right) return 'center'
+  if (right) return 'right'
+  return 'left'
+}
+
+export function parseMarkdown(source: string): Block[] {
+  const lines = source.replace(/\r\n?/g, '\n').split('\n')
+  const blocks: Block[] = []
+  let index = 0
+  while (index < lines.length) {
+    const line = lines[index]!
+    if (!line.trim()) {
+      index += 1
+      continue
+    }
+    const fence = line.match(FENCE)
+    if (fence) {
+      const marker = fence[1]!
+      const lang = (fence[2] ?? '').toLowerCase()
+      const body: string[] = []
+      index += 1
+      while (index < lines.length) {
+        const current = lines[index]!
+        const closing = current.match(FENCE)
+        if (closing && closing[1]![0] === marker[0] && closing[1]!.length >= marker.length && !closing[2]) {
+          index += 1
+          break
+        }
+        body.push(current)
+        index += 1
+      }
+      blocks.push({ kind: 'code', lang, value: body.join('\n') })
+      continue
+    }
+    const heading = line.match(HEADING)
+    if (heading) {
+      blocks.push({ kind: 'heading', level: heading[1]!.length, children: parseInline(heading[2]!) })
+      index += 1
+      continue
+    }
+    if (RULE.test(line)) {
+      blocks.push({ kind: 'rule' })
+      index += 1
+      continue
+    }
+    const quote = line.match(QUOTE)
+    if (quote) {
+      const body: string[] = []
+      while (index < lines.length) {
+        const current = lines[index]!.match(QUOTE)
+        if (!current) break
+        body.push(current[1]!)
+        index += 1
+      }
+      blocks.push({ kind: 'quote', blocks: parseMarkdown(body.join('\n')) })
+      continue
+    }
+    if (isTableRow(line) && index + 1 < lines.length && TABLE_SEPARATOR.test(lines[index + 1]!)) {
+      const header = splitRow(line).map(cell => parseInline(cell))
+      const align = splitRow(lines[index + 1]!).map(alignOf)
+      index += 2
+      const rows: Inline[][][] = []
+      while (index < lines.length && isTableRow(lines[index]!)) {
+        rows.push(splitRow(lines[index]!).map(cell => parseInline(cell)))
+        index += 1
+      }
+      blocks.push({ kind: 'table', header, rows, align })
+      continue
+    }
+    const listMatch = line.match(LIST_ITEM)
+    if (listMatch) {
+      const ordered = /\d/.test(listMatch[2]!)
+      const items: ListItem[] = []
+      while (index < lines.length) {
+        const current = lines[index]!
+        const task = current.match(TASK_ITEM)
+        const plain = current.match(LIST_ITEM)
+        if (!plain) break
+        const taskChecked = task ? task[3]!.toLowerCase() === 'x' : null
+        const content = task ? task[4]! : plain[3]!
+        const parts = [content]
+        index += 1
+        // A continuation line belongs to the item above it.
+        while (index < lines.length) {
+          const next = lines[index]!
+          if (!next.trim() || LIST_ITEM.test(next) || TASK_ITEM.test(next)) break
+          parts.push(next.trim())
+          index += 1
+        }
+        items.push({ checked: taskChecked, children: parseInline(parts.join('\n')) })
+      }
+      blocks.push({ kind: 'list', ordered, items })
+      continue
+    }
+    const paragraph: string[] = []
+    while (index < lines.length && lines[index]!.trim()) {
+      const current = lines[index]!
+      if (HEADING.test(current) || FENCE.test(current) || RULE.test(current) || LIST_ITEM.test(current) || QUOTE.test(current)) break
+      paragraph.push(current)
+      index += 1
+    }
+    if (paragraph.length) blocks.push({ kind: 'paragraph', children: parseInline(paragraph.join('\n')) })
+    else index += 1
+  }
+  return blocks
+}
+
+// The plain text of a parsed answer, used for the copy action and for the
+// accessible summary of a code block.
+export function inlineText(items: Inline[]): string {
+  return items.map(item => {
+    if (item.kind === 'text' || item.kind === 'code') return item.value
+    return inlineText(item.children)
+  }).join('')
+}

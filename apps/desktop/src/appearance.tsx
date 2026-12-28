@@ -85,7 +85,7 @@ export function useAppearance() {
 export function AppearanceControl({ mode, onChange }: { mode: Appearance; onChange: (next: Appearance) => void }) {
   return <div role="group" aria-label="外观主题" className="appearance-options">
     {appearanceOptions.map(({ id, label, Icon }) =>
-      <button type="button" aria-pressed={mode === id} key={id} onClick={() => onChange(id)}>
+      <button tabIndex={0} type="button" aria-pressed={mode === id} key={id} onClick={() => onChange(id)}>
         <Icon size={16} aria-hidden="true" />{label}
       </button>)}
   </div>

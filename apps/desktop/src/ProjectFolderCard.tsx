@@ -182,15 +182,15 @@ function ProjectFolderSelection({ projectId }: { projectId: number }) {
             <small>检测到 Git 标记 · {binding.git.local.markers.join('、')}</small>}
         </div>
         <div className="alpha2-activity-actions">
-          {(binding || (!known && error)) && <button type="button" className="control-chip"
+          {(binding || (!known && error)) && <button tabIndex={0} type="button" className="control-chip"
             disabled={operation !== null || gitBusy} onClick={() => { if (alive.current && !busy.current && !gitBusy) readBinding() }}>
             刷新目录信息
           </button>}
-          <button type="button" className="control-chip" disabled={operation !== null || gitBusy} onClick={() => void change('pick')}>
+          <button tabIndex={0} type="button" className="control-chip" disabled={operation !== null || gitBusy} onClick={() => void change('pick')}>
             {operation === 'pick' ? '正在选择…' : binding ? '更换文件夹' : '选择文件夹'}
           </button>
           {binding && (
-            <button type="button" className="control-chip" disabled={operation !== null || gitBusy} onClick={() => void change('unbind')}>
+            <button tabIndex={0} type="button" className="control-chip" disabled={operation !== null || gitBusy} onClick={() => void change('unbind')}>
               {operation === 'unbind' ? '正在解除…' : '解除绑定'}
             </button>
           )}

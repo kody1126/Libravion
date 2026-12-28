@@ -283,7 +283,7 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics', macHost = false
           </div>
         </div>
         <div className="software-update-actions">
-          <button
+          <button tabIndex={0}
             type="button"
             className="control-chip"
             disabled={!status || updating || !signedReady}
@@ -339,7 +339,7 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics', macHost = false
               {available.notes || '该版本没有附加更新日志。'}
             </div>
             <div className="software-update-install-row">
-              <button
+              <button tabIndex={0}
                 type="button"
                 className="control-chip primary"
                 disabled={installBlocked}
@@ -409,7 +409,7 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics', macHost = false
           </div>
           <div className="software-update-channels" role="group" aria-label="更新通道">
             {(['stable', 'preview'] as const).map(channel => (
-              <button
+              <button tabIndex={0}
                 key={channel}
                 type="button"
                 className={'control-chip' + (status?.channel === channel ? ' is-active' : '')}
@@ -432,10 +432,10 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics', macHost = false
       )}
 
       <div className="software-update-actions">
-        {macHost ? <button type="button" className="control-chip" disabled={updating}
+        {macHost ? <button tabIndex={0} type="button" className="control-chip" disabled={updating}
           onClick={() => window.dispatchEvent(new Event('libravion:open-updates'))}>
           前往软件更新
-        </button> : <button
+        </button> : <button tabIndex={0}
           type="button"
           className="control-chip"
           disabled={!status || updating || !signedReady}
@@ -477,7 +477,7 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics', macHost = false
             {check.update.notes || '该版本没有附加更新日志。'}
           </div>
           <div className="software-update-install-row">
-            <button
+            <button tabIndex={0}
               type="button"
               className="control-chip primary"
               disabled={installBlocked}
@@ -514,7 +514,7 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics', macHost = false
             </small>
           </div>
           {!confirmRollback ? (
-            <button
+            <button tabIndex={0}
               type="button"
               className="control-chip"
               disabled={updating || activeTasks.length > 0 || !signedReady}
@@ -526,7 +526,7 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics', macHost = false
           ) : (
             <div className="software-update-confirm" role="group" aria-label="确认回滚">
               <span>确认回滚到 v{status.rollback.targetVersion}？</span>
-              <button
+              <button tabIndex={0}
                 type="button"
                 className="control-chip primary"
                 disabled={updating}
@@ -534,7 +534,7 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics', macHost = false
               >
                 确认回滚
               </button>
-              <button
+              <button tabIndex={0}
                 type="button"
                 className="control-chip"
                 disabled={updating}
@@ -624,9 +624,9 @@ export function UpdateAvailabilityNotice({ api }: { api: SoftwareUpdateApi }) {
         {message && <span>{message}</span>}
       </div>
       <div className="software-update-startup-actions">
-        <button type="button" className="control-chip primary" disabled={busy}
+        <button tabIndex={0} type="button" className="control-chip primary" disabled={busy}
           onClick={() => void install()}>{busy ? '正在更新…' : '更新并重启'}</button>
-        <button type="button" className="control-chip" disabled={busy}
+        <button tabIndex={0} type="button" className="control-chip" disabled={busy}
           onClick={() => setOffer(null)}>稍后</button>
       </div>
     </aside>

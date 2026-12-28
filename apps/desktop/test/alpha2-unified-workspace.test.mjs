@@ -456,7 +456,7 @@ test('a failed send keeps the text and reports the blocked reason', async () => 
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)) })
   const current = r.root.findAllByType('textarea')[0]
   assert.equal(current.props.value, '保留这条输入')
-  assert.match(textOf(r.root), /开始新的对话/)
+  assert.match(textOf(r.root), /你的下一个创造，从这里开始/)
   assert.match(textOf(r.root), /所选模型未能应用，已停止发送。/)
   await act(async () => { r.unmount() })
 })
@@ -1105,12 +1105,18 @@ test('the window bottom dock has a left profile entry and graphic shortcuts for 
 })
 
 test('the profile disclosure reports local mode, closes on Escape, and opens existing settings', async () => {
-  let keydown
+  // Every window listener receives the key, exactly like the browser does.
+  // A single slot would only ever see the listener that was registered last.
+  const keydowns = []
   let restoredFocus = 0
   const oldAdd = globalThis.addEventListener
   const oldRemove = globalThis.removeEventListener
-  globalThis.addEventListener = (name, fn) => { if (name === 'keydown') keydown = fn }
-  globalThis.removeEventListener = (name, fn) => { if (name === 'keydown' && keydown === fn) keydown = undefined }
+  globalThis.addEventListener = (name, fn) => { if (name === 'keydown') keydowns.push(fn) }
+  globalThis.removeEventListener = (name, fn) => {
+    if (name !== 'keydown') return
+    const index = keydowns.indexOf(fn)
+    if (index >= 0) keydowns.splice(index, 1)
+  }
   let r
   try {
     await act(async () => {
@@ -1150,7 +1156,11 @@ test('the profile disclosure reports local mode, closes on Escape, and opens exi
     r = await mount(baseProps())
     assert.ok(!r.root.findAllByType('h2').some(h => textOf(h) === '通用设置'))
     let prevented = false
-    await act(async () => keydown({ key: ',', ctrlKey: true, preventDefault() { prevented = true } }))
+    const shortcut = { key: ',', ctrlKey: true, defaultPrevented: false, preventDefault() {
+      prevented = true
+      shortcut.defaultPrevented = true
+    } }
+    await act(async () => { keydowns.slice().forEach(listener => listener(shortcut)) })
     assert.ok(prevented)
     assert.ok(r.root.findAllByType('h2').some(h => textOf(h) === '通用设置'))
   } finally {
@@ -1289,5 +1299,111 @@ test('integrated Codex editor admits file preview while idle, then locks it duri
   } finally {
     await act(async () => { receipt.resolve(true); await receipt.promise })
     await act(async () => r.unmount())
+  }
+})
+
+test('the bottom dock keeps its window listeners because its settings entry keeps its identity', async () => {
+  const r = await mount(baseProps())
+  try {
+    const dockProps = () => r.root.findAll(node => node.type && node.type.name === 'AgentBottomDock')[0].props
+    const first = dockProps().onSettings
+    assert.equal(typeof first, 'function')
+    await act(async () => { r.update(React.createElement(Alpha2App, baseProps())) })
+    assert.equal(dockProps().onSettings, first,
+      'a new function on every render took the dock window listeners down and set them up again')
+  } finally {
+    await act(async () => { r.unmount() })
+  }
+})
+
+test('the inbox overlay keeps the keyboard inside itself', async () => {
+  const r = await mount(baseProps())
+  try {
+    const nav = label => r.root.findAllByType('button').find(n => textOf(n).includes(label))
+    await act(async () => nav('收件箱').props.onClick())
+    const overlay = r.root.findAll(n => n.type === 'div' && n.props.className === 'alpha2-overlay')[0]
+    assert.ok(overlay, 'the inbox is one viewport overlay')
+    assert.equal(overlay.props.role, 'dialog')
+    assert.equal(overlay.props['aria-modal'], 'true')
+    assert.equal(overlay.props.tabIndex, -1)
+    const focused = []
+    const controls = ['first', 'last'].map(name => ({
+      name,
+      focus() { focused.push(name) },
+      hasAttribute() { return false },
+      getAttribute() { return null },
+      getClientRects() { return [{}] },
+    }))
+    const container = { focus() { focused.push('overlay') }, querySelectorAll() { return controls } }
+    let prevented = 0
+    await act(async () => overlay.props.onKeyDown({
+      key: 'Tab', shiftKey: false, preventDefault() { prevented += 1 }, stopPropagation() {},
+      currentTarget: container,
+    }))
+    assert.equal(prevented, 1, 'Tab must not leave a modal overlay')
+    assert.deepEqual(focused, ['first'], 'the focus stays on a control of the overlay')
+  } finally {
+    await act(async () => { r.unmount() })
+  }
+})
+
+test('a session that is still opening says so in a live region', async () => {
+  const r = await mount(baseProps({ activeSessionKey: dshSession.key }))
+  try {
+    await openSession(r, 1)
+    const placeholder = r.root.findAll(n => n.type === 'p' && n.props.className === 'alpha2-session-placeholder')[0]
+    assert.ok(placeholder, 'the opening placeholder is shown')
+    assert.equal(placeholder.props.role, 'status')
+  } finally {
+    await act(async () => { r.unmount() })
+  }
+})
+
+test('the reply lifecycle is announced without reading the whole answer', async () => {
+  const props = baseProps({ activeSessionKey: dshSession.key })
+  props.previewView = {
+    agentId: 'deepseek-harness', id: 'dsh-s1', stopToken: null, title: 'DeepSeek 会话',
+    draft: '', messages: [], modelId: 'r1', thinking: 'high', canSend: true, sendHint: '',
+    streamingText: '正在写的第一段', streaming: true, cancelPending: false,
+    unknownOutcome: null, lockedNotice: '', connected: true, needsResume: false, needsReconcile: false,
+    manifest: buildDshManifest({ state: dshState(), catalog: dshCatalog, installedVersion: '0.3.0-rc.4' }),
+  }
+  const r = await mount(props)
+  try {
+    await openSession(r, 1)
+    const live = () => r.root.findAll(n => n.type === 'p' && n.props['aria-live'] === 'polite')[0]
+    assert.ok(live(), 'the session announces the turn')
+    assert.equal(textOf(live()), '正在回复…')
+    assert.doesNotMatch(textOf(live()), /正在写的第一段/, 'the answer itself is not read out')
+    await act(async () => {
+      r.update(React.createElement(Alpha2App, {
+        ...props,
+        previewView: { ...props.previewView, streaming: false, streamingText: null },
+      }))
+    })
+    assert.equal(textOf(live()), '已收到回复')
+  } finally {
+    await act(async () => { r.unmount() })
+  }
+})
+
+test('the session status actions are one labelled group, not a send control', async () => {
+  const props = baseProps({ activeSessionKey: dshSession.key })
+  props.previewView = {
+    agentId: 'deepseek-harness', id: 'dsh-s1', stopToken: null, title: 'DeepSeek 会话',
+    draft: '', messages: [], modelId: 'r1', thinking: 'high', canSend: false, sendHint: '',
+    streamingText: null, streaming: false, cancelPending: false, unknownOutcome: null,
+    lockedNotice: '', connected: false, needsResume: true, needsReconcile: false,
+    manifest: buildDshManifest({ state: dshState({ connected: false }), catalog: dshCatalog, installedVersion: '0.3.0-rc.4' }),
+  }
+  const r = await mount(props)
+  try {
+    await openSession(r, 1)
+    const group = r.root.findAll(n => n.props.className === 'alpha2-session-actions')[0]
+    assert.ok(group, 'the recovery actions are rendered')
+    assert.equal(group.props.role, 'group')
+    assert.equal(group.props['aria-label'], '会话状态操作')
+  } finally {
+    await act(async () => { r.unmount() })
   }
 })

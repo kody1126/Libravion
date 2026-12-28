@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react'
 import { ChevronDown, ChevronRight, Ellipsis, Folder, MessageSquare, Plus } from 'lucide-react'
 import { AGENT_BADGE_CODES, AGENT_DISPLAY_NAMES } from './agentCapability'
 import { sessionBranches } from './projectSessionTreeModel'
@@ -18,6 +18,42 @@ type Props = {
 }
 
 const dot = { running: 'is-running', needs_human: 'is-warning', idle: 'is-idle', error: 'is-danger' }
+
+type LeafProps = {
+  session: UnifiedSession
+  label: string
+  isActive: boolean
+  available: boolean
+  selectedRef: RefObject<HTMLButtonElement | null>
+  onSelect: (session: UnifiedSession) => void
+  onManage: (session: UnifiedSession) => void
+}
+
+// The shell keeps a one-second clock, so the whole tree is reconciled every
+// second. A session row only depends on its own record, so a memoized row
+// keeps a long list out of the clock's path.
+const SessionLeaf = memo(function SessionLeaf({
+  session, label, isActive, available, selectedRef, onSelect, onManage,
+}: LeafProps) {
+  return (
+    <div className="session-leaf">
+      <button tabIndex={0} type="button" ref={isActive ? selectedRef : undefined}
+        className={'alpha2-session-row' + (isActive ? ' is-active' : '')}
+        aria-current={isActive} disabled={!available}
+        onClick={() => onSelect(session)} title={label}>
+        <span className={'agent-badge agent-badge-sm agent-badge-' + session.agentId} aria-hidden="true">
+          {AGENT_BADGE_CODES[session.agentId]}
+        </span>
+        <span className="sr-only">{AGENT_DISPLAY_NAMES[session.agentId]} </span>
+        <bdi className="alpha2-session-title">{label}</bdi>
+        <span className={'status-dot ' + dot[session.status]} aria-hidden="true" title={SESSION_STATUS_LABELS[session.status]} />
+        <span className="sr-only">（{SESSION_STATUS_LABELS[session.status]}）</span>
+      </button>
+      <button tabIndex={0} className="icon" type="button" aria-label={'管理会话 ' + label + ' · ' + AGENT_DISPLAY_NAMES[session.agentId]}
+        title={session.agentId === 'codex' ? '重命名、移动或归档' : '移动或归档'} disabled={!available} onClick={() => onManage(session)}><Ellipsis /></button>
+    </div>
+  )
+})
 
 export function ProjectSessionTree({ projects, sessions, activeKey, activeProjectId, highlightProject = true, onSelectProject, onSelectSession, onManage }: Props) {
   const id = useId()
@@ -45,7 +81,7 @@ export function ProjectSessionTree({ projects, sessions, activeKey, activeProjec
     return (
       <section key={region} className="session-branch" aria-label={name}>
         <div className="session-branch-head">
-          <button type="button" className="icon" aria-expanded={open} aria-controls={region}
+          <button tabIndex={0} type="button" className="icon" aria-expanded={open} aria-controls={region}
             aria-label={(open ? '折叠' : '展开') + name}
             onClick={() => setExpanded(prev => {
               const next = new Set(prev)
@@ -55,13 +91,13 @@ export function ProjectSessionTree({ projects, sessions, activeKey, activeProjec
             })}>
             {open ? <ChevronDown /> : <ChevronRight />}
           </button>
-          <button type="button" className={'alpha2-project-row' + (current ? ' is-active' : '')}
+          <button tabIndex={0} type="button" className={'alpha2-project-row' + (current ? ' is-active' : '')}
             disabled={!available} aria-current={current} onClick={choose} title={name}>
             {projectId === null ? <MessageSquare size={13} /> : <Folder size={13} />}
             <bdi className="alpha2-session-title">{name}</bdi>
           </button>
           {projectId !== null && available && (
-            <button type="button" className="icon" aria-label={'在' + name + '中新建会话'} title="在项目中新建会话" onClick={choose}>
+            <button tabIndex={0} type="button" className="icon" aria-label={'在' + name + '中新建会话'} title="在项目中新建会话" onClick={choose}>
               <Plus />
             </button>
           )}
@@ -69,22 +105,16 @@ export function ProjectSessionTree({ projects, sessions, activeKey, activeProjec
         <div className="session-branch-list" id={region} hidden={!open}>
           {open && !rows.length && <p className="alpha2-side-empty">暂无会话</p>}
           {open && rows.map(({ session, label }) => (
-            <div key={session.key} className="session-leaf">
-              <button type="button" ref={session.key === activeKey ? selected : null}
-                className={'alpha2-session-row' + (session.key === activeKey ? ' is-active' : '')}
-                aria-current={session.key === activeKey} disabled={!available}
-                onClick={() => onSelectSession(session)} title={label}>
-                <span className={'agent-badge agent-badge-sm agent-badge-' + session.agentId} aria-hidden="true">
-                  {AGENT_BADGE_CODES[session.agentId]}
-                </span>
-                <span className="sr-only">{AGENT_DISPLAY_NAMES[session.agentId]} </span>
-                <bdi className="alpha2-session-title">{label}</bdi>
-                <span className={'status-dot ' + dot[session.status]} aria-hidden="true" title={SESSION_STATUS_LABELS[session.status]} />
-                <span className="sr-only">（{SESSION_STATUS_LABELS[session.status]}）</span>
-              </button>
-              <button className="icon" type="button" aria-label={'管理会话 ' + label + ' · ' + AGENT_DISPLAY_NAMES[session.agentId]}
-                title={session.agentId === 'codex' ? '重命名、移动或归档' : '移动或归档'} disabled={!available} onClick={() => onManage(session)}><Ellipsis /></button>
-            </div>
+            <SessionLeaf
+              key={session.key}
+              session={session}
+              label={label}
+              isActive={session.key === activeKey}
+              available={available}
+              selectedRef={selected}
+              onSelect={onSelectSession}
+              onManage={onManage}
+            />
           ))}
         </div>
       </section>

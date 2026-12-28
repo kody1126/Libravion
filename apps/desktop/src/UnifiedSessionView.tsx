@@ -14,9 +14,10 @@ import { ExecutionVisibilityPanel } from './ExecutionVisibilityPanel'
 import { conversationText } from './conversationText'
 import type { ConversationExecution } from './workbenchActivity'
 import './composer.css'
-import { useEffect, useRef, type ReactNode } from 'react'
-import { AlertTriangle, ArrowUp, Info, Square, XOctagon } from 'lucide-react'
-import { AgentBadge, AgentPicker } from './AgentPicker'
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { AlertTriangle, ArrowUp, Square, XOctagon } from 'lucide-react'
+import { AgentBadge, AgentBadgeMark, AgentPicker } from './AgentPicker'
+import { Markdown } from './Markdown'
 import type { AgentCapabilityManifest, AgentId } from './agentCapability'
 import type { UnifiedMessage } from './unifiedSession'
 
@@ -59,10 +60,95 @@ export type UnifiedSessionViewProps = {
   notice?: string
 }
 
+// The identity of the agent that wrote the message. The capability manifest
+// is rebuilt on every render, so the message row reads these fields instead
+// of the manifest object.
+export type MessageBadge = {
+  agentId: AgentId
+  badgeCode: string
+  displayName: string
+  blocked: boolean
+}
+
+// A message only changes when its own text changes. Keeping it out of the
+// thread render means a streamed answer no longer re-renders every earlier
+// message of the conversation.
+const Message = memo(function Message({
+  message,
+  badge,
+}: {
+  message: UnifiedMessage
+  badge: MessageBadge
+}) {
+  const text = message.role === 'user' ? message.text : conversationText(message.text)
+  if (!text.trim()) return null
+  const className = 'alpha2-message is-' + message.role + (message.state === 'not_sent' ? ' is-not-sent' : '')
+  return (
+    <article className={className}>
+      {message.role === 'user' ? (
+        <div className="alpha2-bubble">{message.text}</div>
+      ) : (
+        <>
+          <div className="alpha2-message-head">
+            <AgentBadgeMark
+              agentId={badge.agentId}
+              badgeCode={badge.badgeCode}
+              blocked={badge.blocked}
+              size="lg"
+            />
+            <strong>{badge.displayName}</strong>
+            {message.state === 'not_sent' && (
+              <span className="alpha2-message-tag">未发送</span>
+            )}
+          </div>
+          <div className="alpha2-message-body is-markdown"><Markdown value={text} /></div>
+          {message.contextUsage && <ContextMeter usage={message.contextUsage} />}
+        </>
+      )}
+    </article>
+  )
+})
+
 function ContextMeter({ usage }: { usage: ContextUsage }) {
   return <small className="message-context" title="Agent 返回的本轮上下文占用，与订阅额度分开计算">
     上下文 <bdi>{usage.used.toLocaleString('zh-CN')} / {usage.size.toLocaleString('zh-CN')}</bdi> tokens
   </small>
+}
+
+// The two engines disagree about the arrow keys. Chromium scrolls a focused
+// scroll container, WebKit does not: there the arrow keys scroll the document
+// and the pane itself stays where it is (measured in WKWebView, see
+// docs/delivery/evidence/meridian-visual/session-keyboard-webkit.json). So the
+// pane scrolls itself, and the engine default is replaced wherever the pane
+// is the focused element. A key event from a child control is left alone.
+const KEYBOARD_SCROLL_STEP = 120
+
+export function scrollPaneWithKeyboard(event: {
+  key: string
+  shiftKey: boolean
+  target: unknown
+  currentTarget: {
+    scrollTop: number
+    scrollHeight: number
+    clientHeight: number
+  }
+  preventDefault: () => void
+}): void {
+  if (event.target !== event.currentTarget) return
+  const pane = event.currentTarget
+  const page = Math.max(1, pane.clientHeight)
+  const step = event.shiftKey ? page : KEYBOARD_SCROLL_STEP
+  let next: number | null = null
+  if (event.key === 'ArrowDown') next = pane.scrollTop + step
+  else if (event.key === 'ArrowUp') next = pane.scrollTop - step
+  else if (event.key === 'PageDown') next = pane.scrollTop + page
+  else if (event.key === 'PageUp') next = pane.scrollTop - page
+  else if (event.key === 'Home') next = 0
+  else if (event.key === 'End') next = pane.scrollHeight
+  else return
+  event.preventDefault()
+  const limit = Math.max(0, pane.scrollHeight - pane.clientHeight)
+  pane.scrollTop = Math.max(0, Math.min(next, limit))
 }
 
 export function UnifiedSessionView({
@@ -102,7 +188,30 @@ export function UnifiedSessionView({
   const { field, submit, shortcutHint, canSubmit } = useMessageInput(
     draft, onDraftChange, canSend && !streaming, onSend, disabled,
   )
+  // The badge reads only the manifest fields it actually shows. A rebuilt
+  // manifest must not invalidate the memoized message rows.
+  const badge = useMemo<MessageBadge>(() => ({
+    agentId: manifest.agentId,
+    badgeCode: manifest.badgeCode,
+    displayName: manifest.displayName,
+    blocked: manifest.availability === 'blocked_by_gate',
+  }), [manifest.agentId, manifest.badgeCode, manifest.displayName, manifest.availability])
   const end = useRef<HTMLDivElement>(null)
+  const [liveStatus, setLiveStatus] = useState('')
+  const streamingRef = useRef(false)
+  // The answer itself is never announced: the whole reply would be read out
+  // on every chunk. Only the turn changes are.
+  useEffect(() => {
+    if (streaming) {
+      streamingRef.current = true
+      setLiveStatus('正在回复…')
+      return
+    }
+    if (streamingRef.current) {
+      streamingRef.current = false
+      setLiveStatus('已收到回复')
+    }
+  }, [streaming])
 
   const follow = useRef(true)
   const lastMessage = messages.at(-1)
@@ -115,41 +224,31 @@ export function UnifiedSessionView({
     }
   }, [lastMessage?.id, lastMessage?.text, streamingText, execution?.request, execution?.stage])
 
-  const messageClass = (message: UnifiedMessage) =>
-    'alpha2-message is-' + message.role + (message.state === 'not_sent' ? ' is-not-sent' : '')
-
   return (
     <div className="alpha2-session" aria-label={title}>
-      <div className="alpha2-stream" onScroll={({ currentTarget }) => {
-        follow.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 64
-      }}>
+      <p className="sr-only" role="status" aria-live="polite">{liveStatus}</p>
+      {/* The conversation is the reading surface, and it is a scroll
+          container of its own. Whether such a container can take the focus is
+          an engine decision, so it is decided here: the keyboard can reach
+          the transcript and scroll it, in every engine. It is not a live
+          region: an answer is never read out. */}
+      <div
+        className="alpha2-stream"
+        tabIndex={0}
+        role="region"
+        aria-label="会话记录"
+        onScroll={({ currentTarget }) => {
+          follow.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 64
+        }}
+        onKeyDown={scrollPaneWithKeyboard}
+      >
         <div className="alpha2-stream-inner">
           {messages.length === 0 && !streaming && !execution && (
             <p className="alpha2-stream-empty">这段会话还没有消息。</p>
           )}
           {messages.map(message => {
             if (message.role === 'system') return null
-            const text = message.role === 'user' ? message.text : conversationText(message.text)
-            if (!text.trim()) return null
-            return (
-              <article key={message.id} className={messageClass(message)}>
-                {message.role === 'user' ? (
-                  <div className="alpha2-bubble">{message.text}</div>
-                ) : (
-                  <>
-                    <div className="alpha2-message-head">
-                      <AgentBadge manifest={manifest} size="lg" />
-                      <strong>{manifest.displayName}</strong>
-                      {message.state === 'not_sent' && (
-                        <span className="alpha2-message-tag">未发送</span>
-                      )}
-                    </div>
-                    <div className="alpha2-message-body">{text}</div>
-                    {message.contextUsage && <ContextMeter usage={message.contextUsage} />}
-                  </>
-                )}
-              </article>
-            )
+            return <Message key={message.id} message={message} badge={badge} />
           })}
 
           {execution && <ExecutionVisibilityPanel key={execution.request} input={execution.input} conversation={execution} />}
@@ -165,7 +264,7 @@ export function UnifiedSessionView({
                 {unknownOutcome.detail && <small>{unknownOutcome.detail}</small>}
               </div>
               {onCheckStatus && (
-                <button type="button" className="control-chip" onClick={onCheckStatus}>
+                <button tabIndex={0} type="button" className="control-chip" onClick={onCheckStatus}>
                   检查连接状态
                 </button>
               )}
@@ -186,12 +285,12 @@ export function UnifiedSessionView({
               </div>
               <span className="alpha2-inline-actions">
                 {onReconnect && (
-                  <button type="button" className="primary control-chip" onClick={onReconnect}>
+                  <button tabIndex={0} type="button" className="primary control-chip" onClick={onReconnect}>
                     重新连接 {manifest.displayName}
                   </button>
                 )}
                 {onOpenDiagnostics && (
-                  <button type="button" className="control-chip" onClick={onOpenDiagnostics}>
+                  <button tabIndex={0} type="button" className="control-chip" onClick={onOpenDiagnostics}>
                     查看诊断
                   </button>
                 )}
@@ -209,7 +308,7 @@ export function UnifiedSessionView({
                   {streaming ? '正在回复…' : '已收到回复'}
                 </span>
               </div>
-              <div className="alpha2-message-body">{answer}</div>
+              <div className="alpha2-message-body is-markdown"><Markdown value={answer} /></div>
             </article>
           )}
 
@@ -242,15 +341,8 @@ export function UnifiedSessionView({
             {projectRecords}
             <span className="alpha2-controlbar-spacer" />
             <div className="alpha2-controlbar-tail">
-              <span
-                className="alpha2-scope-note"
-                title="纯文本对话；不会修改本地文件或自动执行任务"
-              >
-                <Info size={12} />
-                对话模式
-              </span>
               {streaming && onStop ? (
-                <button
+                <button tabIndex={0}
                   type="button"
                   className="control-chip alpha2-stop"
                   disabled={!stopReady || cancelPending}
@@ -260,7 +352,7 @@ export function UnifiedSessionView({
                   {cancelPending ? '取消已登记，等待原生终态' : '停止'}
                 </button>
               ) : (
-                <button
+                <button tabIndex={0}
                   type="button"
                   className="primary alpha2-send"
                   disabled={!canSubmit}
@@ -276,7 +368,11 @@ export function UnifiedSessionView({
           {composerContext}
           {lockedNotice && <p className="alpha2-compose-hint is-warning">{lockedNotice}</p>}
           {notice && <p role="status" className="alpha2-compose-hint is-warning">{notice}</p>}
-          {actions && <div className="alpha2-session-actions">{actions}</div>}
+          {actions && (
+            <div className="alpha2-session-actions" role="group" aria-label="会话状态操作">
+              {actions}
+            </div>
+          )}
         </div>
       </div>
     </div>
