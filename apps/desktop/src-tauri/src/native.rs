@@ -1029,6 +1029,12 @@ impl Server {
             if chat.retire_interrupt(&v) {
                 return Ok(Value::Null);
             }
+            if chat.awaiting_initial_route && v.get("id").is_none()
+                && v["method"] == "account/updated" && v["params"]["reason"] == "workspaceRoutingReady"
+            {
+                chat.awaiting_initial_route = false;
+                return Ok(Value::Null);
+            }
             chat.observe(&v)?;
         }
         self.observe_account_signal(&v);

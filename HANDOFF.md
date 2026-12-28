@@ -26,3 +26,7 @@
 - 以 PR 内原生 Windows 检查和目标 Mac 实际使用为准。未完成真实闭环前保持 BLOCKED。合并、Tag、Release 由 Human 决定。
 
 [上一版完整交接](https://github.com/waynewayne893/Libravion/blob/a96aa91b6ac25ba6c38860958d84385b6aa65582/HANDOFF.md) · [历史资料](docs/README.md)
+
+## Mac 个人运行时与签名更新
+
+　　从 Build 418 接续的独立任务见[实机范围与恢复说明](docs/delivery/MAC-PERSONAL-RUNTIME.md)。Codex 已通过实际短消息验证。其他客户端只按各自的核验范围展示。构建、跨版本安装和人工验收以 #49 最新回执为准。

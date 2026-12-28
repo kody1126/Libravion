@@ -4,6 +4,7 @@
 // cancel and reconnect happens only on an explicit user click.
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { invoke } from '@tauri-apps/api/core'
 import { provider } from './providers/driver'
 import { copyToClipboard } from './clipboard'
 import {
@@ -110,7 +111,7 @@ export function accountSummaryDetail(row: AccountRow): string {
   }
 }
 
-type MacOperation = 'activate' | 'read' | 'login' | 'cancel' | 'reconnect' | 'disconnect' | 'select' | 'autoBind' | 'installer'
+type MacOperation = 'inspectClient' | 'activate' | 'read' | 'login' | 'cancel' | 'reconnect' | 'disconnect' | 'select' | 'autoBind' | 'installer'
 type MacTask = { agent: AccountAgentId; operation: MacOperation }
 
 function MacAgentCard({ row, status, host, local, admitted, offline, task, waiting, account, notice, onOperation }: {
@@ -171,7 +172,8 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
     : active === 'autoBind' ? '核验已有程序中'
     : active === 'select' ? '选择文件中'
     : active === 'installer' ? '校验安装包中'
-    : !codex ? checking ? '检查中' : report === null ? '连接异常' : '暂不支持'
+    : active === 'inspectClient' ? '正在核对'
+    : !codex ? checking ? '检查中' : report === null ? '连接异常' : row.id === 'grok-build' ? '无独立运行时' : '对话未启用'
     : row.loginWaiting ? '等待登录'
     : active === 'disconnect' ? '正在断开'
     : active === 'read' ? '正在读取'
@@ -185,7 +187,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
     : !admitted ? activation?.available && !activation.disabled ? '可连接' : '未连接'
     : !connected ? '已断开'
     : userBusy ? '使用中'
-    : changed ? '账号已变化'
+    : changed ? '连接待核对'
     : exhausted ? '额度受限'
     : verified && status.run === '可运行' ? '可对话'
     : wrongType ? '需要 ChatGPT 账号'
@@ -194,11 +196,15 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
     : '已连接 · 待核对'
   const message = offline || report?.offline || checking ? ''
     : agy ? report.antigravity === 'bound'
-      ? '程序已核验。尚未确认进程隔离、账号与计费，连接和发送仍受限。'
+      ? '可向官方服务核对模型与额度。未确认订阅范围前，不能发送消息。'
       : report.antigravity === 'changed'
       ? '原程序已变更或无法核验。请重新选择官方版本，连接仍受限。'
-      : '可核验官方 ARM64 版 1.6.2 的 ~/.local/bin/agy。仅保存选择，不会登录或连接。'
-    : !codex ? '此版本仅支持检查安装。'
+      : '可核验官方 ARM64 版 1.6.2 至 1.6.4 的 ~/.local/bin/agy。仅保存选择，不会登录或连接。'
+    : row.id === 'cursor' ? '核对 Cursor Agent 的登录状态。编辑器登录与命令行授权可能不同。'
+    : row.id === 'deepseek-harness' ? '在离线临时目录验证新建、关闭和恢复会话，不会使用个人项目。'
+    : row.id === 'minimax-code' ? '核对 MiniMax Code 的会话协议。不会迁移个人配置或访问自定义服务。'
+    : row.id === 'grok-build' ? '未核验独立的 Grok 运行时。不会将编辑器或 Cursor 的账号当作 Grok 授权。'
+    : !codex ? '请先核对官方客户端。'
     : row.loginWaiting ? '请在系统浏览器完成授权，也可以取消登录。'
     : report === null ? '检查失败后仍可手动选择本机命令行工具。'
     : !report?.permitted ? '本次运行不允许连接。'
@@ -211,7 +217,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
     : !connected ? status.lockConnection ? status.reason || '请先核对当前任务状态。'
       : '重新连接后将核对账号和额度，不会自动发送消息。'
     : userBusy ? '当前操作结束后可管理连接。'
-    : changed ? '重新连接后会核对新账号、模型和额度，不会自动发送消息。'
+    : changed ? '重新连接后会核对账号、模型和额度，不会自动发送消息。'
     : status.lockRead ? '请先核对活动中的任务和连接状态。'
     : needsLogin ? '请使用 ChatGPT 账号完成官方登录。'
     : wrongType ? '此连接仅使用 ChatGPT 订阅，请切换账号。'
@@ -239,7 +245,10 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
     onClick={() => { if (canSwitch && latest.current === token) setConfirmEpoch(runtime?.epoch ?? null) }}>切换账号</button>
   const primary = offline || report?.offline ? null
     : autoBind ? action('autoBind', '核验并复用已有 CLI', userBusy || checking, true)
-    : !codex ? select(true)
+    : agy && report.antigravity !== 'bound' ? select(true)
+    : !codex ? row.id === 'grok-build' || !report?.personal ? null
+      : action('inspectClient', agy ? '读取模型与额度' : row.id === 'deepseek-harness' ? '验证隔离会话'
+        : row.id === 'cursor' ? '核对登录状态' : '核对会话协议', userBusy || checking, true)
     : row.loginWaiting ? action('cancel', CANCEL_LOGIN_LABEL, false, true)
     : canReveal ? action('installer', '在 Finder 中显示安装包', userBusy, true)
     : needsInstall || report === null ? select(true)
@@ -307,7 +316,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
           断开会保留本地记录与登录，不会退出官方账号。</p>
       </div>}
       {confirming && <div className="agent-account-more" role="group" aria-label="确认切换 Codex 账号">
-        <p className="agent-account-meta">将在系统浏览器重新登录。{host.loginRefresh ? '完成后将重新连接，刷新模型和额度。' : '授权成功后，需重新连接并核对新账号与额度。'}</p>
+        <p className="agent-account-meta">将在系统浏览器重新登录。{host.loginRefresh ? '完成后将重新连接，刷新模型和额度。' : '授权成功后，需重新连接并重新核对账号与额度。'}</p>
         <button tabIndex={0} type="button" className="control-link" onClick={() => setConfirmEpoch(null)}>取消</button>
         {action('login', '继续官方登录', !canSwitch, true)}
       </div>}
@@ -533,8 +542,8 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
 
   async function performMacOperation(operation: MacOperation, agent: AccountAgentId) {
     if (!mac || offline || inFlight.current || activeRender.current !== render ||
-      (agent !== 'codex' && operation !== 'select' && !(agent === 'antigravity' && operation === 'autoBind')) ||
-      (!b1 && operation !== 'activate' && operation !== 'select' && operation !== 'autoBind' && operation !== 'installer')) return
+      (agent !== 'codex' && operation !== 'inspectClient' && operation !== 'select' && !(agent === 'antigravity' && operation === 'autoBind')) ||
+      (!b1 && operation !== 'inspectClient' && operation !== 'activate' && operation !== 'select' && operation !== 'autoBind' && operation !== 'installer')) return
     inFlight.current = true
     setNotice('')
     setNoticeAgent(agent)
@@ -543,6 +552,12 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
     const generation = permissionGeneration.current
     try {
       switch (operation) {
+        case 'inspectClient': {
+          const result = await invoke<string>('check_client', { agent }).catch((err: unknown) =>
+            typeof err === 'string' && err.length <= 80 && !/[a-z0-9]{16}|@|[/\\]/i.test(err) ? err : '客户端核对失败，请检查版本与授权。')
+          if (generation === permissionGeneration.current) setNotice(result)
+          break
+        }
         case 'installer': {
           const result = await revealCodexInstaller()
           if (generation === permissionGeneration.current) setNotice(result)

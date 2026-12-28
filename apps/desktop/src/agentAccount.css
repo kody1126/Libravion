@@ -315,6 +315,9 @@
 }
 
 .mac-agent-account .agent-account-notice {
+  overflow-wrap: anywhere;
+  max-height: 12rem;
+  overflow-y: auto;
   margin: 0;
   font-size: var(--lr-type-12);
   line-height: 1.6;

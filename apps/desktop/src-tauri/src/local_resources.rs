@@ -21,16 +21,18 @@ use std::{
 };
 use tauri::Manager;
 
-const SKILL_DIRS: [(&str, &str); 5] = [
+const SKILL_DIRS: [(&str, &str); 6] = [
     ("shared", ".agents/skills"),
     ("codex", ".codex/skills"),
+    ("deepseek", ".dsh/skills"),
     ("cursor", ".cursor/skills"),
     ("antigravity", ".gemini/antigravity/skills"),
     ("claude", ".claude/skills"),
 ];
-// Only dedicated MCP files. A general preferences file (e.g. config.toml)
-// cannot establish that any MCP configuration exists without reading it.
-const MCP_CONFIGS: [(&str, &str, &CStr); 3] = [
+// A general settings file is a candidate only. Project just mcp_servers
+// on explicit preview. Never infer an active server from file presence.
+const MCP_CONFIGS: [(&str, &str, &CStr); 4] = [
+    ("codex", ".codex", c"config.toml"),
     ("cursor", ".cursor", c"mcp.json"),
     ("claude", ".config/claude", c"mcp.json"),
     ("antigravity", ".gemini/antigravity", c"mcp_config.json"),
@@ -100,7 +102,7 @@ fn checked_info(s: libc::stat) -> io::Result<libc::stat> {
 }
 
 pub(crate) fn has_mcp_config(home: &Path) -> bool {
-    MCP_CONFIGS.iter().any(|(_, relative, file)| {
+    MCP_CONFIGS.iter().filter(|(id,_,_)| *id != "codex").any(|(_, relative, file)| {
         directory(&home.join(relative))
             .and_then(|dir| file_info(&dir, file))
             .is_ok()
@@ -562,21 +564,21 @@ mod tests {
         assert!(has_mcp_config(&home.0));
         let report = discover(&home.0);
         assert!(!report.partial);
-        assert_eq!(report.items.len(), 5);
+        assert_eq!(report.items.len(), 6);
         assert_eq!(
             report
                 .items
                 .iter()
                 .filter(|item| item.kind == "mcp")
                 .count(),
-            2
+            3
         );
         assert!(report
             .items
             .iter()
             .all(|item| item.bytes > 0 && item.id.len() == 64));
         let ids: std::collections::BTreeSet<_> = report.items.iter().map(|item| &item.id).collect();
-        assert_eq!(ids.len(), 5);
+        assert_eq!(ids.len(), 6);
         let projection = serde_json::to_string(&report).unwrap();
         assert!(!projection.contains("private-config"));
         assert!(!projection.contains(home.0.to_str().unwrap()));

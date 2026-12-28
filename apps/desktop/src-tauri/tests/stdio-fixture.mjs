@@ -212,8 +212,13 @@ for await (const line of createInterface({ input: process.stdin })) {
       respond({ accounts, resources, created, turnsSent })
       break
     case 'account/read':
+      if (mode === 'b1-stream' && accounts === 0) {
+        emit({ method: 'account/updated', params: { reason: 'workspaceRoutingReady' } })
+        emit({ method: 'deprecationNotice', params: { summary: 'PRIVATE' } })
+        emit({ method: 'warning', params: { message: 'PRIVATE' } })
+      }
       accounts++
-      if (mode === 'quota-changed-after-read' && resources === 1 && accounts === 2) changedQuota()
+      if (mode === 'quota-changed-after-read' && resources === 1 && accounts === (macChat ? 3 : 2)) changedQuota()
       if (mode === 'b1-signed-out') {
         respond({ account: null, requiresOpenaiAuth: true })
         break

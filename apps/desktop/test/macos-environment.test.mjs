@@ -27,7 +27,7 @@ globalThis.__TAURI_INTERNALS__ = {
   },
 }
 const { AgentAccountCenter } = await loadDesktopModule('/src/AgentAccountCenter.tsx')
-const { installationLabel } = await loadDesktopModule('/src/MacEnvironment.tsx')
+const { installationLabel, chooseMacCli } = await loadDesktopModule('/src/MacEnvironment.tsx')
 const { previewTurnStatus } = await loadDesktopModule('/src/nativePreviewModel.ts')
 const ids = ['codex', 'deepseek-harness', 'antigravity', 'minimax-code', 'cursor', 'grok-build']
 const fixture = () => ({
@@ -68,7 +68,7 @@ test('Finder inventory is metadata only, no inherited login or Windows commands'
   await update()
   const copy = textOf(root())
   for (const label of ['应用 2.43.1', 'GitHub CLI', 'Node.js 24.18.0',
-    '系统网页代理已配置', 'Skill 3', 'MCP 配置文件，未载入', 'Cursor', 'Grok Build', '仅支持检查安装'])
+    '系统网页代理已配置', 'Skill 3', 'MCP 配置文件，未载入', 'Cursor', 'Grok Build', '核对登录状态'])
     assert.ok(copy.includes(label), label)
   assert.doesNotMatch(copy, /PowerShell|已授权|可运行|已连接到|Google 登录|菜单栏|重开|重启/)
   assert.equal(root().findAllByType('article').length, 6)
@@ -133,11 +133,10 @@ test('the native chooser only receives a product id, never opens login and canno
   await update()
   const choose = agent => root().findByProps({ id: 'agent-account-select-' + agent })
   choice = () => 'wrongName'
-  await act(async () => choose('grok-build').props.onClick())
-  assert.match(textOf(root()), /文件名与此 Agent/)
+  assert.equal(root().findAllByProps({ id: 'agent-account-select-grok-build' }).length, 0)
+  assert.match((await chooseMacCli('grok-build')).message, /文件名与此 Agent/)
   choice = () => 'verified'
-  await act(async () => choose('cursor').props.onClick())
-  assert.match(textOf(root()), /无法核实所选文件/)
+  assert.match((await chooseMacCli('cursor')).message, /无法核实所选文件/)
   choice = () => { throw Error('/private/path-do-not-show') }
   await act(async () => choose('codex').props.onClick())
   assert.doesNotMatch(textOf(root()), /path-do-not-show/)
@@ -259,8 +258,8 @@ test('Mac Antigravity binding refreshes the native inventory independently of Co
   assert.match(textOf(root()), /无法核实所选文件/)
   choice = () => { data.antigravity = 'bound'; return 'antigravityBound' }
   await act(async () => choose('antigravity').props.onClick())
-  assert.match(textOf(root()), /已绑定 CLI 1\.6\.2/)
-  assert.match(textOf(root()), /尚未确认进程隔离、账号与计费/)
+  assert.match(textOf(root()), /已绑定 CLI/)
+  assert.match(textOf(root()), /未确认订阅范围前/)
   assert.doesNotMatch(textOf(root()), /已授权|可对话|使用 Google 登录|已连接到/)
   assert.equal(codexChanges, 0)
   assert.deepEqual(chosen, ['codex', 'antigravity', 'antigravity'].map(agent => ({ agent })))
@@ -314,7 +313,7 @@ test('reuse the exact discovered official CLI without a renderer path or automat
   choice = () => { data.antigravity = 'bound'; return 'antigravityBound' }
   await act(async () => button('antigravity').props.onClick())
   assert.equal(changed, 1)
-  assert.match(textOf(root()), /尚未确认进程隔离、账号与计费/)
+  assert.match(textOf(root()), /未确认订阅范围前/)
   assert.deepEqual(chosen, ['codex', 'codex', 'codex', 'antigravity'].map(agent => ({ agent, automatic: true })))
   assert.ok(calls.every(name => ['desktop_environment', 'choose_local_cli'].includes(name)))
 })

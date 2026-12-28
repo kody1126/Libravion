@@ -527,6 +527,26 @@ pub struct StdioAcpTransport {
 }
 
 impl StdioAcpTransport {
+    /// Status checks have no in-flight prompts. Let the official client
+    /// finish its local cleanup before the bounded shutdown fallback.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn finish_check(&mut self) -> bool {
+        self.stdin.take();
+        let Some(child) = self.child.as_mut() else { return false };
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            match child.try_wait() {
+                Ok(Some(exit)) => {
+                    self.child.take();
+                    return exit.success();
+                }
+                Ok(None) => thread::sleep(Duration::from_millis(30)),
+                Err(_) => break,
+            }
+        }
+        false
+    }
+
     pub fn spawn(mut command: Command) -> Result<Self, AcpError> {
         let child = command
             .stdin(Stdio::piped())

@@ -10,6 +10,11 @@ use rusqlite::{params, Connection, OptionalExtension};
 // The archive contains exactly one file, antigravity. Check the extracted
 // program, not the tarball digest. Never execute a shim or a project copy.
 pub(crate) const VERSION: &str = "1.6.2";
+const KNOWN: &[(&str, &str)] = &[
+    ("1.6.4", "13582618a5470511c1fdecfb77f725757076785defb807e6803a06413e43f926"),
+    ("1.6.3", "04122726aecd3b9da4511a490d336ef3357a3771a228763305dc5b279cf9d28e"),
+    (VERSION, PROGRAM),
+];
 const PROGRAM: &str = "9c31842f91de3cdf2ea6569debb2d22784ba75cefe0d7fc010c1153be94e2acd";
 const REQUIREMENT: &str = r#"anchor apple generic and identifier "cli" and certificate leaf[subject.OU] = "EQHXZ8M8AV" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf = H"765bb3620a0f7a33500da39b20122b1cec41140f""#;
 
@@ -26,6 +31,7 @@ pub(super) fn install_dir() -> Option<PathBuf> {
 pub(super) struct Selection {
     path: PathBuf,
     fingerprint: String,
+    version: String,
 }
 
 fn matches_path(path: &Path, directory: &Path) -> bool {
@@ -41,12 +47,12 @@ impl Selection {
         if !matches_path(path, &directory) {
             return Err(CliCheck::Unverified);
         }
-        let fingerprint = crate::native::chat::standalone_identity(path, PROGRAM, REQUIREMENT)
-            .map_err(|_| CliCheck::Rejected)?;
-        Ok(Self {
-            path: path.into(),
-            fingerprint,
-        })
+        for &(version, digest) in KNOWN {
+            if let Ok(fingerprint) = crate::native::chat::standalone_identity(path, digest, REQUIREMENT) {
+                return Ok(Self { path: path.into(), fingerprint, version: version.into() });
+            }
+        }
+        Err(CliCheck::Rejected)
     }
 
     pub(super) fn save(&self, db: &Connection) -> crate::Ipc<()> {
@@ -56,7 +62,7 @@ impl Selection {
              path=excluded.path,version=excluded.version,fingerprint=excluded.fingerprint",
             params![
                 self.path.to_str().ok_or("profile")?,
-                VERSION,
+                self.version,
                 self.fingerprint
             ],
         )
@@ -83,7 +89,7 @@ impl Selection {
             return Ok(None);
         };
         if !matches_path(&path, directory)
-            || version != VERSION
+            || !KNOWN.iter().any(|(v, _)| *v == version)
             || fingerprint.len() != 64
             || !fingerprint
                 .bytes()
@@ -91,7 +97,7 @@ impl Selection {
         {
             return Err(());
         }
-        Ok(Some(Self { path, fingerprint }))
+        Ok(Some(Self { path, fingerprint, version }))
     }
 }
 
@@ -155,6 +161,7 @@ mod tests {
         db.execute_batch(include_str!("../personal_v12.sql"))?;
         let directory = Path::new("/Users/synthetic/.local/bin");
         let chosen = Selection {
+            version: VERSION.into(),
             path: directory.join("agy"),
             fingerprint: "a".repeat(64),
         };
@@ -171,6 +178,7 @@ mod tests {
         assert!(recheck(read, |_| Ok(chosen.clone())).unwrap().is_some());
         assert!(recheck(read, |_| Err(CliCheck::Rejected)).is_err());
         let changed = Selection {
+            version: VERSION.into(),
             path: chosen.path.clone(),
             fingerprint: "c".repeat(64),
         };
@@ -191,7 +199,7 @@ mod tests {
         );
         assert!(Selection::read(&db, Path::new("/Users/other/.local/bin")).is_err());
         for invalid in [
-            "version='1.6.4'",
+            "version='9.9.9'",
             "path='/project/agy'",
             "path='/Users/synthetic/.local/bin/./agy'",
             "path='/Users/synthetic/.local/bin/antigravity'",

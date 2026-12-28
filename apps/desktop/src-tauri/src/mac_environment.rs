@@ -15,6 +15,7 @@ use tauri::Manager;
 
 pub(crate) use crate::provider_driver::Provider as LocalAgent;
 pub(crate) mod antigravity;
+pub(crate) mod status;
 
 impl LocalAgent {
     const ALL: [Self; 6] = [
@@ -302,10 +303,19 @@ fn inventory(home: &Path, applications: &Path, mut bins: Vec<PathBuf>) -> Value 
         ".cursor/bin",
         ".grok/bin",
         ".dsh/bin",
+        ".minimax-code/bin",
     ] {
         bins.push(home.join(name));
     }
-    let nvm = nvm_nodes(home);
+    let mut nvm = nvm_nodes(home);
+    nvm.extend(home.join(".local/share/fnm/node-versions").read_dir().into_iter()
+        .flatten().flatten().take(128).filter_map(|entry| {
+            let version = semver::Version::parse(entry.file_name().to_str()?.strip_prefix('v')?).ok()?;
+            let bin = entry.path().join("installation/bin");
+            (version.pre.is_empty() && version.build.is_empty() && entry.file_type().ok()?.is_dir()
+                && executable(&bin.join("node"))).then_some((version, bin))
+        }));
+    nvm.sort_unstable_by(|a,b| b.0.cmp(&a.0));
     bins.extend(nvm.iter().map(|(_, bin)| bin.clone()));
     let cli = |names: &[&str]| {
         bins.iter()
@@ -322,7 +332,11 @@ fn inventory(home: &Path, applications: &Path, mut bins: Vec<PathBuf>) -> Value 
                         &p.join("Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"),
                     )
                 });
-        let candidate = bins.iter().find_map(|dir| cli_candidate(dir, id));
+        let candidate = bins.iter().find_map(|dir| cli_candidate(dir, id)).or_else(|| {
+            if id == LocalAgent::DeepSeekHarness {
+                cli_candidate(&bundle.as_ref()?.join("Contents/Resources/runtime/cli/bin"), id)
+            } else { None }
+        });
         let version = candidate.as_ref().and_then(|target| {
             ["/opt/homebrew", "/usr/local"]
                 .iter()

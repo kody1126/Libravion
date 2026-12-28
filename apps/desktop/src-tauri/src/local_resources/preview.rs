@@ -116,8 +116,11 @@ pub(super) fn inspect_selected(selected: &Selection) -> Result<Preview, &'static
             return Err("limit");
         }
         let mut input = (&file).take(MAX_CONFIG + 1);
-        let (servers, partial) =
-            mcp::fields(id, BufReader::new(&mut input)).ok_or("unsupported")?;
+        let (servers, partial) = if selected.item.source == "codex" {
+            mcp::codex(id, BufReader::new(&mut input))
+        } else {
+            mcp::fields(id, BufReader::new(&mut input))
+        }.ok_or("unsupported")?;
         if MAX_CONFIG + 1 - input.limit() != selected.item.bytes as u64 {
             return Err("changed");
         }

@@ -13,6 +13,8 @@ import runpy
 import shutil
 import subprocess
 import tempfile
+import tarfile
+import hashlib
 from types import SimpleNamespace
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -21,7 +23,7 @@ verify = runpy.run_path(str(SCRIPTS / 'verify-macos-dmg.py'))
 require, sha = build['require'], build['sha']
 
 
-def package(destination):
+def package(destination, *, update_only=False):
     require((platform.system(), platform.machine()) == ('Darwin', 'arm64'), 'Apple Silicon required')
     require(os.getuid() != 0, 'Normal user required')
     require(build['REPO'] not in (destination.resolve(), *destination.resolve().parents), 'Choose a new folder outside the checkout')
@@ -40,6 +42,21 @@ def package(destination):
         app = volume / 'Libravion.app'
         binary = app / 'Contents/MacOS/Libravion'
         digest = sha(binary)
+        if update_only:
+            key = os.environ.get('LIBRAVION_UPDATER_PUBKEY', '').strip().encode('ascii')
+            require(hashlib.sha256(key).hexdigest() == '9bf05164aa71b13f5e06a037aa6382f914216987269fbc25dfadc2091ffb99de'
+                    and key in binary.read_bytes(), 'Missing trusted updater key')
+            def normalize(entry):
+                require(entry.isfile() or entry.isdir(), 'Unexpected archive entry')
+                entry.uid = entry.gid = 0
+                entry.uname = entry.gname = ''
+                entry.mtime = int(entry.mtime)
+                return entry
+            archive = destination / 'Libravion.app.tar.gz'
+            with tarfile.open(archive, 'x:gz', format=tarfile.USTAR_FORMAT) as out:
+                out.add(app, arcname=app.name, filter=normalize)
+            print(f'ARCHIVE_SHA256={sha(archive)} BUILD={number} COMMIT={commit}', flush=True)
+            return
         (volume / 'Applications').symlink_to('/Applications', target_is_directory=True)
         notes = f'''# Libravion · Alpha unified candidate
 
@@ -88,4 +105,6 @@ Build {number}; source {commit}.
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('destination', type=Path)
-    package(parser.parse_args().destination.absolute())
+    parser.add_argument('--update-only', action='store_true')
+    args = parser.parse_args()
+    package(args.destination.absolute(), update_only=args.update_only)

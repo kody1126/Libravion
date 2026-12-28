@@ -1,6 +1,6 @@
 [package]
 name = "libravion"
-version = "0.2.0-preview.4"
+version = "0.2.0-preview.5"
 edition = "2021"
 publish = false
 
@@ -41,6 +41,7 @@ tempfile = "=3.27.0"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAlert", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSWindow", "NSWorkspace", "NSApplication", "NSButton", "NSControl", "NSResponder", "NSView"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL"] }
 plist = "1.10"
+toml = "=1.2.3"
 security-framework = "3.7"
 system-configuration = "0.8"
 

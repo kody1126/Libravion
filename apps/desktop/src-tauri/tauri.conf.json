@@ -1,6 +1,6 @@
 {
   "productName": "Libravion",
-  "version": "0.2.0-preview.4",
+  "version": "0.2.0-preview.5",
   "identifier": "com.libravion.desktop",
   "build": {
     "frontendDist": "../dist"

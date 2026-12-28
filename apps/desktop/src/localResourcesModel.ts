@@ -1,6 +1,7 @@
 export const sources = {
   shared: '共享目录',
   codex: 'Codex',
+  deepseek: 'DeepSeek Harness',
   cursor: 'Cursor',
   antigravity: 'Antigravity',
   claude: 'Claude',
@@ -111,7 +112,7 @@ export function parseLocalResources(value: unknown): ResourceInventory | null {
         typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 0 ||
         !(modifiedAt === null || (typeof modifiedAt === 'number' && Number.isSafeInteger(modifiedAt) &&
           modifiedAt > 0 && modifiedAt <= 253402300799))) return null
-    if (kind === 'mcp' && !((source === 'antigravity' && name === 'mcp_config.json') ||
+    if (kind === 'mcp' && !((source === 'codex' && name === 'config.toml') || (source === 'antigravity' && name === 'mcp_config.json') ||
       ((source === 'cursor' || source === 'claude') && name === 'mcp.json'))) return null
     ids.add(id)
     items.push({ id, revision, kind, name, source: source as keyof typeof sources, bytes, modifiedAt })

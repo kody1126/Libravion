@@ -408,6 +408,13 @@ fn release_channel(release: &GithubRelease) -> Option<Channel> {
 
 fn has_manifest_asset(release: &GithubRelease) -> bool {
     release.assets.iter().any(|asset| asset.name == MANIFEST_ASSET)
+        && release.assets.iter().any(|asset| {
+            if cfg!(target_os = "macos") {
+                asset.name == "Libravion.app.tar.gz"
+            } else {
+                asset.name.ends_with("_x64-setup.exe")
+            }
+        })
 }
 
 pub fn select_release<'a>(releases: &'a [GithubRelease], channel: Channel) -> Option<&'a GithubRelease> {
@@ -479,6 +486,14 @@ fn validate_download_url(url: &Url, tag: &str) -> Result<(), String> {
         return Err("更新包文件名无效".into());
     }
     Ok(())
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn newer_build(installed: Option<&str>, next: &Value) -> bool {
+    match (installed.and_then(|s| s.parse::<u64>().ok()), next.as_u64()) {
+        (Some(current), Some(candidate)) => current > 0 && candidate > current && candidate <= 9_999_999_999,
+        _ => false,
+    }
 }
 
 // The static GitHub feed may publish both platforms. A top-level SHA for
@@ -1080,6 +1095,12 @@ impl Service {
             Ok(info) => info,
             Err(message) => return self.check_result(channel, "error", latest, None, Some(message)),
         };
+        #[cfg(target_os = "macos")]
+        if !newer_build(option_env!("LIBRAVION_BUILD_NUMBER"),
+            &update.raw_json["platforms"]["darwin-aarch64"]["build"]) {
+            return self.check_result(channel, "blocked", latest, None,
+                Some("无法确认新版本的构建号更高，已保留当前版本。".into()));
+        }
         if info.published_at.is_none() {
             info.published_at = release.published_at.clone();
         }
@@ -2509,6 +2530,10 @@ mod tests {
                     ),
                 },
                 GithubAsset {
+                    name: "Libravion.app.tar.gz".into(),
+                    browser_download_url: format!("https://github.com/{RELEASE_REPO}/releases/download/{tag}/Libravion.app.tar.gz"),
+                },
+                GithubAsset {
                     name: format!("Libravion_{}_x64-setup.exe", tag.trim_start_matches('v')),
                     browser_download_url: format!(
                         "https://github.com/{RELEASE_REPO}/releases/download/{tag}/Libravion_{}_x64-setup.exe",
@@ -2545,6 +2570,20 @@ mod tests {
             Value::Null
         );
         assert_eq!(config["plugins"]["updater"]["allowDowngrades"], Value::Null);
+    }
+
+    #[test]
+    fn only_new_builds_and_local_platform_are_candidates() {
+        use serde_json::json;
+        for value in [json!(418), json!(417), json!("419"), Value::Null] {
+            assert!(!newer_build(Some("418"), &value));
+        }
+        assert!(newer_build(Some("418"), &json!(419)));
+        let mut foreign = release("v0.7.0", false, false);
+        foreign.assets.retain(|a| if cfg!(target_os = "macos") {
+            !a.name.ends_with(".tar.gz")
+        } else { !a.name.ends_with(".exe") });
+        assert!(select_release(&[foreign], Channel::Stable).is_none());
     }
 
     #[test]

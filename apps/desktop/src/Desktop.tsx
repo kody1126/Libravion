@@ -1151,7 +1151,7 @@ export function Desktop() {
         invalidateCodexAccount()
         clearConnection(true)
         access.manualConnection('block')
-        setError('Codex 账号已变化，已清除旧额度。请在「Agent 与账户」重新核对连接。')
+        setError('Codex 连接待核对，已清除旧额度。请在「Agent 与账户」重新核对连接。')
       }
       if (event.kind === 'process.exit') {
         const exitCode = typeof event.data?.code === 'number' ? event.data.code : null

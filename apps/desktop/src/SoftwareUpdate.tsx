@@ -298,21 +298,7 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics', macHost = false
             ? '此本机版本未配置受信任的更新来源，检查和安装已停用。更新时请先核对新安装映像的来源与校验值。'
             : '当前版本未启用应用内更新，请使用正式发布版本。'}</div>
         )}
-        {macHost && status && (
-          <div className="alpha2-card update-local-summary">
-            {status.lastOutcome && <p role="status">{outcomeLabel(status.lastOutcome)}</p>}
-            <details>
-              <summary>查看此版本的改动与来源</summary>
-              <ul>
-                <li>新增项目上下文，支持从会话摘录、核对交接摘要并查看历史版本。</li>
-                <li>集中查看各 Agent 的连接条件、额度来源和本机资源。</li>
-                <li>独立设置窗口支持跟随系统、浅色和深色三种外观。</li>
-              </ul>
-              {/^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(status.currentCommit) &&
-                <p>源码版本 <code>{status.currentCommit}</code></p>}
-            </details>
-          </div>
-        )}
+        {macHost && status?.lastOutcome && <p role="status">{outcomeLabel(status.lastOutcome)}</p>}
         {activeTasks.length > 0 && (
           <div className="software-update-banner is-warning" role="status">
             有 {activeTasks.length} 个后台任务正在进行，完成后再更新。
@@ -354,9 +340,9 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics', macHost = false
         {simpleProgress && (
           <div className="software-update-progress" role="status" aria-live="polite">
             <span>{simpleProgress}</span>
-            {progress?.phase === 'downloading' && (
+            {progress?.phase === 'downloading' && progressPercent !== null && (
               <div className="software-update-progress-track" aria-hidden="true">
-                <span style={{ width: `${progressPercent ?? 8}%` }} />
+                <span style={{ width: `${progressPercent}%` }} />
               </div>
             )}
           </div>
@@ -497,9 +483,9 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics', macHost = false
       {progressText && (
         <div className="software-update-progress" role="status" aria-live="polite">
           <span>{progressText}</span>
-          {progress?.phase === 'downloading' && (
+          {progress?.phase === 'downloading' && progressPercent !== null && (
             <div className="software-update-progress-track" aria-hidden="true">
-              <span style={{ width: `${progressPercent ?? 8}%` }} />
+              <span style={{ width: `${progressPercent}%` }} />
             </div>
           )}
         </div>

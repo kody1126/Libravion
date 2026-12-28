@@ -169,7 +169,7 @@ function ResourceCatalog({ result, projects, project, onProject, preferences, ma
               <summary>
                 <Icon size={16} aria-hidden="true" />
                 <span className="local-resource-name">{item.name}
-                  <small>{sources[item.source]} · {skill ? 'Skill' : 'MCP 配置'}
+                  <small>{sources[item.source]} · {skill ? 'Skill' : item.source === 'codex' ? 'MCP 待核对' : 'MCP 配置'}
                     {!!count && (skill ? ' · 本项目已选' : ' · 本项目已选 ' + count + ' 个服务器')}</small>
                 </span>
               </summary>
@@ -200,7 +200,7 @@ function ResourceCatalog({ result, projects, project, onProject, preferences, ma
     <details className="local-resource-scope">
       <summary>扫描范围与权限</summary>
       <p>检查共享目录以及 Codex、Cursor、Antigravity 和 Claude 常用目录中的 SKILL.md。
-        MCP 只检查 Cursor、Antigravity 和 Claude 的专用配置文件。</p>
+        Codex 配置只在主动预览时核对 MCP 声明。不会启动服务。</p>
       <p>扫描只检查文件信息。点击预览后，本机只展示 Skill 头部的公开名称与说明，或 MCP 配置声明的服务器、工具名与开关。不会执行脚本或显示命令、服务地址、环境变量。</p>
       <p>搜索包含本页已预览的内容。收藏和隐藏只影响列表。文件变更后需重新选择，项目偏好不会授予工具调用权限。</p>
     </details>
