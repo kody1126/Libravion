@@ -308,4 +308,3 @@ try {
   stop()
   await server.close()
 }
-

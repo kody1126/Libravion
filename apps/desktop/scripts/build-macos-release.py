@@ -79,6 +79,15 @@ def build_binary(commit, package_digest, build_number):
     return exe
 
 
+def mac_icon_source():
+    mac = json.loads((HOST / "tauri.macos.conf.json").read_text())
+    icons = mac["bundle"]["icon"]
+    require(icons in (["icons/icon.png"], ["icons/icon-macos.png"]), "Unapproved bundle icon")
+    source = HOST / icons[0]
+    require(source.is_file() and not source.is_symlink(), "Invalid icon file")
+    return source
+
+
 def icon(scratch, resources):
     iconset = scratch / "Libravion.iconset"
     iconset.mkdir()
@@ -86,7 +95,7 @@ def icon(scratch, resources):
         for scale in (1, 2):
             label = f"icon_{points}x{points}" + ("@2x" if scale == 2 else "") + ".png"
             size = str(points * scale)
-            output("/usr/bin/sips", "-z", size, size, HOST / "icons/icon.png", "--out", iconset / label)
+            output("/usr/bin/sips", "-z", size, size, mac_icon_source(), "--out", iconset / label)
     output("/usr/bin/iconutil", "--convert", "icns", "--output", resources / "Libravion.icns", iconset)
 
 
