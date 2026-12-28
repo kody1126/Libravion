@@ -8,6 +8,7 @@ import { closeComponentServer, loadDesktopModule, textOf, React, TestRenderer, a
 import {
   PREVIEW_NOTICE,
   previewModelLabel,
+  previewNotSentUserCopy,
   previewQuotaLabel,
   previewSendGuard,
   previewSessionStateLabel,
@@ -225,4 +226,15 @@ test('buildCursorManifest keeps legacy connected runtimes blocked and unlocks ve
   assert.equal(verifiedConnected.availability, 'ready')
   assert.equal(verifiedConnected.capabilities.plainTextChat, true)
   assert.equal(verifiedConnected.models.length, 2)
+})
+
+test('previewNotSentUserCopy maps Antigravity quota exhaustion and binary drift cleanly', () => {
+  assert.match(
+    previewNotSentUserCopy('Claude and GPT models 额度已耗尽（Weekly Limit Remaining 剩余 0%），已阻止发送以免动用额外 AI Credits。'),
+    /额度已耗尽或受限/,
+  )
+  assert.match(
+    previewNotSentUserCopy('程序版本或摘要已变化，请在「Agent 与账户」重新核验并授权。'),
+    /版本或摘要已变化/,
+  )
 })

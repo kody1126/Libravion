@@ -274,6 +274,18 @@ export function previewSessionStateLabel(session: PreviewSession): string {
 /** Maps host not-sent reasons to fixed, user-facing Chinese copy free of engineering tokens. */
 export function previewNotSentUserCopy(rawReason: string | null | undefined): string {
   if (!rawReason) return '未发送，输入已保留。'
+  if (
+    rawReason.includes('额度已耗尽') ||
+    rawReason.includes('AI Credits') ||
+    rawReason.includes('受限状态') ||
+    rawReason.includes('额度分组') ||
+    rawReason.includes('额度查询')
+  ) {
+    return '未发送，输入已保留：当前所选模型分组额度已耗尽或受限，已阻止发送以免动用额外付费额度；请切换到仍有额度的模型分组。'
+  }
+  if (rawReason.includes('摘要已变化') || rawReason.includes('重新核验')) {
+    return '未发送，输入已保留：本机程序版本或摘要已变化，请在「Agent 与账户」重新核验后再连接。'
+  }
   if (rawReason.includes('permissionMode') || rawReason.includes('权限')) {
     return '未发送，输入已保留：未确认默认安全权限模式，不会自动放宽或重发。'
   }

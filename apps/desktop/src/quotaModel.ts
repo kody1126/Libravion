@@ -134,10 +134,14 @@ export function previewQuota(id: Exclude<QuotaAgent, 'codex'>, host: QuotaHost, 
   // Neither a historical Cursor/Grok login nor IDE detection identifies it.
   if (id === 'cursor-agent' || id === 'grok-build') {
     const cursor = id === 'cursor-agent'
+    const state = cursor ? preview?.agents?.['cursor-agent'] : undefined
+    const verifiedProduct = cursor && (state?.install as { verifiedProduct?: string } | undefined)?.verifiedProduct === 'cursor-agent'
     view.source = cursor ? 'Cursor 个人用量页' : 'Grok Build 个人用量页'
     view.hint = cursor ? '请在 Cursor 账户的用量页核对套餐与按量用量。' :
       '请在 Grok Build 的用量页核对套餐与按量用量。'
-    view.connection = pending ? '连接待确认' : offline ? '离线' : '未确认独立连接'
+    view.connection = pending ? '连接待确认' : offline ? '离线'
+      : verifiedProduct && state?.connected === true && state.blocked === false ? '已连接'
+      : '未确认独立连接'
     return view
   }
 
@@ -164,11 +168,19 @@ export function previewQuota(id: Exclude<QuotaAgent, 'codex'>, host: QuotaHost, 
     ? entry.auth.emailMasked ?? '已授权' : '已授权'
 
   if (id === 'antigravity') {
-    view.state = 'unavailable'
-    view.status = '读取受限'
-    view.source = 'Antigravity 官方用量页'
-    view.title = '已暂停本地额度查询'
-    view.hint = '当前查询工具会访问个人插件配置。请在 Antigravity 中查看各模型的额度与重置时间。'
+    if (connected && state?.quota?.status === 'ok' && state.quota.detail) {
+      view.state = 'live'
+      view.status = '已核对（分组保护）'
+      view.source = 'Antigravity 官方用量页'
+      view.title = state.quota.detail
+      view.hint = '发送前实时核对各模型分组额度，0% 或受限分组自动拦截，不会静默动用额外 AI Credits。'
+    } else {
+      view.state = 'unavailable'
+      view.status = '读取受限'
+      view.source = 'Antigravity 官方用量页'
+      view.title = '已暂停本地额度查询'
+      view.hint = '当前查询工具会访问个人插件配置。请在 Antigravity 中查看各模型的额度与重置时间。'
+    }
   } else if (id === 'deepseek-harness') {
     view.source = 'DeepSeek Harness 账户钱包'
     view.hint = '请在 DeepSeek Harness 中分别核对充值和赠送钱包余额。当前连接不返回钱包金额。'

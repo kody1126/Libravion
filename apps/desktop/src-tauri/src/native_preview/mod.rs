@@ -2323,6 +2323,15 @@ impl Host {
             inner.last_error.remove(&key);
         }
         let result = self.open_connection(agent, manual);
+        #[cfg(target_os = "macos")]
+        let initial_quota = if result.is_ok()
+            && agent == PreviewAgent::Antigravity
+            && self.is_mac_personal(agent)
+        {
+            mac_personal_acp::read_agy_quota_view().ok()
+        } else {
+            None
+        };
         let mut inner = self.inner.lock().map_err(|_| "Native Preview 状态已锁定".to_string())?;
         inner.connecting.remove(&key);
         if inner.closed {
@@ -2336,6 +2345,10 @@ impl Host {
             Ok(conn) => {
                 inner.connections.insert(key.clone(), conn);
                 inner.last_error.remove(&key);
+                #[cfg(target_os = "macos")]
+                if let Some(q) = initial_quota {
+                    inner.quota.insert(key, q);
+                }
                 Ok(())
             }
             Err(error) => {

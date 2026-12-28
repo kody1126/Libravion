@@ -2064,7 +2064,9 @@ export function Desktop() {
     if (modeHint || signal.aborted) return 'disconnectUnknown'
     accountReconnectInFlight.current = true
     try {
-      if (agent === 'grok-build' || agent === 'cursor') return 'connectUnknown'
+      const cursorVerified = (preview.snapshot?.agents?.['cursor-agent']?.install as { verifiedProduct?: string } | undefined)?.verifiedProduct === 'cursor-agent' &&
+        preview.snapshot?.agents?.['cursor-agent']?.safeToStart === true
+      if (agent === 'grok-build' || (agent === 'cursor' && !cursorVerified)) return 'connectUnknown'
       if (agent === 'codex') {
         // A revoked connection still owns a process. An explicit recheck must
         // settle it before asking the registry for another catalog.
@@ -2076,7 +2078,7 @@ export function Desktop() {
         if (signal.aborted) return 'disconnectUnknown'
         return await reconnectCodex() ? 'connected' : 'connectUnknown'
       }
-      const host: PreviewAgent = agent === 'deepseek-harness' ? 'dsh' : agent
+      const host: PreviewAgent = agent === 'deepseek-harness' ? 'dsh' : agent === 'cursor' ? 'cursor-agent' : agent
       const result = await reconnectPreviewAccount(host, preview.snapshot, preview.run, signal)
       if (result === 'connected') setPreviewNotice(null)
       return result

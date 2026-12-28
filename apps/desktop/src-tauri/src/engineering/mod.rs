@@ -1,5 +1,6 @@
 //! Dedicated Codex process per engineering task. Chat threads never change policy.
 mod job;
+mod personal_sandbox;
 #[cfg(test)]
 mod tests;
 use crate::{

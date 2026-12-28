@@ -1,6 +1,7 @@
 # Codex 受控工程最小权限测试方案（待 Human 审批）
 
 - 状态：**HOLD**（`AUTH-B4-T1A` 当前保持关闭，**未经 Human 明确批准前不得在任何构建中启用**）
+- 技术准备模块：`apps/desktop/src-tauri/src/engineering/personal_sandbox.rs`（已实现并单测通过路径包含性、敏感路径黑名单、`32 KiB` diff 上限、SHA-256 绑定、变更前恢复快照/回滚校验与 JSONL 审计；未接入生产准入路径，门禁保持关闭）
 - 适用范围：仅限 **专用一次性测试工作树（Disposable Git Worktree）**，绝不触碰主仓库、Human 个人项目目录、Kody 分支、`integration/personal-mvp-s01-s02`、`main` 或 `/Applications/Libravion.app`。
 - 安全底线：`AUTH-B3` 保持 `REJECTED`，`REVIEWED_HUMAN_PTY` 保持 `false`，不关闭签名或完整性校验，不读取或写入 `.env*`、私钥、凭据文件。
 

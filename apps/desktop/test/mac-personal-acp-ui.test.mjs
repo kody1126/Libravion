@@ -124,3 +124,13 @@ test('MacAgentCard exposes enable -> connect -> disconnect/disable and refreshes
   assert.ok(calls.some(([cmd, agent]) => cmd === 'disable_mac_agent_runtime' && agent === 'antigravity'))
   assert.equal(refreshes, 4)
 })
+
+test('MacAgentCard exposes MiniMax isolated login copy command without touching ~/.minimax', async () => {
+  await act(async () => {
+    screen = TestRenderer.create(React.createElement(AgentAccountCenter, baseProps(makePreview(), async () => {})))
+  })
+  const btn = screen.root.findByProps({ id: 'agent-account-copyMinimaxLogin-minimax-code' })
+  assert.ok(btn, 'MiniMax isolated login copy button should exist')
+  await act(async () => { btn.props.onClick() })
+  assert.match(textOf(screen.root), /mcode --profile libravion-iso login/)
+})

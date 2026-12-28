@@ -218,3 +218,58 @@ test('malformed or incomplete values cannot appear as money, a free plan, an unk
   assert.equal(view(sparse).allowed, null)
   assert.equal(codexFailureDetail({ kind: '__proto__' }), '未取得结果')
 })
+
+test('previewQuota surfaces opted-in live AGY quota and verified Cursor connection honestly', () => {
+  const agyLive = previewQuota('antigravity', {
+    ...host,
+    previewSnapshot: {
+      schema: 1, mode: 'persistent-preview', closed: false, storeError: null,
+      agents: {
+        antigravity: {
+          label: 'Antigravity', connected: true, connecting: false, blocked: false, safeToStart: true,
+          quota: { status: 'ok', detail: 'Gemini Models: Weekly 75% / 5h 58%', buckets: [] },
+        },
+      },
+      sessions: [],
+    },
+    manifests: [{ agentId: 'antigravity', availability: 'ready', models: [] }],
+  }, null, nowMs)
+  assert.equal(agyLive.state, 'live')
+  assert.equal(agyLive.status, '已核对（分组保护）')
+  assert.match(agyLive.title, /75%/)
+
+  const cursorVerified = previewQuota('cursor-agent', {
+    ...host,
+    previewSnapshot: {
+      schema: 1, mode: 'persistent-preview', closed: false, storeError: null,
+      agents: {
+        'cursor-agent': {
+          label: 'Cursor', connected: true, connecting: false, blocked: false, safeToStart: true,
+          install: { available: true, verifiedProduct: 'cursor-agent' },
+          quota: { status: 'unavailable', buckets: [] },
+        },
+      },
+      sessions: [],
+    },
+    manifests: [{ agentId: 'cursor-agent', availability: 'ready', models: [] }],
+  }, null, nowMs)
+  assert.equal(cursorVerified.connection, '已连接')
+  assert.equal(cursorVerified.status, '不支持查询')
+
+  const cursorLegacy = previewQuota('cursor-agent', {
+    ...host,
+    previewSnapshot: {
+      schema: 1, mode: 'persistent-preview', closed: false, storeError: null,
+      agents: {
+        'cursor-agent': {
+          label: 'Cursor', connected: true, connecting: false, blocked: false, safeToStart: true,
+          install: { available: true },
+          quota: { status: 'unavailable', buckets: [] },
+        },
+      },
+      sessions: [],
+    },
+    manifests: [],
+  }, null, nowMs)
+  assert.equal(cursorLegacy.connection, '未确认独立连接')
+})

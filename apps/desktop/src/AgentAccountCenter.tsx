@@ -111,7 +111,7 @@ export function accountSummaryDetail(row: AccountRow): string {
   }
 }
 
-type MacOperation = 'inspectClient' | 'enableRuntime' | 'disableRuntime' | 'connectPreview' | 'disconnectPreview' | 'copyCursorLogin' | 'activate' | 'read' | 'login' | 'cancel' | 'reconnect' | 'disconnect' | 'select' | 'autoBind' | 'installer'
+type MacOperation = 'inspectClient' | 'enableRuntime' | 'disableRuntime' | 'connectPreview' | 'disconnectPreview' | 'copyCursorLogin' | 'copyMinimaxLogin' | 'activate' | 'read' | 'login' | 'cancel' | 'reconnect' | 'disconnect' | 'select' | 'autoBind' | 'installer'
 type MacTask = { agent: AccountAgentId; operation: MacOperation }
 
 function previewKeyFor(agent: AccountAgentId): 'dsh' | 'antigravity' | 'minimax-code' | 'cursor-agent' | null {
@@ -311,6 +311,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
         {primary}
         {autoBind && select()}
         {!codex && !offline && report?.personal && row.id === 'cursor' && action('copyCursorLogin', '复制登录命令', userBusy || checking)}
+        {!codex && !offline && report?.personal && row.id === 'minimax-code' && action('copyMinimaxLogin', '复制隔离登录命令', userBusy || checking)}
         {!codex && !offline && report?.personal && row.id !== 'grok-build' && !macPreviewEnabled && (!agy || report.antigravity === 'bound') &&
           action('enableRuntime', '授权启用本机运行', userBusy || checking)}
         {!codex && !offline && report?.personal && macPreviewEnabled && !macPreviewConnected &&
@@ -572,7 +573,7 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
   async function performMacOperation(operation: MacOperation, agent: AccountAgentId) {
     const macPreviewOp = operation === 'inspectClient' || operation === 'enableRuntime' ||
       operation === 'disableRuntime' || operation === 'connectPreview' ||
-      operation === 'disconnectPreview' || operation === 'copyCursorLogin'
+      operation === 'disconnectPreview' || operation === 'copyCursorLogin' || operation === 'copyMinimaxLogin'
     if (!mac || offline || inFlight.current || activeRender.current !== render ||
       (agent !== 'codex' && !macPreviewOp && operation !== 'select' && !(agent === 'antigravity' && operation === 'autoBind')) ||
       (!b1 && !macPreviewOp && operation !== 'activate' && operation !== 'select' && operation !== 'autoBind' && operation !== 'installer')) return
@@ -594,6 +595,13 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
           const ok = await copyToClipboard('cursor-agent login')
           if (generation === permissionGeneration.current) {
             setNotice(ok ? '已复制 cursor-agent login，请在终端完成官方登录后点击「核对登录状态」。' : '当前宿主不允许访问剪贴板，请在终端手动运行 cursor-agent login。')
+          }
+          break
+        }
+        case 'copyMinimaxLogin': {
+          const ok = await copyToClipboard('mcode --profile libravion-iso login')
+          if (generation === permissionGeneration.current) {
+            setNotice(ok ? '已复制 mcode --profile libravion-iso login，请在终端完成隔离登录后重新连接。' : '当前宿主不允许访问剪贴板，请在终端手动运行 mcode --profile libravion-iso login。')
           }
           break
         }
@@ -697,8 +705,12 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
           break
         }
       }
-    } catch {
-      setNotice('操作未完成，请核对当前连接。')
+    } catch (err: unknown) {
+      if (typeof err === 'string' && err.length > 0 && err.length <= 96 && !/[a-z0-9]{16}|@|[/\\]/i.test(err)) {
+        setNotice(err)
+      } else {
+        setNotice('操作未完成，请核对当前连接。')
+      }
     } finally {
       inFlight.current = false
       setMacTask(null)

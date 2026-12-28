@@ -35,11 +35,15 @@
 2. **后续应用内更新**：打开「软件更新」（仅保留「检查更新」作为主要入口），发现新版本（如 `0.2.0-preview.7` Build `424`）后确认下载、校验签名与 SHA-256、创建数据库快照、原子替换并自动重启；保留原有账号、会话、项目、Skill、MCP 及偏好。
 3. **失败恢复与回滚**：安装或新版本启动数据库校验失败时，保留现场快照与故障副本，退出后恢复备份应用与匹配的数据库快照。未确认退出的任务与 `AUTH-B3` / `AUTH-B4-T1A` 门禁会阻止更新覆盖正在运行的会话。
 
-## Build 426 主工作台桥接与受控工程方案
+## Build 427（`0.2.0-preview.10`）最终候选收口与受控工程准备
 
-- `apps/desktop/src-tauri/src/native_preview/mod.rs` 新增 `OwnedProcess` 与 `PreviewTransport::MacPersonal`，仅在用户通过 `.mac-personal-acp-opt-in.json` 显式授权且二进制摘要匹配时开放连接，未授权/离线/测试路径仍严格返回 `MAC_PREVIEW_CLOSED`。
-- `apps/desktop/src/Desktop.tsx`、`apps/desktop/src/agentCapability.ts` 与 `apps/desktop/src/AgentAccountCenter.tsx` 已打通「授权启用本机运行 → 连接运行时 → 断开连接 / 停用运行」闭环及主工作台模型/对话状态同步。
-- Codex 受控工程最小权限测试方案已整理至 `docs/delivery/CODEX-CONTROLLED-ENGINEERING-TEST-PLAN.md`（`AUTH-B4-T1A` 维持 `HOLD`，待 Human 明确审批后方可在专用一次性测试工作树内演练）。
+- **主工作台桥接与日常收口**：
+  - `apps/desktop/src-tauri/src/native_preview/mod.rs` 新增 `OwnedProcess` 与 `PreviewTransport::MacPersonal`，仅在用户通过 `.mac-personal-acp-opt-in.json` 显式授权且二进制/目录摘要匹配时开放连接；未授权/离线/测试路径仍严格返回 `MAC_PREVIEW_CLOSED`。
+  - `apps/desktop/src/Desktop.tsx`、`apps/desktop/src/agentCapability.ts`、`apps/desktop/src/AgentAccountCenter.tsx`、`apps/desktop/src/quotaModel.ts` 与 `apps/desktop/src/nativePreviewModel.ts` 完成「授权启用本机运行 → 连接运行时 → 断开连接 / 停用运行」、AGY 实时额度分组展示与耗尽拦截提示、Cursor 已核验连接与重连、MiniMax 隔离登录命令一键复制。
+  - AGY 连接成功后在锁外异步预取 `agy usage --json` 额度视图至 `inner.quota`，打开额度中心即可直接查看分组保护状态。
+- **`AUTH-B4-T1A` 窄范围个人工程准备**：
+  - 新增 `apps/desktop/src-tauri/src/engineering/personal_sandbox.rs`（路径越界/符号链接逃逸/敏感文件/CI 工作流拦截、`32 KiB` diff 上限、SHA-256 绑定、恢复快照与校验回滚、JSONL 审计记录），`3/3` 单测通过；`engineering::admit()` 与 `AUTH-B4-T1A` 维持 **HOLD**，`REVIEWED_HUMAN_PTY` 维持 `false`。
+  - 方案详见 `docs/delivery/CODEX-CONTROLLED-ENGINEERING-TEST-PLAN.md`。
 
 ## 与 Kody 后续成果的增量集成
 
