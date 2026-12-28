@@ -61,6 +61,9 @@ test('the rule of the focus order is not written too loose', () => {
   // Where the declaration sits inside the tag does not matter to the engine.
   assert.equal(missingDeclarations('<button type="button" tabIndex={0}>x</button>').length, 0)
   assert.equal(missingDeclarations('<a href="#x" tabIndex={0}>x</a>').length, 0)
+  // A negative tab index says the opposite: the Tab key skips that control.
+  assert.equal(missingDeclarations('<button type="button" tabIndex={-1}>x</button>').length, 1)
+  assert.equal(missingDeclarations('<a href="#x" tabIndex={-1}>x</a>').length, 1)
   // A control that declares nothing is still missing, arrow and all.
   assert.equal(missingDeclarations('<button type="button" onClick={() => x}>y</button>').length, 1)
   assert.equal(missingDeclarations('<button type="button" onClick={() => x} tabIndex={0}>y</button>').length, 0)

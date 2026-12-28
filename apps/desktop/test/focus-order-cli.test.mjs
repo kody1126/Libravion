@@ -62,6 +62,19 @@ test('the command reports a control that never joins the keyboard order', () => 
   assert.equal(readFileSync(file, 'utf8'), before, 'the report must not change the file')
 })
 
+test('a control that is deliberately not a tab stop is reported and not rewritten', () => {
+  const source = 'export const Widget = () => <button type="button" tabIndex={-1}>x</button>\n'
+  const { dir, file } = tempSource(source)
+  const reported = spawnSync(process.execPath, [script, '--check', '--src', dir], { encoding: 'utf8' })
+  assert.equal(reported.status, 1)
+  assert.match(reported.stderr, /never join the keyboard order/)
+  const repaired = spawnSync(process.execPath, [script, '--src', dir], { encoding: 'utf8' })
+  assert.equal(repaired.status, 1)
+  assert.match(repaired.stderr, /still sit outside the keyboard order/)
+  assert.match(readFileSync(file, 'utf8'), /tabIndex=\{-1\}/)
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /tabIndex=\{-1\}[^>]*tabIndex=/)
+})
+
 test('the command declares the missing places and then reports none', () => {
   const { dir, file } = tempSource('export const Widget = () => <button type="button">x</button>\n')
   const written = spawnSync(process.execPath, [script, '--src', dir], { encoding: 'utf8' })

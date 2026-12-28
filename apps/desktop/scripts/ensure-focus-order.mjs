@@ -26,7 +26,11 @@ import { fileURLToPath } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const srcDir = path.resolve(here, '..', 'src')
 
-const DECLARED = /\btabIndex\s*=/
+// A control declares its place when it carries a tab index that keeps it in
+// the order. A negative tab index says the opposite: the element is focusable
+// by script, but the Tab key skips it.
+const DECLARATION = /\btabIndex\s*=\s*\{\s*(-?\d+)\s*\}/
+const ANY_TABINDEX = /\btabIndex\s*=/
 
 /**
  * The end of an opening tag. A ">" inside an expression or a string belongs
@@ -72,10 +76,16 @@ function controlTags(source) {
   return found
 }
 
+/** Whether a control states its place in the sequential focus order. */
+function declaresItsPlace(attrs) {
+  const match = attrs.match(DECLARATION)
+  return !!match && Number(match[1]) >= 0
+}
+
 /** The controls of a source that never join the focus order. */
 export function missingDeclarations(source) {
   return controlTags(source)
-    .filter(control => !DECLARED.test(control.attrs))
+    .filter(control => !declaresItsPlace(control.attrs))
     .map(control => ({ index: control.index, kind: control.kind }))
 }
 
@@ -85,7 +95,7 @@ export function controlCounts(source) {
   let declared = 0
   for (const control of controlTags(source)) {
     controls += 1
-    if (DECLARED.test(control.attrs)) declared += 1
+    if (declaresItsPlace(control.attrs)) declared += 1
   }
   return { controls, declared }
 }
@@ -97,7 +107,10 @@ export function declareFocusOrder(source) {
   let out = ''
   let cursor = 0
   for (const control of tags) {
-    if (DECLARED.test(control.attrs)) continue
+    if (declaresItsPlace(control.attrs)) continue
+    // A control that already carries a tab index keeps it: replacing a
+    // deliberate "not a tab stop" is a decision for a person, not for a tool.
+    if (ANY_TABINDEX.test(control.attrs)) continue
     out += source.slice(cursor, control.index) + '<' + control.name + ' tabIndex={0}'
     cursor = control.index + 1 + control.name.length
     added += 1
@@ -147,7 +160,17 @@ export function run(argv = process.argv.slice(2)) {
       }
     }
   }
-  return { problems, added, files: files.length }
+  // What the repair could not fix: a control that deliberately sits outside
+  // the order. A person decides that, not a tool.
+  const unrepaired = []
+  for (const file of files) {
+    const after = readFileSync(file, 'utf8')
+    for (const item of missingDeclarations(after)) {
+      const line = after.slice(0, item.index).split('\n').length
+      unrepaired.push(path.relative(dir, file) + ':' + line + ' ' + item.kind)
+    }
+  }
+  return { problems, unrepaired, added, files: files.length }
 }
 
 function startedAsThisProgram() {
@@ -170,6 +193,12 @@ if (startedAsThisProgram()) {
     }
     console.log('every interactive control declares its place in the focus order')
   } else {
+    if (result.unrepaired.length > 0) {
+      console.error('declared ' + result.added + ' controls in ' + result.files + ' files')
+      console.error('these controls still sit outside the keyboard order and need a decision:')
+      for (const problem of result.unrepaired) console.error('  ' + problem)
+      process.exit(1)
+    }
     console.log('declared ' + result.added + ' controls in ' + result.files + ' files')
   }
 }
