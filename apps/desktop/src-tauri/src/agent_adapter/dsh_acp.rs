@@ -540,9 +540,26 @@ impl StdioAcpTransport {
     }
 
     pub(crate) fn attach(mut child: Child, live: bool) -> Result<Self, AcpError> {
-        let mut stdin = child.stdin.take().ok_or_else(|| AcpError::Io("missing child stdin".into()))?;
+        let stdin = child.stdin.take().ok_or_else(|| AcpError::Io("missing child stdin".into()))?;
         let stdout = child.stdout.take().ok_or_else(|| AcpError::Io("missing child stdout".into()))?;
         let stderr = child.stderr.take().ok_or_else(|| AcpError::Io("missing child stderr".into()))?;
+        Ok(Self::from_pipes(Some(child), stdin, stdout, stderr, live))
+    }
+
+    /// The caller already owns a pinned Darwin session, not a std Child.
+    /// Pipe attachment does not grant launch, login, or session permissions.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn attach_observed_pipes(stdin: File, stdout: File, stderr: File, live: bool) -> Self {
+        Self::from_pipes(None, stdin, stdout, stderr, live)
+    }
+
+    fn from_pipes(
+        child: Option<Child>,
+        mut stdin: impl Write + Send + 'static,
+        stdout: impl Read + Send + 'static,
+        stderr: impl Read + Send + 'static,
+        live: bool,
+    ) -> Self {
         let (tx, rx) = mpsc::sync_channel(64);
         thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
@@ -602,7 +619,7 @@ impl StdioAcpTransport {
                 if done.send(result).is_err() { break; }
             }
         });
-        Ok(Self { live, #[cfg(test)] partial: false, stream_id: new_stream_id(), child: Some(child), stdin: Some(writer), writes, rx })
+        Self { live, #[cfg(test)] partial: false, stream_id: new_stream_id(), child, stdin: Some(writer), writes, rx }
     }
 
     /// No queued update from a prior turn or account topology change may

@@ -25,6 +25,8 @@ mod workflow_access;
 mod workflow_barrier;
 #[cfg(target_os = "macos")]
 mod mac_antigravity;
+#[cfg(target_os = "macos")]
+mod mac_observed_acp;
 pub(crate) use session_lifecycle::Action as LifecycleAction;
 mod session_lifecycle;
 use session_lifecycle::Lifecycle;
