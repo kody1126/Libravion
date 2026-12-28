@@ -254,6 +254,10 @@ for pass in 1...(migration ? 3 : 2) {
     let schema = pass == 1 && prior != nil ? priorSchema : 14
     let config = NSWorkspace.OpenConfiguration()
     config.activates = false
+    // A background synthetic launch must not intercept the user's clicks.
+    // A WebKit menu can otherwise hold AppKit's quit request in a nested loop.
+    config.hides = !installed
+    config.hidesOthers = false
     config.createsNewApplicationInstance = true
     config.addsToRecentItems = false
     config.promptsUserIfNeeded = false
