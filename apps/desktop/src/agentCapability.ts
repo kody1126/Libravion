@@ -472,26 +472,30 @@ export function buildMinimaxManifest(input: MinimaxManifestInput): AgentCapabili
 
 export function buildCursorManifest(input: CursorManifestInput): AgentCapabilityManifest {
   const state = input.state
-  const install = (state?.install ?? {}) as { available?: boolean; ideDetected?: boolean }
+  const install = (state?.install ?? {}) as { available?: boolean; ideDetected?: boolean; verifiedProduct?: string }
   const available = install.available === true
+  const verifiedProduct = install.verifiedProduct === 'cursor-agent'
   const gateClosed = state?.safeToStart === false
   const ideDetected = install.ideDetected === true
   const hostBlocked = state?.blocked === true
   const signedOut = input.authStatus === 'signedOut' || state?.authState === 'needsLogin'
   const connected = state?.connected === true
   // A scan can find Grok while an older Cursor process is still serving the
-  // catalog. Schema 1 does not attest the launched product for this runtime.
-  const blocked = gateClosed || !available || hostBlocked || signedOut || connected
+  // catalog. Schema 1 does not attest the launched product for legacy runtimes;
+  // only the re-verified macOS opt-in path emits verifiedProduct === 'cursor-agent'.
+  const blocked = verifiedProduct
+    ? gateClosed || !available || hostBlocked || signedOut
+    : gateClosed || !available || hostBlocked || signedOut || connected
   const manifest: AgentCapabilityManifest = {
     agentId: 'cursor-agent',
     displayName: AGENT_DISPLAY_NAMES['cursor-agent'],
     badgeCode: AGENT_BADGE_CODES['cursor-agent'],
-    availability: blocked ? 'blocked_by_gate' : 'disconnected',
+    availability: blocked ? 'blocked_by_gate' : verifiedProduct && connected ? 'ready' : 'disconnected',
     connecting: state?.connecting === true,
     executionScope: 'local',
-    models: [],
+    models: verifiedProduct && !gateClosed && available && !signedOut ? modelsFromCatalog(input.catalog) : [],
     capabilities: {
-      plainTextChat: false,
+      plainTextChat: verifiedProduct && !blocked && connected,
       attachments: false,
       workspaceWriteAdmitted: false,
       cloudRelayAdmitted: false,
@@ -507,7 +511,7 @@ export function buildCursorManifest(input: CursorManifestInput): AgentCapability
     manifest.blockReasonUserCopy = 'Cursor 独立连接暂未开放。'
   } else if (hostBlocked) {
     manifest.blockReasonUserCopy = 'Cursor 当前无法连接，请核对安装或查看诊断。'
-  } else if (connected) {
+  } else if (!verifiedProduct && connected) {
     manifest.blockReasonUserCopy = CURSOR_IDENTITY_UNKNOWN
   } else if (signedOut) {
     manifest.blockReasonUserCopy = '请先在「设置 › Agent 与账户」核对命令行工具和授权。'

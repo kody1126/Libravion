@@ -1308,6 +1308,9 @@ export function Desktop() {
   if (adapter?.macHost) {
     if (adapter.blocked) codexManifest.blockReasonUserCopy = adapter.warning || '请在「Agent 与账户」核对 Codex 连接。'
     for (const manifest of previews) {
+      const hostKey = previewHostFor(manifest.agentId)
+      const hostState = hostKey ? preview.snapshot?.agents?.[hostKey] : undefined
+      if (hostState?.safeToStart === true) continue
       manifest.availability = 'blocked_by_gate'
       manifest.blockReasonUserCopy = '此 Agent 在 Mac 上暂不能连接。可在「Agent 与账户」检查安装。'
       manifest.capabilities.plainTextChat = false
@@ -1355,6 +1358,8 @@ export function Desktop() {
       return cursorManifest.blockReasonUserCopy ?? '当前连接产品未知，暂时无法发送。'
     if (preview.busy || accountReconnectInFlight.current) return '另一个会话正在执行，请等待其完成。'
     if (state?.authState === 'needsLogin') return '请先在「Agent 与账户」中核对登录。'
+    if (state?.safeToStart === true && !state.connected && !state.connecting)
+      return '请先在「Agent 与账户」连接该 Agent 运行时。'
     return state?.blocked === false && !state.connecting ? '' : '暂时无法开始新会话，请检查连接。'
   }
   const activeSessionKey = activePreviewSession

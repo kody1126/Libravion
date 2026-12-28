@@ -61,6 +61,18 @@ impl MacObservedAcp {
         self.io.as_mut().ok_or_else(|| AcpError::Disconnected("Darwin ACP connection closed".into()))
     }
 
+    pub(super) fn drain_unsolicited_frames(&mut self) -> Result<Vec<Value>, AcpError> {
+        self.io()?.drain_unsolicited_frames()
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        self.session.is_some() && self.io.is_some()
+    }
+
+    pub(super) fn close_evidence(&self) -> Option<StopEvidence> {
+        self.close_evidence
+    }
+
     /// Explicit idempotent close. Drop the pipe transport first so its input
     /// writer closes and its bounded reader queue cannot retain the owner.
     /// Only ObserveOnlySession may signal/reap the pinned child. In particular

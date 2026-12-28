@@ -7,10 +7,10 @@
 | 客户端 | 本机安装与核验 | 协议与认证探测结果 | 工作台对话 / 工程 | 限制与技术依据 |
 | --- | --- | --- | --- | --- |
 | Codex | 独立版 `0.179.0`（`/Library/Application Support/Libravion/providers/codex/0.179.0/bin/codex`） | 已有 app-server 路线；Codex `live4.log` 实测收到订阅账号、9 模型、额度、流式输出、停止及线程复用 | 对话已实现；工程受限 | 强化 `workspaceRoutingReady` 跨 `model/list` 阶段的身份核对（`native/chat/mod.rs`）。`AUTH-B3` 拒绝、`AUTH-B4-T1A` 暂停。 |
-| Antigravity | `~/.local/bin/agy` `1.6.4`，Google LLC (`EQHXZ8M8AV`)，SHA-256 `13582618…f926` 匹配 | `agy usage --json` 实测 Gemini 周 84% / 5h 93%，Claude/GPT 周 0%；`agy models` 返回 23 模型；隔离 `agy acp --stdio` 返回 ACP v1（`1.6.4`），但 `auth/status` 返回 `-32601` | 未开放工作台对话 | `mac_antigravity.rs` 已放开 `KNOWN`（1.6.2–1.6.4）；因无法证明额外 AI credits 已关闭且缺独立进程树退出证明，保持 `MAC_PREVIEW_CLOSED`。 |
-| DeepSeek Harness | `/Applications/DeepSeek Harness.app` `0.3.0-rc.4`，Apple 签名 `com.deepseek.dsh` / `NAN929V4UM` | 隔离 `dsh --profile acp` 返回 ACP v1（支持 `close`/`list`/`resume`），实测建立/关闭/恢复空会话，模型 `deepseek-v4-flash`（`off/low/high/max`） | 未开放工作台对话 | 用户目录 `~/.dsh/.credentials.yaml` 存在但未读取；`deepseek-official` 属 API 计费，未经授权不发付费请求。 |
-| MiniMax Code | `~/.minimax-code/releases/0.9.2`（树 SHA-256 `3b97f498…d88f`）+ fnm Node `v24.24.0`（`83f766c7…9c37`） | 隔离 HOME 下 `cli.js acp` 返回 ACP v1（`list/fork/resume/close`）；`session/new` 返回 `-32000 Authentication required: Run mcode login` | 未开放工作台对话 | 查询个人 `~/.minimax` 会触发本地数据库迁移，未授权变更。 |
-| Cursor | `~/.local/share/cursor-agent/versions/2026.12.15-99da7c2`（树 SHA-256 `e827e8b2…50d9`） | `cursor-agent status --output-format json` 实测 `Not logged in`；`cursor-agent models` 需登录；`cursor-agent acp` 返回 ACP v1（仅声明 `loadSession` 与 `list`，无 `resume/close`） | 未开放工作台对话 | 须由用户先执行 `cursor-agent login`，且订阅/按量计费边界待确认。 |
+| Antigravity | `~/.local/bin/agy` `1.6.4`，Google LLC (`EQHXZ8M8AV`)，SHA-256 `13582618…f926` 匹配 | Build 426 主工作台 `native_preview::Host` 实机通过：`Quota`（Gemini 周 75% / 5h 58%，Claude/GPT 周 0%）、`gemini-4-neon` 流式回复 `OK`（`used: 27246 / size: 1048576`）、`claude-opus-5-5` 硬拦截 `notSent`、断开重连与 `Resume` 恢复（8 模型） | 主工作台已桥接（需用户显式授权启用） | `auth/status` 返回 `-32601`；发送前强制校验 `agy usage --json`，`0%`/`disabled` 分组硬拦截以免动用 AI Credits；工具权限默认拒绝。 |
+| DeepSeek Harness | `/Applications/DeepSeek Harness.app` `0.3.0-rc.4`，Apple 签名 `com.deepseek.dsh` / `NAN929V4UM` | Build 426 主工作台 `native_preview::Host`（隔离 `DSH_HOME`）实机通过：`Connect` → `New` → `Disconnect` → `Connect` → `Resume ok=true` → `Disconnect` | 主工作台已桥接（默认隔离模式，需用户显式授权） | 用户目录 `~/.dsh/.credentials.yaml` 存在但未读取；`deepseek-official` 属 API 计费，未经授权不发付费请求。 |
+| MiniMax Code | `~/.minimax-code/releases/0.9.2`（树 SHA-256 `3b97f498…d88f`）+ fnm Node `v24.24.0`（`83f766c7…9c37`） | Build 426 主工作台 `native_preview::Host`（隔离 `--profile libravion-iso`）实机通过：`connected=true authState="needsLogin" sessionList=true sessionResume=true`，断开后标记清理 | 主工作台已桥接（隔离 `--profile libravion-iso`，待终端登录） | 隔离模式不触碰也不迁移 `~/.minimax`；未登录时 `session/list` 返回 `-32000` 并诚实标记 `needsLogin`。 |
+| Cursor | `~/.local/share/cursor-agent/versions/2026.12.15-99da7c2`（树 SHA-256 `e827e8b2…50d9`） | Build 426 主工作台 `native_preview::Host` 实机通过：`connected=true authState="needsLogin" protocol=1 list=true resume=false`；运行期跳过顶层 `.running/` 临时锁目录保留代码树校验 | 主工作台已桥接（`verifiedProduct="cursor-agent"`，待 `cursor-agent login`） | ACP v1 无 `resume/close`；须由用户先执行 `cursor-agent login`，且订阅/按量计费边界待确认。 |
 | Grok Build | `/Applications/Grok Build.app`（Bundle ID `com.todesktop.230313mzl4w4u92`，可执行文件 `Cursor`） | `grok-build` 启动器直接委托 `~/.local/bin/cursor-agent`；`~/.grok/agent-host-daemon` 为签名内部桌面 worker | 无独立运行时 | 严格禁止将 Cursor 账号或内部 daemon 冒充为独立 Grok Build 运行时。 |
 
 ## 本机配置与资源复用
@@ -34,6 +34,12 @@
 1. **最后一次人工引导安装**：在 Libravion 空闲并完全退出后，备份 `/Applications/Libravion.app` 与 `~/Library/Application Support/com.libravion.desktop.personal`（保留 `.codex-b1-opt-in`、`updater/`、`workspace-v1/`），安装引导版 `0.2.0-preview.6`（Build `423`）并保持原标识和数据目录。若 macOS 拦截，立即停止。
 2. **后续应用内更新**：打开「软件更新」（仅保留「检查更新」作为主要入口），发现新版本（如 `0.2.0-preview.7` Build `424`）后确认下载、校验签名与 SHA-256、创建数据库快照、原子替换并自动重启；保留原有账号、会话、项目、Skill、MCP 及偏好。
 3. **失败恢复与回滚**：安装或新版本启动数据库校验失败时，保留现场快照与故障副本，退出后恢复备份应用与匹配的数据库快照。未确认退出的任务与 `AUTH-B3` / `AUTH-B4-T1A` 门禁会阻止更新覆盖正在运行的会话。
+
+## Build 426 主工作台桥接与受控工程方案
+
+- `apps/desktop/src-tauri/src/native_preview/mod.rs` 新增 `OwnedProcess` 与 `PreviewTransport::MacPersonal`，仅在用户通过 `.mac-personal-acp-opt-in.json` 显式授权且二进制摘要匹配时开放连接，未授权/离线/测试路径仍严格返回 `MAC_PREVIEW_CLOSED`。
+- `apps/desktop/src/Desktop.tsx`、`apps/desktop/src/agentCapability.ts` 与 `apps/desktop/src/AgentAccountCenter.tsx` 已打通「授权启用本机运行 → 连接运行时 → 断开连接 / 停用运行」闭环及主工作台模型/对话状态同步。
+- Codex 受控工程最小权限测试方案已整理至 `docs/delivery/CODEX-CONTROLLED-ENGINEERING-TEST-PLAN.md`（`AUTH-B4-T1A` 维持 `HOLD`，待 Human 明确审批后方可在专用一次性测试工作树内演练）。
 
 ## 与 Kody 后续成果的增量集成
 

@@ -12,7 +12,7 @@
 
 use super::mac_observed_acp::MacObservedAcp;
 use super::PreviewAgent;
-use crate::agent_adapter::dsh_acp::{AcpClient, AcpError, AcpTransport};
+use crate::agent_adapter::dsh_acp::{AcpClient, AcpTransport};
 use crate::local_resources::handoff;
 use crate::native::darwin_session::ObserveOnlySession;
 use crate::{mac_desktop, mac_environment, provider_stats, Core, Ipc, Result};
@@ -111,15 +111,22 @@ fn write_opt_in(data_root: &Path, ledger: &OptInLedger) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn opted_in_entry(data_root: &Path, agent: PreviewAgent) -> Option<OptInEntry> {
+    read_opt_in(data_root)
+        .agents
+        .remove(agent.key())
+        .filter(|entry| entry.enabled)
+}
+
 fn marker_path(root: &Path, agent: PreviewAgent) -> PathBuf {
     root.join(format!(".mac-acp-active-{}", agent.key()))
 }
 
-fn marker_exists(root: &Path, agent: PreviewAgent) -> bool {
+pub(super) fn marker_exists(root: &Path, agent: PreviewAgent) -> bool {
     !matches!(marker_path(root, agent).symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
-fn acquire_marker(root: &Path, agent: PreviewAgent) -> Result<File> {
+pub(super) fn acquire_marker(root: &Path, agent: PreviewAgent) -> Result<File> {
     fs::create_dir_all(root)?;
     let path = marker_path(root, agent);
     let file = OpenOptions::new()
@@ -134,7 +141,7 @@ fn acquire_marker(root: &Path, agent: PreviewAgent) -> Result<File> {
     Ok(file)
 }
 
-fn release_marker(root: &Path, agent: PreviewAgent, file: &File) -> bool {
+pub(super) fn release_marker(root: &Path, agent: PreviewAgent, file: &File) -> bool {
     let path = marker_path(root, agent);
     let (Ok(before), Ok(now)) = (file.metadata(), path.symlink_metadata()) else {
         return false;
@@ -184,6 +191,15 @@ fn sha256_tree_hex(root: &Path) -> Result<String> {
             }
             let path = child?.path();
             let meta = path.symlink_metadata()?;
+            // cursor-agent writes a transient PID file under `<version>/.running/`
+            // while active; skip only that exact top-level runtime lock directory
+            // so the immutable code tree remains hash-verified even while running.
+            if dir == root
+                && path.file_name().is_some_and(|n| n == ".running")
+                && meta.is_dir()
+            {
+                continue;
+            }
             if meta.is_dir() {
                 dirs.push(path);
             } else if meta.is_file() {
@@ -337,7 +353,7 @@ pub(crate) fn check_agy_quota_value(usage: &Value, model_id: &str) -> Result<Str
     Ok(format!("{target_group} · {}", summary.join(" / ")))
 }
 
-fn verify_agy_live_quota(model_id: &str) -> Result<String> {
+pub(super) fn read_agy_quota_json() -> Result<Value> {
     let home = user_home()?;
     let exe = home.join(".local/bin/agy");
     let dir = tempfile::Builder::new()
@@ -376,11 +392,72 @@ fn verify_agy_live_quota(model_id: &str) -> Result<String> {
             }
         }
     };
-    let parsed: Value = serde_json::from_str(&raw)?;
+    Ok(serde_json::from_str(&raw)?)
+}
+
+pub(super) fn parse_agy_quota_view(usage: &Value) -> Result<Value> {
+    if usage["status"] != "SUCCESS" {
+        return Err("未能确认 Antigravity 额度状态".into());
+    }
+    let groups = usage
+        .pointer("/command/data/groups")
+        .and_then(Value::as_array)
+        .ok_or("Antigravity 额度分组格式无法识别")?;
+    let mut buckets_out = Vec::new();
+    let mut summaries = Vec::new();
+    for group in groups {
+        let group_name = group["name"].as_str().unwrap_or("未知分组");
+        let Some(buckets) = group["buckets"].as_array() else {
+            continue;
+        };
+        let mut parts = Vec::new();
+        for bucket in buckets {
+            let disabled = bucket["disabled"].as_bool().unwrap_or(false);
+            let name = bucket["name"].as_str().unwrap_or("额度");
+            let fraction = bucket["remaining_fraction"].as_f64();
+            let pct = fraction
+                .filter(|f| f.is_finite())
+                .map(|f| (f.clamp(0.0, 1.0) * 100.0).round() as i64);
+            if disabled {
+                parts.push(format!("{name} 已禁用"));
+            } else if let Some(p) = pct {
+                parts.push(format!("{name} {p}%"));
+            } else {
+                parts.push(format!("{name} 未知"));
+            }
+            buckets_out.push(json!({
+                "group": group_name,
+                "bucketId": bucket.get("id").and_then(Value::as_str).unwrap_or(""),
+                "bucketName": name,
+                "window": bucket.get("window").and_then(Value::as_str),
+                "disabled": disabled,
+                "remainingPercent": if disabled { Some(0) } else { pct },
+                "usedPercent": if disabled { Some(100) } else { pct.map(|p| 100 - p) },
+                "resetTime": bucket.get("reset_time").and_then(Value::as_str),
+            }));
+        }
+        if !parts.is_empty() {
+            summaries.push(format!("{group_name}: {}", parts.join(" / ")));
+        }
+    }
+    Ok(json!({
+        "status": "ok",
+        "detail": summaries.join("；"),
+        "buckets": buckets_out,
+    }))
+}
+
+pub(super) fn read_agy_quota_view() -> Result<Value> {
+    let usage = read_agy_quota_json()?;
+    parse_agy_quota_view(&usage)
+}
+
+pub(super) fn verify_agy_live_quota(model_id: &str) -> Result<String> {
+    let parsed = read_agy_quota_json()?;
     check_agy_quota_value(&parsed, model_id)
 }
 
-fn spawn_agent(
+pub(super) fn spawn_agent(
     agent: PreviewAgent,
     mode: &str,
     workspace: &Path,
@@ -537,6 +614,22 @@ impl MacPersonalAcpHost {
         json!({ "agents": agents })
     }
 
+    pub(crate) fn shutdown_agent(&self, acp_root: &Path, agent: PreviewAgent) {
+        let Ok(mut conns) = self.conns.lock() else {
+            return;
+        };
+        if let Some(mut conn) = conns.remove(agent.key()) {
+            conn.cancel_flag.store(true, Ordering::Release);
+            if let (Some(sid), true) = (conn.session_id.take(), conn.supports_close) {
+                let _ = conn.client.close_session(&sid, Duration::from_secs(3));
+            }
+            let evidence = conn.client.transport_mut().close();
+            if evidence.is_some_and(|ev| ev.root_exit_confirmed) {
+                let _ = release_marker(acp_root, agent, &conn.marker);
+            }
+        }
+    }
+
     pub(crate) fn shutdown_all(&self, acp_root: &Path) {
         let Ok(mut conns) = self.conns.lock() else {
             return;
@@ -683,7 +776,7 @@ pub(crate) async fn disable_mac_agent_runtime(
     let core = window.state::<Core>();
     let host = window.state::<MacPersonalAcpHost>();
     let acp_root = core.data_root.join("mac-personal-acp");
-    host.shutdown_all(&acp_root);
+    host.shutdown_agent(&acp_root, agent);
     let mut ledger = read_opt_in(&core.data_root);
     ledger.agents.remove(agent.key());
     write_opt_in(&core.data_root, &ledger).map_err(|e| e.to_string())?;
@@ -985,5 +1078,353 @@ mod tests {
         write_opt_in(dir.path(), &next).unwrap();
         let reloaded = read_opt_in(dir.path());
         assert_eq!(reloaded.agents.get("antigravity").unwrap().mode, "personal");
+    }
+
+    #[test]
+    fn mac_preview_host_stays_closed_when_unopted_or_tampered() {
+        use crate::native_preview::{Host, Request, ALL_PREVIEW_AGENTS, MAC_PREVIEW_CLOSED};
+        let data = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let preview_root = data.path().join("native-preview");
+        let host = Host::new(preview_root.clone()).with_mac_opt_in_root(data.path().to_path_buf());
+
+        let snap = host.handle(Request::Status {}, |_| {}).unwrap();
+        for agent in ALL_PREVIEW_AGENTS {
+            assert_eq!(snap["agents"][agent.key()]["safeToStart"], false);
+            assert_eq!(snap["agents"][agent.key()]["blocked"], true);
+            assert_eq!(snap["agents"][agent.key()]["reason"], MAC_PREVIEW_CLOSED);
+            let err = host
+                .handle(Request::Connect { agent }, |_| {})
+                .unwrap_err();
+            assert!(err.contains(MAC_PREVIEW_CLOSED) || err.contains("macOS"));
+        }
+
+        // Write an opt-in entry with a deliberately wrong fingerprint: must fail closed.
+        let mut ledger = OptInLedger {
+            schema: 1,
+            agents: BTreeMap::new(),
+        };
+        ledger.agents.insert(
+            "antigravity".into(),
+            OptInEntry {
+                enabled: true,
+                mode: "personal".into(),
+                pinned_fingerprint: "0".repeat(64),
+                authorized_at: 1,
+            },
+        );
+        write_opt_in(data.path(), &ledger).unwrap();
+        let tampered = host.handle(Request::Status {}, |_| {}).unwrap();
+        assert_eq!(tampered["agents"]["antigravity"]["safeToStart"], false);
+        assert_eq!(tampered["agents"]["antigravity"]["blocked"], true);
+        assert!(host
+            .handle(
+                Request::Connect {
+                    agent: PreviewAgent::Antigravity
+                },
+                |_| {}
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn agy_quota_view_reports_disabled_and_exhausted_groups_honestly() {
+        let sample = json!({
+            "status": "SUCCESS",
+            "command": {
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Gemini Models",
+                            "buckets": [
+                                {"id": "wk", "name": "Weekly", "window": "week", "remaining_fraction": 0.84, "disabled": false}
+                            ]
+                        },
+                        {
+                            "name": "Claude and GPT models",
+                            "buckets": [
+                                {"id": "5h", "name": "Five Hour", "window": "5h", "remaining_fraction": 1.0, "disabled": true}
+                            ]
+                        }
+                    ]
+                }
+            }
+        });
+        let view = parse_agy_quota_view(&sample).unwrap();
+        assert_eq!(view["status"], "ok");
+        assert_eq!(view["buckets"][0]["remainingPercent"], 84);
+        assert_eq!(view["buckets"][1]["disabled"], true);
+        assert_eq!(view["buckets"][1]["remainingPercent"], 0);
+        assert!(view["detail"].as_str().unwrap().contains("Gemini Models"));
+        assert!(view["detail"].as_str().unwrap().contains("已禁用"));
+    }
+
+    #[test]
+    fn mac_personal_transport_filters_harmless_metadata_and_keeps_usage_update() {
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let cwd = dir.path().canonicalize().unwrap();
+        let args = [
+            "-c",
+            concat!(
+                "printf '%s\\n' ",
+                r#"'{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"available_commands_update","availableCommands":[]}}}' "#,
+                r#"'{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"usage_update","used":10,"size":100}}}' "#,
+                r#"'{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"OK"}}}}'"#,
+            ),
+        ];
+        let (session, stdin, stdout, stderr) =
+            ObserveOnlySession::spawn_interactive(Path::new("/bin/sh"), &args, &[], &cwd).unwrap();
+        let observed = MacObservedAcp::attach(session, stdin, stdout, stderr);
+        let mut transport = super::super::PreviewTransport::MacPersonal {
+            inner: Box::new(observed),
+            filtered: true,
+        };
+        let first = transport.recv(Duration::from_secs(2)).unwrap();
+        assert_eq!(
+            first.pointer("/params/update/sessionUpdate").and_then(Value::as_str),
+            Some("usage_update")
+        );
+        let second = transport.recv(Duration::from_secs(2)).unwrap();
+        assert_eq!(
+            second.pointer("/params/update/sessionUpdate").and_then(Value::as_str),
+            Some("agent_message_chunk")
+        );
+        transport.shutdown();
+        assert_eq!(transport.mac_personal_exit_confirmed(), Some(true));
+    }
+
+    #[test]
+    fn mac_personal_before_control_drains_idle_metadata_and_rejects_unsolicited_chunks() {
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let cwd = dir.path().canonicalize().unwrap();
+        let ok_args = [
+            "-c",
+            concat!(
+                "printf '%s\\n' ",
+                r#"'{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"available_commands_update","availableCommands":[]}}}' "#,
+                r#"'{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}'; "#,
+                "sleep 1",
+            ),
+        ];
+        let (session, stdin, stdout, stderr) =
+            ObserveOnlySession::spawn_interactive(Path::new("/bin/sh"), &ok_args, &[], &cwd).unwrap();
+        let observed = MacObservedAcp::attach(session, stdin, stdout, stderr);
+        let mut transport = super::super::PreviewTransport::MacPersonal {
+            inner: Box::new(observed),
+            filtered: true,
+        };
+        std::thread::sleep(Duration::from_millis(120));
+        assert!(transport.before_control().is_ok());
+        transport.shutdown();
+        assert_eq!(transport.mac_personal_exit_confirmed(), Some(true));
+
+        let bad_args = [
+            "-c",
+            concat!(
+                "printf '%s\\n' ",
+                r#"'{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"sneaky"}}}}'; "#,
+                "sleep 1",
+            ),
+        ];
+        let (session, stdin, stdout, stderr) =
+            ObserveOnlySession::spawn_interactive(Path::new("/bin/sh"), &bad_args, &[], &cwd).unwrap();
+        let observed = MacObservedAcp::attach(session, stdin, stdout, stderr);
+        let mut bad_transport = super::super::PreviewTransport::MacPersonal {
+            inner: Box::new(observed),
+            filtered: true,
+        };
+        std::thread::sleep(Duration::from_millis(120));
+        assert!(bad_transport.before_control().is_err());
+        bad_transport.shutdown();
+        assert_eq!(bad_transport.mac_personal_exit_confirmed(), Some(true));
+    }
+
+    #[test]
+    #[ignore = "live on-machine probe touching real local agent CLIs"]
+    fn live_main_bridge_all_agents() {
+        use crate::native_preview::{ExpectedSelection, Host, Request};
+        let data = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let preview_root = data.path().join("native-preview");
+
+        let mut ledger = OptInLedger {
+            schema: 1,
+            agents: BTreeMap::new(),
+        };
+        for agent in super::super::ALL_PREVIEW_AGENTS {
+            let (fp, path) = verify_runtime(agent).unwrap_or_else(|e| panic!("verify {:?}: {e}", agent));
+            println!("VERIFIED {:?}: fp={} path={path}", agent, &fp[..16]);
+            ledger.agents.insert(
+                agent.key().into(),
+                OptInEntry {
+                    enabled: true,
+                    mode: if agent == PreviewAgent::Antigravity { "personal" } else { "isolated" }.into(),
+                    pinned_fingerprint: fp,
+                    authorized_at: now_secs(),
+                },
+            );
+        }
+        write_opt_in(data.path(), &ledger).unwrap();
+
+        let host = Host::new(preview_root.clone())
+            .with_no_provider(false)
+            .with_mac_opt_in_root(data.path().to_path_buf());
+
+        // 1. Antigravity: Connect -> Quota -> New -> Select(gemini) -> Send -> Disconnect -> Connect -> Resume -> Blocked Claude Send -> Disconnect
+        let snap = host.handle(Request::Connect { agent: PreviewAgent::Antigravity }, |_| {}).expect("agy connect");
+        assert_eq!(snap["agents"]["antigravity"]["connected"], true);
+        let q = host.handle(Request::Quota { agent: PreviewAgent::Antigravity }, |_| {}).expect("agy quota");
+        println!("AGY_QUOTA: {}", q["agents"]["antigravity"]["quota"]["detail"]);
+
+        let created = host.handle(Request::New { agent: PreviewAgent::Antigravity }, |_| {}).expect("agy new");
+        let agy_id = created["createdSessionId"].as_str().unwrap().to_string();
+        let agy_cfg = created["sessions"].as_array().unwrap().iter()
+            .find(|s| s["id"] == agy_id).unwrap()["config"].clone();
+        let gemini_model = agy_cfg["models"].as_array().unwrap().iter()
+            .find_map(|m| m["value"].as_str().filter(|v| v.starts_with("gemini-")))
+            .expect("gemini model").to_string();
+        let claude_model = agy_cfg["models"].as_array().unwrap().iter()
+            .find_map(|m| m["value"].as_str().filter(|v| v.starts_with("claude-")))
+            .map(str::to_string);
+        let model_key = agy_cfg["modelConfigId"].as_str().unwrap_or("model").to_string();
+        let selected = host.handle(Request::Select {
+            agent: PreviewAgent::Antigravity,
+            id: agy_id.clone(),
+            key: model_key.clone(),
+            value: gemini_model.clone(),
+        }, |_| {}).expect("agy select gemini");
+        let req_id = selected["agents"]["antigravity"]["next"].as_str().unwrap().to_string();
+        let effort = selected["sessions"].as_array().unwrap().iter()
+            .find(|s| s["id"] == agy_id).unwrap()["effort"].as_str().map(str::to_string);
+        let mut deltas = String::new();
+        let mut kinds = Vec::new();
+        let sent = host.handle_ipc(Request::Send {
+            agent: PreviewAgent::Antigravity,
+            id: agy_id.clone(),
+            request: req_id,
+            text: "Reply with exactly OK".into(),
+            selection: ExpectedSelection { model: gemini_model.clone(), effort: effort.clone() },
+        }, |ev| {
+            let k = ev["kind"].as_str().unwrap_or("").to_string();
+            if k == "delta" {
+                deltas.push_str(ev["payload"].as_str().unwrap_or(""));
+            }
+            kinds.push(k);
+        }).expect("agy send gemini");
+        println!("AGY_GEMINI_SEND: model={gemini_model} kinds={kinds:?} text={deltas:?} notSent={}", sent.get("notSent").is_some());
+        assert!(sent.get("notSent").is_none(), "expected real send, got {sent}");
+
+        if let Some(c_model) = claude_model {
+            let sel_c = host.handle(Request::Select {
+                agent: PreviewAgent::Antigravity,
+                id: agy_id.clone(),
+                key: model_key,
+                value: c_model.clone(),
+            }, |_| {}).expect("agy select claude");
+            let c_req = sel_c["agents"]["antigravity"]["next"].as_str().unwrap().to_string();
+            let c_eff = sel_c["sessions"].as_array().unwrap().iter()
+                .find(|s| s["id"] == agy_id).unwrap()["effort"].as_str().map(str::to_string);
+            let blocked = host.handle_ipc(Request::Send {
+                agent: PreviewAgent::Antigravity,
+                id: agy_id.clone(),
+                request: c_req,
+                text: "Should be blocked".into(),
+                selection: ExpectedSelection { model: c_model.clone(), effort: c_eff },
+            }, |_| {}).expect("blocked receipt");
+            println!("AGY_CLAUDE_GUARD: model={c_model} receipt={blocked}");
+            assert!(blocked.get("notSent").is_some(), "Claude/GPT 0% group must be blocked!");
+        }
+
+        host.handle(Request::Disconnect { agent: PreviewAgent::Antigravity }, |_| {}).expect("agy disconnect 1");
+        assert!(!marker_exists(&preview_root, PreviewAgent::Antigravity));
+        let reconn = host.handle(Request::Connect { agent: PreviewAgent::Antigravity }, |_| {}).expect("agy reconnect");
+        assert_eq!(reconn["agents"]["antigravity"]["connected"], true);
+        let resumed = host.handle(Request::Resume { agent: PreviewAgent::Antigravity, id: agy_id }, |_| {});
+        println!("AGY_RESUME_RESULT: {resumed:?}");
+        host.handle(Request::Disconnect { agent: PreviewAgent::Antigravity }, |_| {}).expect("agy disconnect 2");
+        assert!(!marker_exists(&preview_root, PreviewAgent::Antigravity));
+
+        // 2. DSH isolated
+        let dsh_conn = host.handle(Request::Connect { agent: PreviewAgent::Dsh }, |_| {}).expect("dsh connect");
+        assert_eq!(dsh_conn["agents"]["dsh"]["connected"], true);
+        let dsh_new = host.handle(Request::New { agent: PreviewAgent::Dsh }, |_| {}).expect("dsh new");
+        let dsh_id = dsh_new["createdSessionId"].as_str().unwrap().to_string();
+        host.handle(Request::Disconnect { agent: PreviewAgent::Dsh }, |_| {}).expect("dsh disconnect 1");
+        assert!(!marker_exists(&preview_root, PreviewAgent::Dsh));
+        host.handle(Request::Connect { agent: PreviewAgent::Dsh }, |_| {}).expect("dsh reconnect");
+        let dsh_res = host.handle(Request::Resume { agent: PreviewAgent::Dsh, id: dsh_id }, |_| {});
+        println!("DSH_RESUME_RESULT: ok={}", dsh_res.is_ok());
+        host.handle(Request::Disconnect { agent: PreviewAgent::Dsh }, |_| {}).expect("dsh disconnect 2");
+        assert!(!marker_exists(&preview_root, PreviewAgent::Dsh));
+
+        // 3. MiniMax Code isolated (--profile libravion-iso)
+        let mm = host.handle(Request::Connect { agent: PreviewAgent::MiniMaxCode }, |_| {}).expect("minimax connect");
+        println!("MINIMAX_STATE: connected={} authState={}", mm["agents"]["minimax-code"]["connected"], mm["agents"]["minimax-code"]["authState"]);
+        host.handle(Request::Disconnect { agent: PreviewAgent::MiniMaxCode }, |_| {}).expect("minimax disconnect");
+        assert!(!marker_exists(&preview_root, PreviewAgent::MiniMaxCode));
+
+        // 4. Cursor Agent
+        let cur = host.handle(Request::Connect { agent: PreviewAgent::CursorAgent }, |_| {}).expect("cursor connect");
+        println!(
+            "CURSOR_STATE: connected={} authState={} list={} resume={} verifiedProduct={}",
+            cur["agents"]["cursor-agent"]["connected"],
+            cur["agents"]["cursor-agent"]["authState"],
+            cur["agents"]["cursor-agent"]["hello"]["sessionList"],
+            cur["agents"]["cursor-agent"]["hello"]["sessionResume"],
+            cur["agents"]["cursor-agent"]["install"]["verifiedProduct"],
+        );
+        host.handle(Request::Disconnect { agent: PreviewAgent::CursorAgent }, |_| {}).expect("cursor disconnect");
+        assert!(!marker_exists(&preview_root, PreviewAgent::CursorAgent));
+    }
+
+    #[test]
+    #[ignore = "live on-machine probe touching MiniMax isolated profile and Cursor CLI"]
+    fn live_main_bridge_minimax_and_cursor() {
+        use crate::native_preview::{Host, Request};
+        let data = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let preview_root = data.path().join("native-preview");
+        let mut ledger = OptInLedger {
+            schema: 1,
+            agents: BTreeMap::new(),
+        };
+        for agent in [PreviewAgent::MiniMaxCode, PreviewAgent::CursorAgent] {
+            let (fp, path) = verify_runtime(agent).unwrap_or_else(|e| panic!("verify {:?}: {e}", agent));
+            println!("VERIFIED {:?}: fp={} path={path}", agent, &fp[..16]);
+            ledger.agents.insert(
+                agent.key().into(),
+                OptInEntry {
+                    enabled: true,
+                    mode: "isolated".into(),
+                    pinned_fingerprint: fp,
+                    authorized_at: now_secs(),
+                },
+            );
+        }
+        write_opt_in(data.path(), &ledger).unwrap();
+        let host = Host::new(preview_root.clone())
+            .with_no_provider(false)
+            .with_mac_opt_in_root(data.path().to_path_buf());
+
+        let mm = host.handle(Request::Connect { agent: PreviewAgent::MiniMaxCode }, |_| {}).expect("minimax connect");
+        println!(
+            "MINIMAX_STATE: connected={} authState={} sessionList={} sessionResume={}",
+            mm["agents"]["minimax-code"]["connected"],
+            mm["agents"]["minimax-code"]["authState"],
+            mm["agents"]["minimax-code"]["hello"]["sessionList"],
+            mm["agents"]["minimax-code"]["hello"]["sessionResume"],
+        );
+        host.handle(Request::Disconnect { agent: PreviewAgent::MiniMaxCode }, |_| {}).expect("minimax disconnect");
+        assert!(!marker_exists(&preview_root, PreviewAgent::MiniMaxCode));
+
+        let cur = host.handle(Request::Connect { agent: PreviewAgent::CursorAgent }, |_| {}).expect("cursor connect");
+        println!(
+            "CURSOR_STATE: connected={} authState={} protocol={} list={} resume={} verifiedProduct={}",
+            cur["agents"]["cursor-agent"]["connected"],
+            cur["agents"]["cursor-agent"]["authState"],
+            cur["agents"]["cursor-agent"]["hello"]["protocolVersion"],
+            cur["agents"]["cursor-agent"]["hello"]["sessionList"],
+            cur["agents"]["cursor-agent"]["hello"]["sessionResume"],
+            cur["agents"]["cursor-agent"]["install"]["verifiedProduct"],
+        );
+        host.handle(Request::Disconnect { agent: PreviewAgent::CursorAgent }, |_| {}).expect("cursor disconnect");
+        assert!(!marker_exists(&preview_root, PreviewAgent::CursorAgent));
     }
 }

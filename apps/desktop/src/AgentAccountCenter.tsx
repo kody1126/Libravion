@@ -111,8 +111,15 @@ export function accountSummaryDetail(row: AccountRow): string {
   }
 }
 
-type MacOperation = 'inspectClient' | 'enableRuntime' | 'copyCursorLogin' | 'activate' | 'read' | 'login' | 'cancel' | 'reconnect' | 'disconnect' | 'select' | 'autoBind' | 'installer'
+type MacOperation = 'inspectClient' | 'enableRuntime' | 'disableRuntime' | 'connectPreview' | 'disconnectPreview' | 'copyCursorLogin' | 'activate' | 'read' | 'login' | 'cancel' | 'reconnect' | 'disconnect' | 'select' | 'autoBind' | 'installer'
 type MacTask = { agent: AccountAgentId; operation: MacOperation }
+
+function previewKeyFor(agent: AccountAgentId): 'dsh' | 'antigravity' | 'minimax-code' | 'cursor-agent' | null {
+  if (agent === 'deepseek-harness') return 'dsh'
+  if (agent === 'cursor') return 'cursor-agent'
+  if (agent === 'antigravity' || agent === 'minimax-code') return agent
+  return null
+}
 
 function MacAgentCard({ row, status, host, local, admitted, offline, task, waiting, account, notice, onOperation }: {
   row: AccountRow
@@ -139,6 +146,10 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
   const runtime = host.codexRuntime
   const activation = host.macActivation
   const report = local.report
+  const previewKey = previewKeyFor(row.id)
+  const previewState = previewKey ? host.previewSnapshot?.agents?.[previewKey] : undefined
+  const macPreviewEnabled = !codex && row.id !== 'grok-build' && previewState?.safeToStart === true
+  const macPreviewConnected = macPreviewEnabled && previewState?.connected === true && previewState?.blocked !== true
   const agy = row.id === 'antigravity' && report?.personal && report.antigravity !== undefined &&
     report.antigravity !== 'unavailable'
   const connected = codex && admitted && runtime?.connected === true
@@ -173,7 +184,14 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
     : active === 'select' ? '选择文件中'
     : active === 'installer' ? '校验安装包中'
     : active === 'inspectClient' ? '正在核对'
-    : !codex ? checking ? '检查中' : report === null ? '连接异常' : row.id === 'grok-build' ? '无独立运行时' : '对话未启用'
+    : active === 'enableRuntime' ? '授权中'
+    : active === 'connectPreview' ? '正在连接'
+    : active === 'disconnectPreview' ? '正在断开'
+    : active === 'disableRuntime' ? '正在停用'
+    : !codex ? checking ? '检查中' : report === null ? '连接异常' : row.id === 'grok-build' ? '无独立运行时'
+      : macPreviewConnected ? '已连接'
+      : macPreviewEnabled ? '已授权 · 可连接'
+      : '对话未启用'
     : row.loginWaiting ? '等待登录'
     : active === 'disconnect' ? '正在断开'
     : active === 'read' ? '正在读取'
@@ -270,7 +288,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
           <span className="agent-badge agent-badge-sm agent-account-badge" aria-hidden="true">{row.badge}</span>
           <strong>{row.displayName}</strong>
         </div>
-        <span className={'agent-account-state' + (state === '可对话' || state === '可连接' ? ' ready' : '')}>{state}</span>
+        <span className={'agent-account-state' + (state === '可对话' || state === '可连接' || state === '已连接' || state === '已授权 · 可连接' ? ' ready' : '')}>{state}</span>
       </div>
       {!codex && !offline && !checking && <p className="agent-account-meta">安装 · {localStatus}</p>}
       {message && <p className="agent-account-meta">{message}</p>}
@@ -287,12 +305,20 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
             当前连接仅支持经审核的 0.179.0。不要用桌面内嵌程序、非官方包或替换认证文件。</p>}
         <p>此独立包用于核对版本、签名和安装位置。不会导入其他客户端的凭据。</p>
       </details>}
+      {!codex && !offline && report?.personal && row.id === 'minimax-code' && previewState?.authState === 'needsLogin' &&
+        <p className="agent-account-meta">隔离环境尚未登录，请在终端运行 mcode --profile libravion-iso login。</p>}
       {(primary || (codex && !offline)) && <div className="agent-account-actions">
         {primary}
         {autoBind && select()}
         {!codex && !offline && report?.personal && row.id === 'cursor' && action('copyCursorLogin', '复制登录命令', userBusy || checking)}
-        {!codex && !offline && report?.personal && row.id !== 'grok-build' && (!agy || report.antigravity === 'bound') &&
+        {!codex && !offline && report?.personal && row.id !== 'grok-build' && !macPreviewEnabled && (!agy || report.antigravity === 'bound') &&
           action('enableRuntime', '授权启用本机运行', userBusy || checking)}
+        {!codex && !offline && report?.personal && macPreviewEnabled && !macPreviewConnected &&
+          action('connectPreview', '连接运行时', userBusy || checking || previewState?.connecting === true, true)}
+        {!codex && !offline && report?.personal && macPreviewConnected &&
+          action('disconnectPreview', '断开连接', userBusy || checking)}
+        {!codex && !offline && report?.personal && macPreviewEnabled &&
+          action('disableRuntime', '停用运行', userBusy || checking)}
         {codex && !offline && <button tabIndex={0} type="button" className="control-link"
           aria-label={`${expanded ? '收起操作' : '更多操作'}（${row.displayName}）`} aria-expanded={expanded}
           onClick={() => { setExpanded(!expanded); setConfirmEpoch(null) }}>{expanded ? '收起操作' : '更多操作'}</button>}
@@ -544,9 +570,12 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
   }
 
   async function performMacOperation(operation: MacOperation, agent: AccountAgentId) {
+    const macPreviewOp = operation === 'inspectClient' || operation === 'enableRuntime' ||
+      operation === 'disableRuntime' || operation === 'connectPreview' ||
+      operation === 'disconnectPreview' || operation === 'copyCursorLogin'
     if (!mac || offline || inFlight.current || activeRender.current !== render ||
-      (agent !== 'codex' && operation !== 'inspectClient' && operation !== 'enableRuntime' && operation !== 'copyCursorLogin' && operation !== 'select' && !(agent === 'antigravity' && operation === 'autoBind')) ||
-      (!b1 && operation !== 'inspectClient' && operation !== 'enableRuntime' && operation !== 'copyCursorLogin' && operation !== 'activate' && operation !== 'select' && operation !== 'autoBind' && operation !== 'installer')) return
+      (agent !== 'codex' && !macPreviewOp && operation !== 'select' && !(agent === 'antigravity' && operation === 'autoBind')) ||
+      (!b1 && !macPreviewOp && operation !== 'activate' && operation !== 'select' && operation !== 'autoBind' && operation !== 'installer')) return
     inFlight.current = true
     setNotice('')
     setNoticeAgent(agent)
@@ -569,9 +598,11 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
           break
         }
         case 'enableRuntime': {
-          const previewKey = agent === 'deepseek-harness' ? 'dsh' : agent === 'cursor' ? 'cursor-agent' : agent
+          const previewKey = previewKeyFor(agent)
+          if (!previewKey) break
           const personalProfile = agent === 'antigravity'
           await invoke('enable_mac_agent_runtime', { agent: previewKey, personalProfile })
+          await props.onAfterAuthProbe?.()
           if (generation === permissionGeneration.current) {
             setNotice(agent === 'antigravity'
               ? '已授权启用 Antigravity 本机 ACP（实时拦截 0%/受限分组，工具默认拒绝）。'
@@ -580,6 +611,46 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
               : agent === 'deepseek-harness'
               ? '已授权启用 DeepSeek Harness 隔离 ACP（未动个人 ~/.dsh）。'
               : '已授权启用 Cursor Agent 本机 ACP（须先完成官方 cursor-agent login）。')
+          }
+          break
+        }
+        case 'connectPreview': {
+          const previewKey = previewKeyFor(agent)
+          if (!previewKey) break
+          await provider.acp({ op: 'connect', agent: previewKey }, () => {})
+          if (agent === 'antigravity') {
+            await provider.acp({ op: 'quota', agent: 'antigravity' }, () => {}).catch(() => {})
+          }
+          await props.onAfterAuthProbe?.()
+          if (generation === permissionGeneration.current) {
+            setNotice(agent === 'minimax-code'
+              ? '已连接 MiniMax Code 隔离运行时。如提示未登录，请在终端运行 mcode --profile libravion-iso login。'
+              : agent === 'cursor'
+              ? '已连接 Cursor Agent 运行时。可在主工作台新建会话开始对话。'
+              : `已连接 ${agent === 'antigravity' ? 'Antigravity' : 'DeepSeek Harness'} 运行时，可在主工作台新建会话开始对话。`)
+          }
+          break
+        }
+        case 'disconnectPreview': {
+          const previewKey = previewKeyFor(agent)
+          if (!previewKey) break
+          await provider.acp({ op: 'disconnect', agent: previewKey }, () => {})
+          await props.onAfterAuthProbe?.()
+          if (generation === permissionGeneration.current) {
+            setNotice('已断开该本机运行时连接。')
+          }
+          break
+        }
+        case 'disableRuntime': {
+          const previewKey = previewKeyFor(agent)
+          if (!previewKey) break
+          if (props.previewSnapshot?.agents?.[previewKey]?.connected) {
+            await provider.acp({ op: 'disconnect', agent: previewKey }, () => {})
+          }
+          await invoke('disable_mac_agent_runtime', { agent: previewKey })
+          await props.onAfterAuthProbe?.()
+          if (generation === permissionGeneration.current) {
+            setNotice('已停用该本机 Agent 运行授权。')
           }
           break
         }

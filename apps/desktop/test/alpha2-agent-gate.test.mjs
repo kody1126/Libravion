@@ -14,7 +14,7 @@ import {
   previewTurnStatus,
   providerStartAccessibleName,
 } from '../src/nativePreviewModel.ts'
-import { AGY_BLOCK_REASON, DSH_BLOCK_REASON, buildAgyManifest, buildDshManifest, buildGrokManifest, buildPendingAcpManifests } from '../src/agentCapability.ts'
+import { AGY_BLOCK_REASON, DSH_BLOCK_REASON, buildAgyManifest, buildCursorManifest, buildDshManifest, buildGrokManifest, buildPendingAcpManifests } from '../src/agentCapability.ts'
 
 globalThis.window = globalThis
 globalThis.document = {
@@ -190,4 +190,39 @@ test('the Alpha.2 agent picker keeps Antigravity visible but locked and offers n
     0,
   )
   await act(async () => { r.unmount() })
+})
+
+test('buildCursorManifest keeps legacy connected runtimes blocked and unlocks verified macOS opt-in', () => {
+  const legacy = buildCursorManifest({
+    state: agentState('Cursor', { connected: true, install: { available: true } }),
+    catalog,
+    authStatus: 'signedIn',
+  })
+  assert.equal(legacy.availability, 'blocked_by_gate')
+  assert.equal(legacy.capabilities.plainTextChat, false)
+  assert.equal(legacy.models.length, 0)
+
+  const verifiedDisconnected = buildCursorManifest({
+    state: agentState('Cursor', {
+      connected: false,
+      install: { available: true, verifiedProduct: 'cursor-agent' },
+    }),
+    catalog,
+    authStatus: 'signedIn',
+  })
+  assert.equal(verifiedDisconnected.availability, 'disconnected')
+  assert.equal(verifiedDisconnected.capabilities.plainTextChat, false)
+
+  const verifiedConnected = buildCursorManifest({
+    state: agentState('Cursor', {
+      connected: true,
+      authState: 'verified',
+      install: { available: true, verifiedProduct: 'cursor-agent' },
+    }),
+    catalog,
+    authStatus: 'signedIn',
+  })
+  assert.equal(verifiedConnected.availability, 'ready')
+  assert.equal(verifiedConnected.capabilities.plainTextChat, true)
+  assert.equal(verifiedConnected.models.length, 2)
 })
