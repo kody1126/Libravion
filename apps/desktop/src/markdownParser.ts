@@ -157,6 +157,22 @@ function alignOf(cell: string): 'left' | 'center' | 'right' {
 }
 
 export function parseMarkdown(source: string): Block[] {
+  return parseBlocks(source, 0)
+}
+
+// A quote nests the block parser inside itself. An answer that quotes itself
+// hundreds of times walks the call stack into a RangeError, and the RangeError
+// takes the whole conversation down with it. The nesting stops here: the rest
+// of the quote is kept as plain text, so the words survive and the reader
+// gets a quote instead of a crash.
+const MAX_QUOTE_DEPTH = 32
+
+/** The quote marks that are left over when the nesting stops. */
+function stripQuoteMarks(text: string): string {
+  return text.split('\n').map(line => line.replace(/^(?:\s*>\s?)+/, '')).join('\n')
+}
+
+function parseBlocks(source: string, depth: number): Block[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
   const blocks: Block[] = []
   let index = 0
@@ -205,7 +221,13 @@ export function parseMarkdown(source: string): Block[] {
         body.push(current[1]!)
         index += 1
       }
-      blocks.push({ kind: 'quote', blocks: parseMarkdown(body.join('\n')) })
+      const inner = body.join('\n')
+      blocks.push({
+        kind: 'quote',
+        blocks: depth + 1 >= MAX_QUOTE_DEPTH
+          ? [{ kind: 'paragraph', children: [{ kind: 'text', value: stripQuoteMarks(inner) }] }]
+          : parseBlocks(inner, depth + 1),
+      })
       continue
     }
     if (isTableRow(line) && index + 1 < lines.length && TABLE_SEPARATOR.test(lines[index + 1]!)) {

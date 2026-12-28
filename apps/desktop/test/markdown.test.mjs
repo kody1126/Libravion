@@ -120,3 +120,40 @@ test('plain prose still renders as one paragraph', () => {
   assert.equal(paragraphs.length, 1)
   assert.match(textOf(renderer.root), /只有一句话。/)
 })
+
+test('a quote that quotes itself for thousands of lines keeps its words', () => {
+  const blocks = parseMarkdown('> '.repeat(8000) + 'text')
+  assert.equal(blocks.length, 1)
+  assert.equal(blocks[0].kind, 'quote')
+  let node = blocks[0]
+  while (node.kind === 'quote') node = node.blocks[0]
+  assert.equal(node.kind, 'paragraph')
+  assert.match(inlineText(node.children), /text/)
+})
+
+test('the nesting of a quote stops instead of walking the stack', () => {
+  const blocks = parseMarkdown('> '.repeat(200) + 'text')
+  let node = blocks[0]
+  let depth = 0
+  while (node && node.kind === 'quote') {
+    depth += 1
+    node = node.blocks[0]
+  }
+  assert.ok(depth > 1 && depth <= 32, 'the nesting stops at a depth a reader can follow: ' + depth)
+  assert.equal(depth, 32)
+  assert.equal(node.kind, 'paragraph')
+  assert.match(inlineText(node.children), /text/)
+})
+
+test('a quote inside a quote is still read as a quote', () => {
+  const blocks = parseMarkdown('> > > text')
+  assert.equal(blocks[0].kind, 'quote')
+  assert.equal(blocks[0].blocks[0].kind, 'quote')
+  assert.equal(blocks[0].blocks[0].blocks[0].kind, 'quote')
+  assert.equal(blocks[0].blocks[0].blocks[0].blocks[0].kind, 'paragraph')
+})
+
+test('an answer with a deep quote still renders in the conversation', () => {
+  const renderer = render('> '.repeat(8000) + 'text')
+  assert.match(textOf(renderer.root), /text/)
+})
