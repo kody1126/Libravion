@@ -125,7 +125,8 @@ export function QuotaCenter({ children, light, ...nativeHost }: Props) {
   // reversal. A failed quota read may retain a separately labelled last read
   // only on an identical, host-verified account and catalog.
   useLayoutEffect(() => {
-    setLastGood(previous => measured(active) ? active : sameAccount(previous, active) ? previous : null)
+    setLastGood(previous => active?.quota.failure?.kind === 'quotaChanged' ? null :
+      measured(active) ? active : sameAccount(previous, active) ? previous : null)
     setLive(previous => previous === active ? previous : null)
     setRecovered(previous => previous === active ? previous : null)
     setFailure(previous => previous?.snapshot === snapshot && !blocked ? previous : null)

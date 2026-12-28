@@ -865,3 +865,24 @@ test('only a current idle account notification revokes the catalog, without auto
   assert.equal(mounted.root.findAll(n => n.type === 'button' && textOf(n) === '发送' && !n.props.disabled).length, 0)
   assert.deepEqual([connectCalls, disconnectCalls, sendCalls], [old[0] + 1, old[1], old[2]])
 })
+
+test('a current idle quota warning invalidates a pending read without reconnecting or dispatching', async () => {
+  const store = await loadDesktopModule('/src/agentAccountStore.ts')
+  const old = [connectCalls, disconnectCalls, sendCalls]
+  data = sessionSnapshot(1)
+  await act(async () => {
+    mounted = TestRenderer.create(React.createElement(Desktop), {
+      createNodeMock: () => ({ showModal() {}, close() {}, scrollIntoView() {} }),
+    })
+  })
+  await waitFor(() => connectCalls === old[0] + 1, 'quota connection')
+  await tick()
+  const before = store.accountGeneration()
+  const dataChange = { reason: 'quotaChanged' }
+  await act(async () => emit('resource.checked', { runtimeId: 'prior', data: dataChange }))
+  assert.equal(store.accountGeneration(), before)
+  await act(async () => emit('resource.checked', { data: dataChange }))
+  await tick()
+  assert.equal(store.accountGeneration(), before + 1)
+  assert.deepEqual([connectCalls, disconnectCalls, sendCalls], [old[0] + 1, old[1], old[2]])
+})

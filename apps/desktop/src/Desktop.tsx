@@ -171,7 +171,7 @@ import { QuotaCenter } from './QuotaCenter'
 import { resolveProjectHandoff, type ProjectHandoff } from './projectContextModel'
 import { nativeMac, useAppearance } from './appearance'
 import { reconnectPreviewAccount, type ReconnectResult } from './accountReconnect'
-import { invalidateCodexAccount, peekAgentAuth, peekCodexSnapshot, subscribeAgentAuth, subscribeCodexSnapshot } from './agentAccountStore'
+import { invalidateCodexAccount, invalidateCodexQuota, peekAgentAuth, peekCodexSnapshot, subscribeAgentAuth, subscribeCodexSnapshot } from './agentAccountStore'
 import { agentReadiness, type AccountAgentId } from './agentAccountModel'
 import { useMacProvider } from './providers/useMacProvider'
 import { provider } from './providers/driver'
@@ -1136,7 +1136,9 @@ export function Desktop() {
       const owner = codexRequest.current
       const lifecycle = /^(runtime|process|stop|connection|initialization)\./.test(event.kind)
       const changed = event.kind === 'account.checked' && event.data?.reason === 'accountChanged'
-      if (!changed && !lifecycle && !owner?.accept(event)) return
+      const quotaChanged = event.kind === 'resource.checked' && event.data?.reason === 'quotaChanged'
+      if (!changed && !quotaChanged && !lifecycle && !owner?.accept(event)) return
+      if (quotaChanged) invalidateCodexQuota()
       if (changed) {
         catalogRevoked = true
         invalidateCodexAccount()

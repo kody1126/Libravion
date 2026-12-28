@@ -405,6 +405,7 @@ const CODEX_FAILURE_COPY: Record<string, string> = {
   readRestricted: '当前连接未开放这项读取',
   usageNotReturned: 'Codex 未返回用量数据',
   quotaNotReturned: 'Codex 未返回可用的额度数据',
+  quotaChanged: '额度已变化，请重新读取后再发送。',
   unknownAccountType: 'Codex 返回了无法识别的账号类型',
 }
 

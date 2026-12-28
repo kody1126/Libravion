@@ -14,6 +14,7 @@ pub(crate) mod darwin_pty;
 #[cfg(all(target_os = "macos", test))]
 mod darwin_pty_offline;
 mod login;
+mod quota;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -307,9 +308,7 @@ impl Registry {
                     Ok(Ok(v)) if v.get("id").is_none() => {
                         // Notifications have the same authority while idle as
                         // they do inside an RPC. Never forward the raw payload.
-                        if v["method"].as_str() == Some("account/updated") {
-                            server.revoke_account();
-                        }
+                        server.observe_account_signal(&v);
                     }
                     Ok(Ok(v)) if v.get("method").is_some() => {
                         let denial = crate::harness::reject_native(&v, &mut server.events);
@@ -383,6 +382,7 @@ pub struct Server {
     seq: u64,
     models: Vec<ModelSpec>,
     account_revoked: bool,
+    quota: quota::Watch,
     // Threads already admitted by this stdio runtime. A later turn on any of
     // them is read, not resumed. Policy fields come from that admission.
     loaded: HashMap<String, AdmittedThread>,
@@ -406,21 +406,13 @@ struct AdmittedThread {
 
 fn public_rpc(method: &str, error: &Value) -> String {
     let code = error["code"].as_i64().unwrap_or(-1);
-    let raw = error["message"].as_str().unwrap_or("").trim();
-    let lower = raw.to_ascii_lowercase();
-    let safe = !raw.is_empty()
-        && raw.len() <= 160
-        && !raw.contains('\\')
-        && !raw.contains('/')
-        && !raw.contains('@')
-        && !lower.contains("token")
-        && !lower.contains("key")
-        && !lower.contains("secret");
-    if safe {
-        format!("Codex 未完成 {method}，错误码 {code}：{raw}")
-    } else {
-        format!("Codex 未完成 {method}，错误码 {code}")
-    }
+    // Free-form provider diagnostics may include workspace names, arguments
+    // or account data. Only reproduce a fixed, actionable protocol detail.
+    let detail = match (method, code, error["message"].as_str()) {
+        ("thread/resume", -32600, Some("thread already loaded")) => "：thread already loaded",
+        _ => "",
+    };
+    format!("Codex 未完成 {method}，错误码 {code}{detail}")
 }
 
 impl Drop for Server {
@@ -909,8 +901,11 @@ impl Server {
             }
         });
         let (tx, frames) = sync_channel(32);
+        let quota = quota::Watch::default();
+        let observe = quota.reader();
         std::thread::spawn(move || loop {
             let value = frame(&mut reader);
+            if let Ok(v) = &value { observe(v); }
             let stop = value.is_err();
             if tx.send(value).is_err() || stop {
                 break;
@@ -938,6 +933,7 @@ impl Server {
             seq: 0,
             models: vec![],
             account_revoked: false,
+            quota,
             loaded: HashMap::new(),
         })
     }
@@ -1035,9 +1031,7 @@ impl Server {
             }
             chat.observe(&v)?;
         }
-        if v.get("id").is_none() && v["method"].as_str() == Some("account/updated") {
-            self.revoke_account();
-        }
+        self.observe_account_signal(&v);
         if v.get("id").is_some() && v.get("method").is_some() {
             if self.events.turn.is_some() && !self.stop.requested
                 && self.job.as_ref().is_some_and(|job| job.request(&v).is_ok()) {
@@ -1317,8 +1311,9 @@ impl Server {
     /// `agent_account`, never the raw account payload.
     pub(crate) fn read_account_at(&mut self, read_at: u64) -> Value {
         let pending = self.events.turn.is_some() || self.stop.requested;
+        if !pending { self.quota.begin(); }
         #[cfg(target_os = "macos")]
-        {
+        let mut view = {
             let generation = self.chat.as_ref().map(|chat| chat.generation);
             let mut observed = None;
             let view = crate::agent_account::snapshot_with_binding(
@@ -1342,9 +1337,15 @@ impl Server {
                 }
             }
             view
-        }
+        };
         #[cfg(not(target_os = "macos"))]
-        crate::agent_account::codex_snapshot(pending, read_at, |method, params| self.call(method, params))
+        let mut view = crate::agent_account::codex_snapshot(pending, read_at, |method, params| self.call(method, params));
+        if !pending && !self.quota.finish() && view["account"]["status"] == "signedIn" {
+            let mut unread = crate::agent_account::idle_view("quotaChanged", read_at);
+            view["quota"] = unread["quota"].take();
+            view["usage"] = unread["usage"].take();
+        }
+        view
     }
     pub fn prepare(
         &mut self,
@@ -1355,6 +1356,7 @@ impl Server {
         if self.job.is_some() && previous.is_some() {
             return Err("工程任务必须使用独立线程".into());
         }
+        self.quota.begin();
         let requested_effort = validate_effort_for_model(&self.models, model, effort)?;
         #[cfg(target_os = "macos")]
         let is_mac_chat = self.chat.is_some();
@@ -1377,11 +1379,12 @@ impl Server {
         if !is_mac_chat {
             self.verify_subscription()?;
         }
-        self.require_current_account()?;
+        self.quota.approve();
+        self.require_current_billing()?;
         self.events.emit("resource.checked");
         let old = self.models.clone();
         self.catalog()?;
-        self.require_current_account()?;
+        self.require_current_billing()?;
         if old != self.models {
             return Err("模型目录发生变化，请重新连接".into());
         }
@@ -1570,6 +1573,7 @@ impl Server {
                 .into());
             }
         }
+        self.require_current_billing()?;
         self.events.thread = Some(id.clone());
         Ok(PreparedThread {
             thread_id: id,
@@ -1715,6 +1719,7 @@ impl Server {
         if self.chat.is_some() {
             params["summary"] = json!("auto");
         }
+        self.consume_billing()?;
         let r = self.call("turn/start", params)?;
         let turn = field(&r["turn"], "id")?;
         self.events.turn = Some(turn.to_owned());
@@ -2383,6 +2388,17 @@ mod tests {
     }
 
     #[test]
+    fn account_and_turn_errors_do_not_echo_provider_diagnostics() {
+        for method in ["account/read", "account/rateLimits/read", "thread/resume", "turn/start"] {
+            for message in ["PRIVATE workspace", "Bearer PRIVATE", "thread already loaded PRIVATE"] {
+                let text = public_rpc(method, &json!({"code":-32600,"message":message}));
+                assert_eq!(text, format!("Codex 未完成 {method}，错误码 -32600"));
+                assert_eq!(crate::agent_account::classify(&text), ("rpc", Some(-32600)));
+            }
+        }
+    }
+
+    #[test]
     fn resume_error_keeps_a_short_safe_detail() -> Result<()> {
         let mut server = fixture("invalid")?;
         let err = server
@@ -2454,7 +2470,7 @@ mod tests {
         for mode in [
             "billing-top", "billing-main", "billing-hidden", "billing-bad-cap",
             "billing-bad-bucket", "billing-bad-map", "billing-foreign", "billing-bad-id",
-            "billing-no-workspace", "billing-unbound", "billing-not-true", "billing-updated",
+            "billing-no-workspace", "billing-unbound", "billing-not-true", "billing-updated", "billing-capped-after-read",
             "billing-allow",
         ] {
             let mut server = fixture(mode)?;

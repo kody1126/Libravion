@@ -23,7 +23,7 @@ globalThis.__TAURI_INTERNALS__ = {
 
 const { QuotaCenter, QuotaButton } = await loadDesktopModule('/src/QuotaCenter.tsx')
 const { AgentPicker } = await loadDesktopModule('/src/AgentPicker.tsx')
-const { commitCodexSnapshot, commitAgentAuth, peekCodexSnapshot } = await loadDesktopModule('/src/agentAccountStore.ts')
+const { commitCodexSnapshot, commitAgentAuth, peekCodexSnapshot, invalidateCodexQuota, peekAgentAuth } = await loadDesktopModule('/src/agentAccountStore.ts')
 const { parseCodexSnapshot } = await loadDesktopModule('/src/agentAccountModel.ts')
 const { AUTO_REFRESH_MS } = await loadDesktopModule('/src/quotaModel.ts')
 const h = React.createElement
@@ -354,4 +354,36 @@ test('malformed, future and wrong-catalog responses never enter the shared accou
   await update({ noProviderMode: false, codexRuntime: { ...props.codexRuntime, connected: false } })
   assert.match(copy(), /未连接/)
   assert.equal(refresh(), undefined)
+})
+
+test('a rolling restriction clears figures and pending reads, without retiring the account or restoring an old login receipt', async () => {
+  const initial = parseCodexSnapshot(sample())
+  const auth = { revision: 4, codexAttempt: 2, agents: { codex: { flow: { state: 'succeeded' } } }, codexReadback: initial }
+  await act(async () => commitAgentAuth(auth))
+  await open()
+  assert.match(copy(), /78%/)
+  const pending = deferred()
+  reply = () => pending.promise
+  await click(refresh())
+  assert.equal(calls.length, 1)
+  await act(async () => invalidateCodexQuota())
+  assert.match(copy(), /额度已变化/)
+  assert.doesNotMatch(copy(), /普通额度可用|78%|12\.5137|1,234,567/)
+  assert.equal(peekCodexSnapshot().catalogEpoch, 7)
+  assert.deepEqual(peekCodexSnapshot().account, initial.account)
+  assert.deepEqual(peekAgentAuth().agents, auth.agents)
+  await act(async () => {
+    now += 1000
+    pending.resolve(sample())
+    commitAgentAuth({ ...auth, revision: 5, codexReadback: parseCodexSnapshot(sample()) })
+  })
+  assert.equal(peekAgentAuth().codexReadback, null)
+  assert.equal(peekCodexSnapshot().quota.ordinaryUsageAllowed, null)
+  assert.equal(textOf(shortcut()), '额度过期')
+  assert.equal(calls.length, 1)
+  reply = () => sample()
+  await click(refresh())
+  assert.equal(calls.length, 2)
+  assert.match(copy(), /普通额度可用/)
+  assert.equal(textOf(shortcut()), '模型 5h 78%')
 })

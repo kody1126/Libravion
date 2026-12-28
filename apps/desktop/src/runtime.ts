@@ -415,6 +415,7 @@ export function describeRuntimeEvent(event: RuntimeEvent): {
       if (d?.reason === 'accountChanged') return { label: '账号状态已变化，请重新核对', tone: 'warning', isUnknownKind: false }
       return { label: '已核验 ChatGPT 登录状态', tone: 'blue', isUnknownKind: false }
     case 'resource.checked':
+      if (d?.reason === 'quotaChanged') return { label: '额度已变化，请重新读取', tone: 'warning', isUnknownKind: false }
       return { label: '已核验普通订阅额度', tone: 'blue', isUnknownKind: false }
     case 'models.checked':
       return { label: '已复验模型目录一致性', tone: 'blue', isUnknownKind: false }
@@ -848,6 +849,7 @@ export function reduceRuntimeEvent(
     case 'models.checked':
       // A passive revocation is not a new turn, successful login, or stop.
       if (event.kind === 'account.checked' && event.data?.reason === 'accountChanged') break
+      if (event.kind === 'resource.checked' && event.data?.reason === 'quotaChanged') break
       phase = phase === 'reconciling' ? 'reconciling' : 'running'
       activeSessionId = sid ?? activeSessionId
       activeRequestId = event.requestId ?? activeRequestId

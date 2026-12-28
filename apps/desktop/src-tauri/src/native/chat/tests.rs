@@ -5727,7 +5727,7 @@ fn mac_b1_checked_send_uses_isolated_cwd_and_preserves_receipts() -> Result<()> 
     }
     use crate::store::{Edit, Store};
     use std::sync::{Arc, Mutex};
-    for mode in ["b1-stream", "b1-signed-out", "quota-false", "lost"] {
+    for mode in ["b1-stream", "b1-signed-out", "quota-false", "quota-changed-after-read", "lost"] {
         let base = Sandbox(crate::app_data::fixture_dir("b1-checked"));
         let home = home::ExclusiveHome::prepare(&base.0, None)?;
         let cwd = home.prepare_empty_cwd(&base.0, 1)?;
@@ -5792,7 +5792,7 @@ fn mac_b1_checked_send_uses_isolated_cwd_and_preserves_receipts() -> Result<()> 
         } else {
             let err = result.unwrap_err();
             assert_eq!(err["notSent"], true);
-            assert_eq!(err["reason"], if mode == "quota-false" { "quota" } else { "login" });
+            assert_eq!(err["reason"], if mode.starts_with("quota-") { "quota" } else { "login" });
             assert_eq!(core.db()?.snapshot()?["turns"], json!([]));
         }
     }

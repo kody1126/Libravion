@@ -242,6 +242,13 @@ export function codexQuota(input: QuotaInput): QuotaView {
   if (runtime?.hasModels && !isStale(active.readAt, nowMs)) {
     view.models = host.manifests.find(item => item.agentId === 'codex')?.models ?? []
   }
+  if (active.quota.failure?.kind === 'quotaChanged') {
+    view.state = 'expired'
+    view.status = '需刷新'
+    view.title = '额度已变化'
+    view.hint = '请刷新额度后再发送，已开始的对话不受影响。'
+    return view
+  }
   view.usage = active.usage
   const success = measured(active)
   const receipt = success ? active : measured(previous) && sameAccount(previous, active) ? previous : null

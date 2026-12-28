@@ -5,6 +5,8 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 const emit = v => console.log(JSON.stringify(v))
 const mode = process.argv[2] ?? 'allow'
+const changedQuota = () => emit({ method: 'account/rateLimits/updated',
+  params: { rateLimits: { spendControlReached: true, limitId: 'PRIVATE-LIMIT' } } })
 const macChat = Boolean(process.env.CODEX_HOME)
 const codexHome = process.env.CODEX_HOME ?? ''
 let threadId, model, created=0, started=0, accounts=0, resources=0, catalogs=0, turnsSent=0
@@ -197,6 +199,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       break
     case 'model/list':
       if (!params.cursor) catalogs++
+      if (mode === 'billing-capped-after-read' && resources === 1 && !params.cursor) changedQuota()
       if (mode==='drift' && catalogs>=3) modelsPage1[1].supportedReasoningEfforts.pop()
       respond(
         params.cursor
@@ -210,6 +213,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       break
     case 'account/read':
       accounts++
+      if (mode === 'quota-changed-after-read' && resources === 1 && accounts === 2) changedQuota()
       if (mode === 'b1-signed-out') {
         respond({ account: null, requiresOpenaiAuth: true })
         break
@@ -255,6 +259,10 @@ for await (const line of createInterface({ input: process.stdin })) {
           'billing-bad-id': { accountId: 7 },
           'billing-not-true': { ordinaryUsageAllowed: 'true' },
           'billing-updated': {},
+          'billing-capped-after-read': {},
+          'billing-cap-in-turn': {},
+          'billing-cap-at-head': {},
+          'billing-cap-at-start': {},
           'billing-no-workspace': {},
           'billing-allow': { rateLimitsByLimitId: { a: { spendControlReached: false } } },
         }
@@ -290,6 +298,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       }
       break
     case 'thread/turns/list':
+      if (mode === 'billing-cap-at-head') changedQuota()
       assert.equal(params.limit,1)
       assert.equal(params.sortDirection,'desc')
       assert.ok(history.has(params.threadId))
@@ -309,6 +318,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         break
       }
     case 'thread/start': {
+      if (mode === 'billing-cap-at-start') changedQuota()
       assert.equal(params.approvalPolicy, engineering?'untrusted':'never')
       if (engineering) assert.equal(params.cwd,cwd)
       assert.equal(params.sandbox, 'read-only')
@@ -499,6 +509,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (mode==='lost') process.exit(23)
       const send=(method,extra)=>emit({method,params:{threadId:params.threadId,turnId,...extra}})
       if (mode==='persistent') send('item/agentMessage/delta',{itemId:'i',delta:'early'})
+      if (mode === 'billing-cap-in-turn' && started === 1) {
+        changedQuota()
+        emit({ method: 'account/rateLimits/updated', params: { rateLimits: { spendControlReached: null } } })
+      }
       respond({turn:{id:turnId,status:'inProgress'}})
       if (engineering) {
         assert.equal(params.cwd,cwd)

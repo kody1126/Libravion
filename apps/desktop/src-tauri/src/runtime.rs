@@ -104,6 +104,8 @@ impl Core {
             if let Some(gate) = admission.as_deref() {
                 gate.before_codex_turn(&db)?;
             }
+            // History and project checks can overlap a rolling quota update.
+            s.require_current_billing()?;
             let id = db.reserve(
                 req.session,
                 &p.thread_id,

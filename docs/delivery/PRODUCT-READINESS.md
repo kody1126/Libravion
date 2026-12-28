@@ -21,6 +21,8 @@
 - [Human 范围澄清](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8137279999) 优先本机真实接入、可操作的工作流、工程工作台和安装验收。保留已有功能，封存 #56 研究，不继续扩展动态团队、分布式调度或其他非必要基础设施。独立视觉候选 #54 保留原分支和审计边界。
 - [326 双平台固定回执](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8137688743) 已核。Mac 原生 798 通过、7 忽略，前端 557 通过，Windows 原生 477 通过、3 忽略。两端桌面配置各 3 通过。[327 CI](https://github.com/waynewayne893/Libravion/actions/runs/52215687931) 单列。
 - 328 · `ffed7247eacb12f74fa3ad7a51bde892cc023279`，仓库内引用核对。329 · 会话资源选择。本机相关原生 165 通过、2 个在线测试忽略，前端 160 与桌面配置 3 通过。类型、构建及 Windows gnullvm 交叉检查通过。
+- [Asuka 复核至 327](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8137786051) 确认 P1-04 离线回归及 D-04 规划层通过。L04 当时仅源码与前端有条件通过，待核原生结果。真实路径与后续增量不在该结论内。
+- 329 · `733dd6ef5ced65cb63b4e59abd240c8e080cc9bd`。330 · 核验期间的额度通知先在两条合成路径复现误发（exit 101）。修复后本机原生 139 通过、1 项真实探针忽略，前端 185 与配置 3 通过，类型、构建和 Windows gnullvm 交叉检查通过。
 - 缺口 · 未取得完整 37 项审计和上一份 Complete Personal Product & Workflow Goal。公开材料未能确认 R2-A、R2-B 与完整 P0/P1/P2 的逐条映射。按 Human 指示以公开证据继续，保留未核对状态。不能将摘要、旧协议或同名工具当作原件。收到原件后先比对差异和复用许可。
 - 代码路径相对 `apps/desktop/src` 和 `apps/desktop/src-tauri/src`，JS 测试相对 `apps/desktop/test`。历史真实记录仅说明当时版本。Windows 以单 Agent 回归为限，保留 Job Object，未在 Windows GUI 运行本轮候选。
 
@@ -53,7 +55,7 @@
 | MiniMax Code · 授权和事件 | [官方项目](https://github.com/MiniMax-AI/minimax-code)，native_preview | 318 · 仅沿用受限协议。Mac 无已验收的程序信任、认证和计费路径 |
 | Cursor、Grok Build · 分别从独立入口接入 | 历史 cursor-agent 记录保留，[Grok CLI](https://docs.grok.com/build/cli/headless-scripting) | 318 · 混合历史不能证明产品身份。新派发不使用历史别名，独立准入未完成 |
 | P1-01 更新互锁 | native_preview、provider_driver、updates | 314 · 状态观察不启动进程，单次重连须重新准入；318 复跑相关路径 |
-| P1-02 消费上限 | agent_account、runtime、native/chat | 314 · 双端拒绝工作区不符、任一上限或不明确订阅。未做付费实验 |
+| P1-02 消费上限 | agent_account、runtime、native/chat、native/quota、agentAccountStore、QuotaCenter | 314 · 双端拒绝工作区不符、任一上限或不明确订阅。330 · 额度滚动变化使发送许可失效，旧的查询和登录结果不能恢复额度。离线验证，未做付费实验 |
 | 安全边界 | [AGENTS](../../AGENTS.md)，[ACP 身份说明](https://agentclientprotocol.com/protocol/v1/authentication) | AUTH-B3 REJECTED，AUTH-B4-T1A HOLD。展示名不能证明计费身份。没有自动续期或新增真实请求预算 |
 
 ## 智能工作流与协作
@@ -63,7 +65,7 @@
 | 创建、编辑、复用、任务依赖、人工审批和纠偏 | WorkflowPanel、workflow/engine、validation，workflow-panel 与 workflow::，318 | 离线验证，待独立审计。暂停只关闭新派发 |
 | 真实状态、证据和同项目跨 Agent 交接 | workflow/dispatch、receipt、provider_driver、native_preview/workflow_access。318 的 mac_b1_workflow_across_two_synthetic_transports | 合成 App Server → ACP 端到端，真实双 Provider 阻塞。须验证分配、工程执行、审批、停止和重启 |
 | 规划、角色、队列与路由可解释可复核 | workflow/planner、agent_adapter/registry、workflow/routing 与 workflow/estimate，v14 | 离线验证。草稿支持明确清单、分工与资源估算，按项目回执和当前会话建议。费用未知不作免费处理。未证明真实模型规划或可计费路由。 |
-| D-04 · 复核者与同伴、全部上游的主选及备用分离 | workflow/model、routing、ledger、dispatch，workflow-panel 与 workflow::tests::governance | 326 · 前端、Rust 保存同源备用分别复现 exit 1、101。新增规划校验与共用输入提示，待独立审计。既有在途请求仍可停止、核对与结算。 |
+| D-04 · 复核者与同伴、全部上游的主选及备用分离 | workflow/model、routing、ledger、dispatch，workflow-panel 与 workflow::tests::governance | 326 · 前端、Rust 保存同源备用分别复现 exit 1、101。新增规划校验与共用输入提示，Asuka 独立复核规划层通过。既有在途请求仍可停止、核对与结算。 |
 | 有限委派、故障转移和紧急停止 | workflow/engine、workflow_attempts、workflow/interlock，v14 | 离线验证。人工接收一项建议、备用改派和整改均不增加预算。全局暂停关闭工作流派发，只对匹配的请求登记取消，UNKNOWN 阻止解除。未验证真实进程停止。 |
 | 上下文与记忆按来源、版本、项目控制 | project_context/node_inputs、workflow/dispatch、workflow/ProjectNotes，workflow::tests::project_notes 和 workflow-panel | 325 · 节点按版本选择全文或首句、变更撤回和合成双端投递离线验证。真实跨账户投递、跨设备记忆待验收，未引入 PowerContext 或未经核验的 Skill |
 | 任务领取、租约、证据交付与对账 | [任务接续卡与项目队列](TASK-RELAY.md)，workflow/relay、queue，workflow::tests::relay 与 workflow-panel | 324 · 三份独立合成库离线验证。待独立审计和真实异地接续，身份、唯一领取和外部副作用须人工核对，无常驻监听 |
@@ -79,6 +81,12 @@
 | `workflow/ledger.rs`、`updates.rs`、`NodeDetail.tsx` | 手动隔离记录原因与证据，阻止本流程后续派发。未结清前原会话和更新仍被拦截 | 即使原生账本缺轮次也不能复用。回执写入成功但 SQLite 提交失败可再次核对。没有强制开锁、退款或替代执行。待 Asuka 增量复验与 Human 验收 |
 
 复验可在 `apps/desktop/src-tauri` 运行 `cargo test --offline --locked --bin Libravion -- --test-threads=1 workflow_recovery::`。只使用仓库内合成 stdio 对端。若当前文件与完整预登记不符，请在工作流中选择“无法核对，记录并隔离”，记录不含隐私的原因和证据，核对保留的原始来源。不得删除账本、手工清除占用或恢复单边快照来重试。
+
+### Codex 额度变更复验
+
+[0.179.0 完整回执](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/app-server-protocol/schema/typescript/v2/GetAccountRateLimitsResponse.ts) 才可证明普通额度可用。[滚动通知](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/app-server-protocol/schema/typescript/v2/AccountRateLimitsUpdatedNotification.ts) 不提供新的发送许可。每次发送都核验完整回执。核验中发生变化，或已解码的变更仍在队列中，宿主拒绝继续。写入本地原生轮次前的拒绝返回未发送，登记后不确定的结果保留待核。工作流的尝试次数与服务实际计费分别记录，禁止自动退款或重试。
+
+在 `apps/desktop/src-tauri` 复验 `cargo test --offline --locked --bin Libravion -- --test-threads=1 native::quota:: subscription_gate_refuses_conflicting_receipts_before_a_turn mac_b1_checked_send_uses_isolated_cwd_and_preserves_receipts`。核对消费上限、空通知、读取期间切换、排队、在途回复和下一轮完整重读。普通在途更新只保留有读取时间的历史数字。收到限制时清空失效数字，显示“额度已变化”。IPC 的错误详情仅保留已知固定说明或错误码，不输出任意服务消息。未测试真实网络通知时序。
 
 ### v14 变更与回退
 
