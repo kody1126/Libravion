@@ -12,7 +12,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  fetch-draft:
+    if: github.repository == 'waynewayne893/Libravion' && github.ref == 'refs/heads/codex/mac-personal-runtime-49' && github.event.before == 'b9df17984244661440ef192404bb9733f16d0f37' && github.run_attempt == '1'
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch fixed draft asset and verify digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            -H 'Accept: application/octet-stream' -H "Authorization: Bearer $GH_TOKEN" \
+            https://api.github.com/repos/waynewayne893/Libravion/releases/assets/959150878 \
+            -o Libravion.app.tar.gz
+          echo '8865b75c35e9ac4222c64577943ca25f8cabba1d7c2c4fc0ba021866f7f3e183  Libravion.app.tar.gz' | sha256sum -c -
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-build-420
+          path: ${{ runner.temp }}/Libravion.app.tar.gz
+          if-no-files-found: error
+          retention-days: 1
   sign:
+    needs: fetch-draft
     if: github.repository == 'waynewayne893/Libravion' && github.ref == 'refs/heads/codex/mac-personal-runtime-49'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -36,14 +60,10 @@ jobs:
           test "$(git rev-list --count HEAD)" = 420
           test "$(node -p 'require("./apps/desktop/src-tauri/tauri.conf.json").version')" = "$VERSION"
           npm ci --prefix apps/desktop/scripts/signing --ignore-scripts --no-audit --no-fund
-      - name: Fetch the verified ARM64 archive without running its contents
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir "$RUNNER_TEMP/mac"
-          cd "$RUNNER_TEMP/mac"
-          gh api -H 'Accept: application/octet-stream' repos/waynewayne893/Libravion/releases/assets/959150878 > Libravion.app.tar.gz
-          printf '%s  %s\n' "$ARCHIVE_SHA256" Libravion.app.tar.gz | sha256sum -c -
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: verified-build-420
+          path: ${{ runner.temp }}/mac
       - name: Sign only the fixed archive and version
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
