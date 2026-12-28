@@ -49,7 +49,12 @@ import {
 const params = new URLSearchParams(location.search)
 const manifests = fixtureManifests()
 const empty = params.get('empty')
-const sessions = empty === 'all' ? [] : fixtureSessions()
+// The clock of the fixture can be pinned (?now=<epoch ms>). Without it the
+// times of the fixture are relative to the moment of the run, and a picture
+// of the same state is a different picture the next minute.
+const nowParam = Number(params.get('now'))
+const fixtureNow = Number.isFinite(nowParam) && nowParam > 0 ? nowParam : Date.now()
+const sessions = empty === 'all' ? [] : fixtureSessions(fixtureNow)
 const pendingDecisions = empty === 'all' ? [] : fixturePendingDecisions()
 const messages = empty === 'messages' ? [] : fixtureMessages()
 // "Failed" is the Codex path: the local Agent process has exited.
@@ -170,7 +175,7 @@ function HarnessShell() {
     onToggleTheme: () => setLight(value => !value),
     manifests,
     sessions,
-    groups: fixtureGroups(sessions),
+    groups: fixtureGroups(sessions, fixtureNow),
     activeSessionKey: activeKey,
     onSelectSession: item => { setActiveKey(item.key); setDraft('') },
     projects,

@@ -117,6 +117,10 @@ function url(origin, state) {
   })
   if (state.notice) params.set('notice', state.notice)
   if (state.empty) params.set('empty', state.empty)
+  // The clock of the fixture is pinned: the times of the fixture are
+  // relative to the moment of the run, and a picture of the same state has
+  // to be the same picture the next day.
+  params.set('now', '1767225600000')
   return origin + '/harness/narrow-window.html?' + params.toString()
 }
 
