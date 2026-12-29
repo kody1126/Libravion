@@ -36,6 +36,7 @@ strip = true
 opt-level = 1
 
 [target.'cfg(target_os = "macos")'.dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 libc = "0.2"
 tempfile = "=3.27.0"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAlert", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSWindow", "NSWorkspace", "NSApplication", "NSButton", "NSControl", "NSResponder", "NSView"] }

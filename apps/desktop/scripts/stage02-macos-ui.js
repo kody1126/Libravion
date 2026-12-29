@@ -7,6 +7,8 @@
   const button = (text, root = document) => [...root.querySelectorAll('button')]
     .find(node => node.textContent.trim() === text)
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
+  const products = ['Codex', 'Antigravity', 'DeepSeek Harness', 'MiniMax Code', 'Grok Build']
+  const exactProducts = labels => labels.length === products.length && products.every(name => labels.includes(name))
   const results = []
   let step = 'start'
   const expect = (name, value) => {
@@ -175,10 +177,9 @@
       await until('follow', () => document.documentElement.dataset.appearance === 'system')
       await click('accounts', () => label('Agent 与账户'))
       const panel = await until('cards', () => one('.agent-account'))
-      expect('separate', !panel.textContent.includes('主账户（Google）') &&
-        panel.querySelectorAll('article').length === 6 &&
-        panel.textContent.includes('Cursor') && panel.textContent.includes('Grok Build') &&
-        !panel.textContent.includes('Cursor / Grok Build'))
+      expect('fiveProducts', !panel.textContent.includes('主账户（Google）') &&
+        exactProducts([...panel.querySelectorAll('article')].map(card => card.querySelector('strong')?.textContent)) &&
+        !panel.querySelector('article[aria-label="Cursor 连接管理"]'))
       expect('noRun', ![...panel.querySelectorAll('button')].some(b =>
         !b.disabled && /^(连接|重新连接|登录|使用 Google 登录)/.test(b.textContent.trim())))
       expect('fit', checkWidth() && [...panel.querySelectorAll('article')].every(card =>
