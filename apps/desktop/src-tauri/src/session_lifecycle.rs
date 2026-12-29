@@ -106,7 +106,7 @@ pub fn backup_legacy(
     Ok(())
 }
 
-pub fn directory(db: &Connection) -> Result<Vec<Value>> {
+pub fn directory(db: &Connection, partial: &mut bool) -> Result<Vec<Value>> {
     // This ledger only exists on workspaces that opened engineering features.
     // Never re-parent a session carrying an engineering workspace binding.
     let bound = if db.table_exists(None, "engineering_runs")? {
@@ -135,7 +135,7 @@ pub fn directory(db: &Connection) -> Result<Vec<Value>> {
             "lifecycleBlocked": review || row.get::<_, bool>(7)?,
         }))
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    crate::store::projection::rows(rows, partial)
 }
 
 pub fn require_visible(db: &Connection, id: i64) -> Result<()> {

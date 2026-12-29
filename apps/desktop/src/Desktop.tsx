@@ -217,6 +217,8 @@ function previewDraftKey(session: PreviewSession) {
 type Item = { id: number; name: string }
 type Resource = Item & { text: string }
 type Snapshot = {
+  partial?: boolean
+  historyUnavailable?: boolean
   projects: ArchiveProject[]
   sessions: Item[]
   sessionDirectory?: (Item & {
@@ -1449,7 +1451,8 @@ export function Desktop() {
           ? grokManifest
           : dshManifest
 
-  const codexFailure = unresolved || !data ? '' : codexFailureNotice(data.turns)
+  const codexFailure = data?.historyUnavailable ? '部分历史记录无法读取。请保留备份，在新会话中继续。'
+    : unresolved || !data ? '' : codexFailureNotice(data.turns)
   const receiptMissing = issue?.kind === 'send' && !unresolved && !codexFailure
   const previewState = preview.snapshot?.agents[previewAgentKey]
   const unboundProduct = previewAgentKey === 'cursor-agent' && !previewManifest.capabilities.plainTextChat
@@ -1515,7 +1518,7 @@ export function Desktop() {
       : {
           title: session.name,
           draft: inFlight && drafts[session.id] === inFlight.revision ? '' : draft,
-          canCheck: !modeHint && !busy && !!unresolvedTurn?.requestId,
+          canCheck: !modeHint && !busy && !data?.historyUnavailable && !!unresolvedTurn?.requestId,
           canReconnect: !modeHint && !busy && !stopBlocked && chatAdmitted && adapter?.blocked === false,
           messages: codexMessages,
           modelId: model,
@@ -2140,7 +2143,7 @@ export function Desktop() {
   }
 
   async function checkStatus() {
-    if (!session || !unresolvedTurn?.requestId || modeHint || busy) return
+    if (!session || data?.historyUnavailable || !unresolvedTurn?.requestId || modeHint || busy) return
     const requestId = unresolvedTurn.requestId
     await run('正在核对连接状态', async () => {
       const owner = createCodexRequest(runtime.current, session.id, requestId)
@@ -2766,6 +2769,8 @@ export function Desktop() {
         destination={destination}
         switching={switching}
         navigationError={workspaceError}
+        partialWorkspace={data.partial === true}
+        partialHistory={data.historyUnavailable === true}
         onSelectSession={openUnifiedSession}
         projects={projectLabels}
         activeProjectId={data.project}

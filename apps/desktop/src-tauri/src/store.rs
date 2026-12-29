@@ -1,3 +1,4 @@
+pub(crate) mod projection;
 mod turn_outcome;
 
 use crate::Result;
@@ -327,6 +328,7 @@ impl Store {
     pub fn edit(&mut self, edit: Edit) -> Result<Value> {
         let tx = self.0.transaction()?;
         use Edit::*;
+        let selecting = matches!(&edit, Select { .. } | Project { .. } | Session { .. });
         match &edit {
             Select { session: Some(id), .. } | Note { session: id, .. } | RenameSession { id, .. } =>
                 crate::session_lifecycle::require_visible(&tx, *id)?,
@@ -398,33 +400,15 @@ impl Store {
                 )?;
             }
         }
+        let snapshot = projection::snapshot(&tx, selecting)?;
         tx.commit()?;
-        self.snapshot()
+        Ok(snapshot)
     }
     pub fn snapshot(&self) -> Result<Value> {
-        let db = &self.0;
-        let (project, session): (Option<i64>, Option<i64>) =
-            db.query_row("SELECT project,session FROM selection", [], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })?;
-        let list = |sql: &str, key: Option<i64>| -> Result<Vec<Value>> {
-            let mut q = db.prepare(sql)?;
-            let rows = q.query_map([key], |r| r.get::<_, String>(0))?;
-            rows.map(|s| Ok(serde_json::from_str(&s?)?)).collect()
-        };
-        Ok(json!({
-            "project":project,"session":session,
-            "projects":crate::project_archive::directory(db)?,
-            // Navigation across projects needs identity and attention, never other transcripts.
-            "sessionDirectory":crate::session_lifecycle::directory(db)?,
-            "sessions":list("SELECT json_object('id',id,'name',name) FROM sessions s WHERE project IS ?
-                AND NOT EXISTS(SELECT 1 FROM session_lifecycle WHERE session=s.id AND archived=1)
-                ORDER BY id DESC",project)?,
-            "resources":list("SELECT json_object('id',id,'name',name,'text',body) FROM resources WHERE project=? ORDER BY id DESC",project)?,
-            "turns":list("SELECT json_object('id',id,'state',effective_state,'runtimeId',runtime_id,'requestId',request_id,'threadId',(SELECT thread FROM sessions WHERE id=turns.session AND turns.state!='note'),'turnId',native_id,'prompt',prompt,'reply',reply,'model',model,'requestedEffort',requested_effort,'effectiveEffort',effective_effort) FROM codex_turns turns WHERE session=? ORDER BY id",session)?
-        }))
+        projection::snapshot(&self.0, false)
     }
     pub fn thread(&self, session: i64) -> Result<Option<String>> {
+        projection::require_readable(&self.0, session)?;
         crate::session_lifecycle::require_visible(&self.0, session)?;
         self.0
             .query_row(

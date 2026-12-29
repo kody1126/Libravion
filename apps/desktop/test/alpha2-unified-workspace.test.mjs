@@ -222,6 +222,20 @@ test('the unified list mixes Codex, DeepSeek Harness and Antigravity sessions wi
   await act(async () => { r.unmount() })
 })
 
+test('an unreadable local row shows a recovery notice without hiding healthy conversations', async () => {
+  let selected
+  const r = await mount(baseProps({ partialWorkspace: true, onSelectSession: item => { selected = item } }))
+  try {
+    assert.match(textOf(r.root), /已保留原数据/)
+    const rows = sessionRows(r)
+    assert.ok(rows.length)
+    await act(async () => { rows[0].props.onClick() })
+    assert.equal(selected.agentId, 'codex')
+  } finally {
+    await act(async () => { r.unmount() })
+  }
+})
+
 test('the Antigravity manifest follows the host isolation gate and never reports a quota', () => {
   const ready = buildAgyManifest({ state: agyState(), catalog: agyCatalog, isolation: agyIsolation })
   assert.equal(ready.availability, 'ready')
