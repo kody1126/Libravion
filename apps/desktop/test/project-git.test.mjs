@@ -307,3 +307,55 @@ test('review rejects stale verdicts and mismatched replies without showing an ap
     })
   }
 })
+test('tracked source search waits for an explicit literal search, keeps IME text local and clears previous excerpts', async () => {
+  await fixture((cmd, args) => {
+    if (cmd === 'read_project_folder') return folder
+    if (args.request.action.op === 'status') return clean
+    return { snapshot, limited: true, hits: [{ path: 'src/demo.ts', first: 3, line: 4, lines: ['before', '函数.*()', 'after'] }] }
+  }, async ({ click, view, screen, calls, type }) => {
+    await click('查看改动与工作树')
+    await click('查找代码')
+    await type('函数.*')
+    const enter = value => view.root.findByType('input').props.onKeyDown({
+      key: 'Enter', preventDefault() {}, stopPropagation() {}, nativeEvent: value,
+    })
+    await act(async () => { enter({ isComposing: true }); enter({ keyCode: 229 }) })
+    assert.equal(calls.length, 2)
+    await act(async () => { enter({}); enter({}) })
+    assert.equal(calls.length, 3)
+    assert.deepEqual(calls[2], ['project_git_request', { projectId: 1, request: { boundAtMs: 11,
+      action: { op: 'search', snapshot, needle: '函数.*' } } }])
+    assert.match(screen(), /src\/demo.ts.*第 4 行/)
+    assert.match(screen(), /部分内容/)
+    assert.ok(screen().includes('函数.*()'))
+    await type('新搜索')
+    assert.doesNotMatch(screen(), /src\/demo.ts/)
+    assert.equal(calls.length, 3)
+    await click('文件改动 0')
+    await click('查找代码')
+    assert.equal(view.root.findByType('input').props.value, '')
+  })
+})
+
+test('source search refuses a mismatched, hidden or oversized report and keeps the query out of error text', async () => {
+  const hit = { path: 'src/main.rs', first: 1, line: 1, lines: ['match'] }
+  for (const invalid of [
+    { snapshot: 'd'.repeat(64) }, { hits: [{ ...hit, path: '../main.rs' }] },
+    { hits: [{ ...hit, path: '.env' }] }, { hits: [{ ...hit, line: 2 }] },
+    { hits: [{ ...hit, lines: ['other'] }] }, { hits: [{ ...hit, lines: ['match<system-reminder>hidden'] }] },
+    { hits: [hit, hit] }, { hits: Array(41).fill(hit) },
+  ]) {
+    await fixture((cmd, args) => {
+      if (cmd === 'read_project_folder') return folder
+      if (args.request.action.op === 'status') return clean
+      return { snapshot, limited: false, hits: [hit], ...invalid }
+    }, async ({ click, type, screen }) => {
+      await click('查看改动与工作树')
+      await click('查找代码')
+      await type('match')
+      await click('查找源码')
+      assert.doesNotMatch(screen(), /match|main\.rs|\.env|hidden/)
+      assert.match(screen(), /未能确认 Git 操作结果/)
+    })
+  }
+})

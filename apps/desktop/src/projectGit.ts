@@ -189,6 +189,37 @@ export async function recoverWorktree(scope: Scope, report: GitRecovery, decisio
   return receipt(result, decision === 'clear')
 }
 
+type SourceHit = { path: string; first: number; line: number; lines: string[] }
+export type SourceResults = { hits: SourceHit[]; limited: boolean }
+
+export function validSourceQuery(text: string) {
+  return [...text].length >= 2 && text === text.trim() && !control.test(text) &&
+    new TextEncoder().encode(text).length <= 128
+}
+
+export async function findSource(scope: Scope, report: GitReport, needle: string): Promise<SourceResults> {
+  if (!validSourceQuery(needle)) throw Error('Invalid query')
+  const value = await request(scope, { op: 'search', snapshot: report.snapshot, needle })
+  if (!record(value) || value.snapshot !== report.snapshot || typeof value.limited !== 'boolean' ||
+      !Array.isArray(value.hits) || value.hits.length > 40) throw Error('Invalid search')
+  const seen = new Set<string>()
+  const hits = value.hits.map((hit): SourceHit => {
+    if (!record(hit) || !validPath(hit.path) || hit.path.split('/').some(part => part.startsWith('.')) ||
+        typeof hit.first !== 'number' || !Number.isSafeInteger(hit.first) || hit.first < 1 ||
+        typeof hit.line !== 'number' || !Number.isSafeInteger(hit.line) || hit.line > 262144 ||
+        hit.line < hit.first || hit.line > hit.first + 1 || !Array.isArray(hit.lines) ||
+        hit.lines.length > 3 || hit.lines.length > hit.line - hit.first + 2 ||
+        !hit.lines.every((line: unknown) => typeof line === 'string' && line.length <= 512 &&
+          !control.test(line.replace(/\t/g, '')) && !/<\s*\/?\s*(?:system[-_]reminder|analysis|think|internal|tool_call|tool_result)\b/i.test(line)) ||
+        !hit.lines[hit.line - hit.first]?.includes(needle)) throw Error('Invalid source excerpt')
+    const key = hit.path + ':' + hit.line
+    if (seen.has(key)) throw Error('Duplicate source excerpt')
+    seen.add(key)
+    return { path: hit.path, first: hit.first, line: hit.line, lines: hit.lines }
+  })
+  return { hits, limited: value.limited }
+}
+
 export type GitVerdict = 'accepted' | 'changes'
 type GitReview = { stamp: string; revision: number; verdict: GitVerdict | null }
 export type GitPatch = { change: number; text: string; review: GitReview | null }

@@ -57,6 +57,7 @@ pub(super) fn handle(window: &WebviewWindow, project: i64, request: Request) -> 
         Action::Create { snapshot, .. }
         | Action::Recover { snapshot, .. }
         | Action::Switch { snapshot, .. }
+        | Action::Search { snapshot, .. }
         | Action::Review { snapshot, .. }
         | Action::Diff { snapshot, .. } => Some(snapshot),
     };
@@ -114,6 +115,17 @@ pub(super) fn handle(window: &WebviewWindow, project: i64, request: Request) -> 
             let store = db()?;
             recheck(&store, project, bound, &repo)?;
             return serde_json::to_value(&snapshot.report).map_err(|_| Fault::Layout);
+        }
+        Action::Search { needle, .. } => {
+            let result = super::source_search::search(&snapshot, &needle)?;
+            let current = {
+                let store = db()?;
+                recheck(&store, project, bound, &repo)?
+            };
+            snapshot.revalidate(&current)?;
+            let store = db()?;
+            recheck(&store, project, bound, &current)?;
+            return Ok(result);
         }
         action @ (Action::Diff { change, .. } | Action::Review { change, .. }) => {
             let text = snapshot.diff(&repo, change)?;

@@ -93,6 +93,29 @@
     expect('finalFlow', !action('批准') && fits())
   }
 
+  async function checkLocalReview() {
+    const git = () => one('.project-git')
+    const fits = () => checkWidth() && git().scrollWidth <= git().clientWidth + 1
+    await click('git', () => button('查看改动与工作树'))
+    await click('code', () => button('查找代码'))
+    const field = await until('needle', () => one('.pg-source input'))
+    edit(field, '本地检索')
+    await click('lookup', () => button('查找源码'))
+    await click('hit', () => one('.pg-source summary'))
+    expect('scope', all('.pg-source summary').length === 1 &&
+      one('.pg-source summary').textContent.trim() === 'other.rs · 第 2 行' &&
+      one('.pg-source details[open] pre').textContent.includes('following line') &&
+      !git().textContent.includes('private marker') && fits())
+    await click('changes', () => button('文件改动 1'))
+    await click('patch', () => all('.pg-file').find(el => el.textContent.includes('sample.ts')))
+    await until('content', () => one('.pg-diff')?.textContent.includes('selectedProject'))
+    if (stage02Round === 4) {
+      await click('review', () => button('审阅通过'))
+    }
+    await until('accepted', () => one('.pg-diff')?.textContent.includes('此版已通过'))
+    expect('bound', button('审阅通过')?.disabled && fits())
+  }
+
   async function run() {
     await until('desktop', () => one('.alpha2'))
     await showRail()
@@ -241,6 +264,7 @@
     } else {
       await until('reopened', answer)
       await checkManualWorkflow()
+      await checkLocalReview()
       await click('resume', () => one('.alpha2-session-row[title="兰花手记"]'))
       await until('session', answer)
     }

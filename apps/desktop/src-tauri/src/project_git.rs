@@ -16,6 +16,8 @@ mod repository;
 mod review;
 #[cfg(target_os = "macos")]
 mod shadow;
+#[cfg(target_os = "macos")]
+mod source_search;
 #[cfg(all(test, target_os = "macos"))]
 mod tests;
 #[cfg(target_os = "macos")]
@@ -76,6 +78,10 @@ enum Action {
     Diff {
         snapshot: String,
         change: usize,
+    },
+    Search {
+        snapshot: String,
+        needle: String,
     },
     Review {
         snapshot: String,

@@ -1176,3 +1176,88 @@ fn project_git_review_does_not_accept_a_path_or_an_executable_decision() {
     action["verdict"] = json!("apply");
     assert!(serde_json::from_value::<super::Action>(action).is_err());
 }
+#[test]
+fn project_git_literal_search_is_read_only_tracked_and_scoped_to_the_private_snapshot() {
+    use super::source_search::search;
+    let _guard = super::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new();
+    let write = |path: &str, value: &str| fs::write(f.root.join(path), value).unwrap();
+    write("src/示例.rs", "original\n");
+    write("src/withheld.rs", "Cedar.*hidden\npassword: synthetic\n");
+    write("src/.hidden.ts", "Cedar.*hidden\n");
+    write("src/ambiguous.ts", "Cedar.*hidden\rreplace\n");
+    write("src/invisible.ts", "Cedar.*hidden\u{200d}\n");
+    write("src/private-key.ts", "Cedar.*hidden\n");
+    write("src/over.ts", &format!("Cedar.*{}", "x".repeat(262144)));
+    write(
+        "src/blocked.md",
+        "<system-reminder>masked</system-reminder>\nCedar.*hidden\n",
+    );
+    write("src/other.json", "Cedar.*hidden");
+    fs::write(f.root.join("src/binary.ts"), b"Cedar.*hidden\x00").unwrap();
+    fixture_git(&f.root, &["add", "--", "src"]);
+    write("src/ignored.rs", "Cedar.*not-tracked");
+    write(
+        "src/示例.rs",
+        "before\r\nCedar.*函数\r\nafter\r\noutside\r\n",
+    );
+    let saved_index = fs::read(f.root.join(".git/index")).unwrap();
+    let repo = f.repo();
+    let snap = Snapshot::capture(&repo).unwrap();
+    let status = &snap.report.snapshot;
+    assert_eq!(
+        search(&snap, "Cedar.*").unwrap(),
+        serde_json::json!({
+            "snapshot":status,"limited":true,
+            "hits":[{"path":"src/示例.rs","first":1,"line":2,"lines":["before","Cedar.*函数","after"]}]
+        })
+    );
+    let chinese = search(&snap, "函数").unwrap();
+    assert_eq!(chinese["hits"][0]["line"], 2);
+    assert_eq!(
+        search(&snap, "offline").unwrap()["hits"][0]["path"],
+        "README.md"
+    );
+    assert_eq!(
+        search(&snap, "Cedar(.*)").unwrap()["hits"],
+        serde_json::json!([])
+    );
+    for needle in [
+        "",
+        "a",
+        " Cedar",
+        "line\nnext",
+        "password: fixture",
+        "<system-reminder>",
+        &"x".repeat(129),
+    ] {
+        assert_eq!(search(&snap, needle), Err(Fault::Protected));
+    }
+    assert_eq!(saved_index, fs::read(f.root.join(".git/index")).unwrap());
+    snap.revalidate(&repo).unwrap();
+    write("src/示例.rs", "updated\n");
+    assert_eq!(snap.revalidate(&repo), Err(Fault::Stale));
+    assert_eq!(
+        Snapshot::capture(&repo).unwrap().report.check(status),
+        Err(Fault::Stale)
+    );
+    let invalid =
+        serde_json::json!({"op":"search","snapshot":status,"needle":"Cedar","path":"README.md"});
+    assert!(serde_json::from_value::<super::Action>(invalid).is_err());
+}
+
+#[test]
+fn project_git_search_caps_results_and_rejects_a_link_in_the_private_checkout() {
+    use super::source_search::search;
+    let _guard = super::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new();
+    fs::write(f.root.join("README.md"), "match\n".repeat(41)).unwrap();
+    let snap = Snapshot::capture(&f.repo()).unwrap();
+    let limited = search(&snap, "match").unwrap();
+    assert_eq!(limited["hits"].as_array().unwrap().len(), 40);
+    assert_eq!(limited["limited"], true);
+    let copy = snap.scratch.tree.join("README.md");
+    fs::rename(&copy, snap.scratch.base.path().join("retained")).unwrap();
+    symlink(f.root.join("README.md"), copy).unwrap();
+    assert!(search(&snap, "match").is_err());
+}

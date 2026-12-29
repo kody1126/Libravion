@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { Files, GitBranch, GitCompare, RefreshCw, X } from 'lucide-react'
 import {
   canChangeWorktree, changeLabel, changeWorktree, gitDiff, gitFailure, gitStatus, validBranch,
-  reviewDiff, type GitPatch, type GitVerdict,
+  findSource, validSourceQuery, type SourceResults, reviewDiff, type GitPatch, type GitVerdict,
   recoverWorktree, type GitReport, type GitRecovery, type RecoveryDecision, type WorktreeResult,
 } from './projectGit'
 import './projectGit.css'
@@ -48,6 +48,54 @@ function Diff({ patch, onClose, onReview, busy }: {
       </>}
     </div>
   )
+}
+
+function SourceSearch({ busy, onSearch }: {
+  busy: boolean
+  onSearch: (needle: string, receive: (result: SourceResults) => void) => void
+}) {
+  const [text, setText] = useState('')
+  const [result, setResult] = useState<SourceResults | null>(null)
+  const query = text.trim()
+  const enabled = !busy && validSourceQuery(query)
+  function search() {
+    if (!enabled) return
+    setResult(null)
+    onSearch(query, setResult)
+  }
+  return <section className="pg-source" aria-label="检索工作树源码">
+    <div className="pg-new">
+      <label>在本地源码中查找
+        <input type="search" autoComplete="off" autoCapitalize="none" spellCheck={false}
+          maxLength={128} placeholder="至少两个字符，区分大小写" value={text} disabled={busy}
+          onChange={event => { setText(event.currentTarget.value); setResult(null) }}
+          onKeyDown={event => {
+            if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+            event.stopPropagation()
+            event.preventDefault()
+            if (!event.repeat) search()
+          }} />
+      </label>
+      <button type="button" tabIndex={0} onClick={search} disabled={!enabled}>查找源码</button>
+    </div>
+    <small>仅查找 Git 已跟踪的本地源码和 Markdown。跳过隐藏、敏感和不支持的文件。内容不会发送给 Agent。</small>
+    {query && !validSourceQuery(query) && <p>请输入至少两个字符，最多 128 字节。</p>}
+    {result && <>
+      <p role="status">{result.hits.length ? '显示 ' + result.hits.length + ' 处匹配' : '可显示的内容中未找到匹配'}
+        {result.limited && '。受文件大小或结果数量限制，仅检查或展示了部分内容'}</p>
+      <ul className="pg-list">
+        {result.hits.map(hit => <li key={hit.path + ':' + hit.line}>
+          <details>
+            <summary><bdi>{hit.path}</bdi> · 第 {hit.line} 行</summary>
+            <pre dir="ltr">{hit.lines.map((line, index) =>
+              <span key={index} data-match={hit.first + index === hit.line}>
+                <span aria-hidden="true">{hit.first + index} </span>{line}{'\n'}
+              </span>)}</pre>
+          </details>
+        </li>)}
+      </ul>
+    </>}
+  </section>
 }
 
 const proof = { verified: '身份已核对', missing: '未发现', changed: '有变化或无法核对' }
@@ -99,7 +147,7 @@ export function ProjectGitPanel({ projectId, boundAtMs, disabled, onBusy, onBoun
   const [report, setReport] = useState<GitReport | null>(null)
   const [recovery, setRecovery] = useState<GitRecovery | null>(null)
   const [interrupted, setInterrupted] = useState(false)
-  const [tab, setTab] = useState<'changes' | 'trees' | 'branches'>('changes')
+  const [tab, setTab] = useState<'changes' | 'trees' | 'branches' | 'source'>('changes')
   const [patch, setPatch] = useState<GitPatch | null>(null)
   const [name, setName] = useState('')
   const [notice, setNotice] = useState('')
@@ -212,6 +260,9 @@ export function ProjectGitPanel({ projectId, boundAtMs, disabled, onBusy, onBoun
           <button tabIndex={0} type="button" aria-pressed={tab === 'changes'} disabled={busy} onClick={() => chooseTab('changes')}>
             <Files size={14} aria-hidden="true" />文件改动 {report.changes.length}{report.truncated && '+'}
           </button>
+          <button tabIndex={0} type="button" aria-pressed={tab === 'source'} disabled={busy} onClick={() => chooseTab('source')}>
+            查找代码
+          </button>
           <button tabIndex={0} type="button" aria-pressed={tab === 'branches'} disabled={busy} onClick={() => chooseTab('branches')}>
             本地分支 {report.branches.length}{report.branchesPartial && '+'}
           </button>
@@ -223,6 +274,9 @@ export function ProjectGitPanel({ projectId, boundAtMs, disabled, onBusy, onBoun
         {report.partial && <p>部分工作树无法核对。仅列出可识别的同级登记。</p>}
         {report.hidden > 0 && <p>有 {report.hidden} 条敏感或无法安全检查的路径已隐藏。</p>}
         {report.truncated && <p>仅列出前 {report.changes.length} 项改动。</p>}
+        {tab === 'source' && <SourceSearch key={projectId + ':' + boundAtMs + ':' + report.snapshot} busy={busy}
+          onSearch={(needle, receive) => void run('正在检索本地源码…', () => findSource(scope, report, needle), receive,
+            ['Protected', 'Limit'])} />}
         {tab === 'branches' && <>
           {report.branchesPartial && <p>部分分支无法安全读取或超出列表上限。</p>}
           {!report.branches.length && <p>暂无可显示的本地分支。</p>}
