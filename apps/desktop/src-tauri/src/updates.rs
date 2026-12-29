@@ -252,8 +252,10 @@ impl MigratedSnapshot {
         archive.join(format!("migration-{}.sqlite3", self.id))
     }
 
-    #[cfg(test)]
     fn matches(&self, path: &Path) -> Result<bool, String> {
+        if regular(path)?.is_none() {
+            return Ok(false);
+        }
         let (size, hash) = sha256_file(path)?;
         Ok(size == self.db_bytes && hash == self.db_sha256)
     }
@@ -780,15 +782,17 @@ where
         .ok_or_else(|| PersistError::PreRename("写入路径缺少父目录".to_owned()))?;
     fs::create_dir_all(parent)
         .map_err(|e| PersistError::PreRename(format!("创建目录失败：{e}")))?;
+    // This suffix separates local writers. Exclusive creation owns the
+    // staging name. A collision or failed open never grants cleanup rights.
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_WRITE: AtomicU64 = AtomicU64::new(0);
     let tmp = parent.join(format!(
-        ".{}.tmp-{}-{:016x}",
+        ".{}.tmp-{}-{}-{}",
         path.file_name().and_then(|v| v.to_str()).unwrap_or("state"),
-        std::process::id(), rand::random::<u64>()
+        std::process::id(), now_millis(), NEXT_WRITE.fetch_add(1, Ordering::Relaxed)
     ));
-    write_and_sync(&tmp, bytes).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        PersistError::PreRename(format!("写入临时文件失败：{e}"))
-    })?;
+    write_and_sync(&tmp, bytes)
+        .map_err(|e| PersistError::PreRename(format!("写入临时文件失败：{e}")))?;
     rename_fn(&tmp, path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         PersistError::PreRename(format!("替换状态文件失败：{e}"))

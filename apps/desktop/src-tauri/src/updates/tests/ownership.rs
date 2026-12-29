@@ -349,3 +349,31 @@ fn launch_requires_the_published_database_and_same_non_sqlite_payload() {
         }
     }
 }
+#[test]
+fn updater_cannot_clean_a_staging_name_it_failed_to_create() {
+    let root = temp_root("update-write-collision");
+    let path = root.join("state.json");
+    fs::write(&path, b"prior").unwrap();
+    let mut existing = None;
+    let result = write_atomic_with(
+        &path,
+        b"new",
+        |tmp, _| {
+            fs::write(tmp, b"other writer")?;
+            existing = Some(tmp.to_owned());
+            fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(tmp)
+                .map(drop)
+        },
+        |_, _| panic!("no rename without ownership"),
+        |_| panic!("no sync without rename"),
+    );
+    assert!(matches!(
+        result,
+        Err(crate::native_preview::PersistError::PreRename(_))
+    ));
+    assert_eq!(fs::read(existing.unwrap()).unwrap(), b"other writer");
+    assert_eq!(fs::read(path).unwrap(), b"prior");
+}
