@@ -2093,6 +2093,7 @@ version = "0.2.0-preview.13"
 dependencies = [
  "base64 0.21.7",
  "chrono",
+ "flate2",
  "httparse",
  "libc",
  "objc2-app-kit",
@@ -2110,6 +2111,7 @@ dependencies = [
  "sha2 0.11.3",
  "subtle",
  "system-configuration",
+ "tar",
  "tauri",
  "tauri-build",
  "tauri-plugin-updater",

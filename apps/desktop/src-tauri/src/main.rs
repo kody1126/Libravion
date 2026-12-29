@@ -10,6 +10,8 @@ mod mac_desktop;
 #[cfg(target_os = "macos")]
 mod mac_settings;
 #[cfg(target_os = "macos")]
+mod mac_update_bundle;
+#[cfg(target_os = "macos")]
 mod local_resources;
 #[cfg(target_os = "macos")]
 mod mac_directory;
@@ -573,6 +575,14 @@ async fn download_and_launch(
         .await
         .map_err(|_| "下载中断或更新包未通过签名校验。当前应用未更改，请检查网络后重新检查更新。".to_string())?;
     updates::verify_downloaded_bytes(&bytes, &info.sha256).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    mac_update_bundle::verify(
+        &bytes,
+        &info.version,
+        update.raw_json["platforms"]["darwin-aarch64"]["build"].as_u64(),
+        &info.commit,
+        &updates::configured_pubkey(),
+    )?;
 
     // The hold has blocked new operations since before the download. Probe
     // once more immediately before replacing anything, in case an external
