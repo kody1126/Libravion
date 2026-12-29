@@ -118,12 +118,13 @@ impl Flow {
             Receipt::Completed(text) => {
                 // Only a bounded public answer can be reused by a downstream
                 // preview. Keep restricted or oversized text in its source.
-                node.result = if validation::text(&text, 4000, false).is_ok() {
-                    text
+                if validation::deliverable(&text, 4000).is_ok() {
+                    node.result = text;
+                    (State::Done, "已收到回复，成果仍须人工核对")
                 } else {
-                    "本轮已结束，回复过长或含受限内容，未转交正文。请人工核对关联会话。".into()
-                };
-                (State::Done, "已核对回复，工程结果仍须验收")
+                    node.result.clear();
+                    (State::Failed, "回复不适合作为交付，未传给后续任务。请核对原会话。")
+                }
             }
             Receipt::Failed(reason) => (State::Failed, reason),
             Receipt::Absent | Receipt::Unknown => {

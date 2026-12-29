@@ -41,6 +41,13 @@ type Request =
   | { op: 'change'; uid: string; version: string; action: Change }
   | { op: 'export'; uid: string; version: string; revision: number }
 
+export function usedReference(view: RecordView, url: string) {
+  return view.card.events.some(({ action }) =>
+    ('comment' in action && action.comment === url) ||
+    ('check' in action && action.check?.comment === url) ||
+    (action.kind === 'deliver' && action.evidence.some(item => item.toLowerCase() === url.toLowerCase())))
+}
+
 export const operations: Record<Operation, string> = {
   claim: '申请领取', confirm: '确认领取人', uncertain: '报告状态未知', deliver: '交付或交还',
   verifyStop: '补充停止核对', return: '退回或改派', accept: '登记验收', close: '关闭任务',
@@ -53,6 +60,7 @@ export function label(item: Summary) {
   const { status: s } = item
   let title = stages[s.state]
   if (s.state === 'claimed' && s.confirmed) title = s.uncertain ? '状态未知，保留占用' : '已确认领取，执行情况待回传'
+  if (s.state === 'delivered' && s.complete && item.expired) title = '仅可核对记录'
   if (s.state === 'delivered' && !s.complete) title = '已交还，未完成'
   if (s.state === 'delivered' && s.uncertain) title = '停止待核对，保留占用'
   if ((s.state === 'returned' || (s.state === 'claimed' && !s.confirmed)) && s.uncertain) title = '旧版退回，暂停领取'
@@ -162,6 +170,9 @@ export async function apply(projectId: number, repo: string, request: Write) {
     valid(result.allowed.every(kind => kind === 'verifyStop' && !result.info.issuer))
   }
   const status = result.info.status
+  if (result.allowed.includes('accept')) {
+    valid(!result.info.expired && result.info.issuer && status.state === 'delivered' && status.complete && !status.uncertain)
+  }
   if (status.uncertain && !status.confirmed && ['returned','claimed'].includes(status.state)) valid(!result.allowed.length)
   envelope(result.packet, result.digest, result.card)
   if ('uid' in request) valid(request.uid === result.card.uid)

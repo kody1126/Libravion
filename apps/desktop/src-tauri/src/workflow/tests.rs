@@ -389,7 +389,8 @@ fn recovered_stop_needs_a_proven_terminal_and_does_not_publish_hidden_reply() ->
     let stopped = read(&st, &f)?;
     assert!(!stopped.to_string().contains("private fixture"));
     assert_eq!(stopped["state"], "stopped");
-    assert_eq!(stopped["nodes"][0]["state"], "done");
+    assert_eq!(stopped["nodes"][0]["state"], "failed");
+    assert_eq!(stopped["nodes"][0]["result"], "");
     assert_eq!(stopped["usedAgentTurns"], 1);
     Ok(())
 }

@@ -213,6 +213,9 @@ impl Desk<'_> {
         if self.version(&l)? != version || !self.available(&l, &s).contains(&action.name()) {
             return Err(CONFLICT.into());
         }
+        if self.now >= s.until && matches!(action, Action::Deliver { complete: true, .. }) {
+            return Err("任务已到期，请交还并保留核对记录。".into());
+        }
         if matches!(action, Action::Deliver { check: None, .. }) {
             return Err("请逐项核对原实例、下游、操作和停止记录。".into());
         }

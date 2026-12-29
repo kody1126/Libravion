@@ -925,6 +925,15 @@ test('the delivery form keeps a release tag intact and labels a manual run as un
   await ui.input('原实例和下游停止依据','已核对退出回执，无下游任务')
   await stopReview(ui)
   const ack = ui.all('input').filter(n => n.props.type === 'checkbox')[1]
+  await ui.input(ui.all('input').filter(n => n.props.type === 'checkbox')[0],true)
+  for (const reused of [issueUrl + '#issuecomment-50', 'https://github.com/example/demo/commit/' + pending.card.topic.inputSha]) {
+    await ui.input('同库证据（每行一个）', reused)
+    await ui.input(ack,true)
+    assert.ok(ui.button('保存本次记录').props.disabled)
+    assert.match(ui.text(), /本次交付提供新证据/)
+  }
+  await ui.input(ui.all('input').filter(n => n.props.type === 'checkbox')[0],false)
+  assert.equal(ack.props.checked,false)
   await ui.input('同库证据（每行一个）', run.replace('demo','another'))
   await ui.input(ack,true)
   assert.ok(ui.button('保存本次记录').props.disabled)

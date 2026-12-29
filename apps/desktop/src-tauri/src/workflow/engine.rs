@@ -254,7 +254,11 @@ impl Flow {
         let node = &mut self.data.nodes[i];
         let message = match action {
             Complete | Approve | Reject => {
-                text(&value, 4000, matches!(action, Approve) && value.is_empty())?;
+                if action == Reject {
+                    text(&value, 4000, false)?;
+                } else if action == Complete || !value.is_empty() {
+                    super::deliverable(&value, 4000)?;
+                }
                 node.attempt += 1;
                 node.evidence = evidence;
                 node.result = value;

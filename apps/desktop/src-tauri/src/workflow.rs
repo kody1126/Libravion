@@ -21,6 +21,7 @@ pub(crate) use ledger::{attach_codex, session_clear};
 use model::{Action, Command, Flow, Status};
 pub(crate) use model::{Binding, Destination};
 pub(crate) use receipt::{Receipt, Target};
+pub(crate) use validation::deliverable;
 use rusqlite::{params, Connection};
 use serde_json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};

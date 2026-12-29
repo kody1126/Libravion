@@ -117,3 +117,80 @@ fn exact_failure_releases_only_the_proven_attempt_without_enabling_dependents() 
     );
     Ok(())
 }
+
+#[test]
+fn delivery_requires_a_public_result_not_a_refusal_placeholder_or_transport_success() -> Result<()>
+{
+    for answer in [
+        "<think>private fixture</think>",
+        &"A".repeat(4001),
+        "我无法完成此请求。",
+        "I can't help with that.",
+        "已取消",
+        "TODO",
+        "N/A",
+        "…",
+        "本轮已结束，回复过长或含受限内容，未转交正文。请人工核对关联会话。",
+    ] {
+        let st = fixture()?;
+        let f = start(
+            &st,
+            vec![spec("task", "agent", &[]), spec("peer", "agent", &["task"])],
+        )?;
+        let p = dispatch_first(&st, &f)?;
+        inject(&st, 1, REQUEST, p["prompt"].as_str().unwrap(), Some(answer))?;
+        receipt::startup(&st.0, T + 300)?;
+        let f = read(&st, &f)?;
+        assert_eq!(f["state"], "failed");
+        assert_eq!(f["nodes"][0]["state"], "failed");
+        assert_eq!(f["nodes"][0]["result"], "");
+        assert_ne!(f["nodes"][1]["state"], "waiting");
+        assert!(preview(&st, &f, "peer", "2").is_err());
+        assert_eq!(
+            st.0.query_row(
+                "SELECT reply FROM turns WHERE request_id=?",
+                [REQUEST],
+                |r| r.get::<_, String>(0)
+            )?,
+            answer
+        );
+        assert!(crate::updates::persisted_store_tasks(&st).is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn manual_placeholders_never_advance_but_a_report_about_failure_is_valid() -> Result<()> {
+    let st = fixture()?;
+    let f = start(
+        &st,
+        vec![
+            spec("note", "human", &[]),
+            spec("review", "approval", &["note"]),
+        ],
+    )?;
+    for value in [
+        "TBD",
+        "Failed",
+        "没有结果",
+        "---",
+        "待补充",
+        "已取消",
+        "无法执行该任务",
+    ] {
+        assert!(act(&st, &f, "note", "complete", value).is_err(), "{value}");
+    }
+    let f = act(
+        &st,
+        &f,
+        "note",
+        "complete",
+        "实验失败的主要原因是测量样本不足，建议重新抽取样本。",
+    )?;
+    assert!(act(&st, &f, "review", "approve", "拒绝").is_err());
+    assert_eq!(
+        act(&st, &f, "review", "approve", "同意补抽样本")?["state"],
+        "done"
+    );
+    Ok(())
+}
