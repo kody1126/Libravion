@@ -94,6 +94,8 @@ enum Operation {
     Disconnect {
         runtime_id: Option<String>,
     },
+    #[cfg(target_os = "macos")]
+    ReconcileExit { ticket: String },
     New {},
     NewInProject {
         project_id: i64,
@@ -241,8 +243,12 @@ impl Request {
                 let agent = if id == GrokBuild {
                     // The Mac host still requires explicit opt-in and the pinned
                     // CLI. A handshake grants no login, catalog or turn rights.
-                    let handshake = cfg!(target_os = "macos") && matches!(op, Op::Connect {});
-                    if !handshake && !matches!(
+                    let personal = match &op {
+                        #[cfg(target_os = "macos")]
+                        Op::Connect {} | Op::ReconcileExit { .. } => true,
+                        _ => false,
+                    };
+                    if !personal && !matches!(
                         op,
                         Op::SessionLifecycle { .. } | Op::RenameLocalSession { .. }
                         | Op::Disconnect { .. } | Op::Cancel { .. }
@@ -257,6 +263,9 @@ impl Request {
                 let request = match op {
                     Op::Connect {} => Acp::Connect { agent },
                     Op::Disconnect { runtime_id: None } => Acp::Disconnect { agent },
+                    #[cfg(target_os = "macos")]
+                    Op::ReconcileExit { ticket } if ticket.len() == 64 && ticket.bytes().all(|b| b.is_ascii_hexdigit()) =>
+                        Acp::ReconcileExit { agent, ticket },
                     Op::New {} => Acp::New { agent },
                     Op::NewInProject { project_id } => Acp::NewInProject { agent, project_id },
                     Op::List {} => Acp::List { agent },

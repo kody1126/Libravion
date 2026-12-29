@@ -10,6 +10,8 @@
 //! Never weakens `AUTH-B3`, `AUTH-B4-T1A`, `REVIEWED_HUMAN_PTY`, or the
 //! existing `MAC_PREVIEW_CLOSED` contract on `native_preview::Host`.
 
+pub(super) mod ownership;
+
 use super::mac_observed_acp::MacObservedAcp;
 use super::PreviewAgent;
 use crate::agent_adapter::dsh_acp::{AcpClient, AcpTransport};
@@ -135,9 +137,10 @@ fn marker_path(root: &Path, agent: PreviewAgent) -> PathBuf {
 }
 
 pub(super) fn marker_exists(root: &Path, agent: PreviewAgent) -> bool {
-    !matches!(marker_path(root, agent).symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    ownership::blocked(root, agent)
 }
 
+#[cfg(test)]
 pub(super) fn acquire_marker(root: &Path, agent: PreviewAgent) -> Result<File> {
     fs::create_dir_all(root)?;
     let path = marker_path(root, agent);
@@ -153,18 +156,8 @@ pub(super) fn acquire_marker(root: &Path, agent: PreviewAgent) -> Result<File> {
     Ok(file)
 }
 
-pub(super) fn release_marker(root: &Path, agent: PreviewAgent, file: &File) -> bool {
-    let path = marker_path(root, agent);
-    let (Ok(before), Ok(now)) = (file.metadata(), path.symlink_metadata()) else {
-        return false;
-    };
-    now.is_file()
-        && now.nlink() == 1
-        && now.dev() == before.dev()
-        && now.ino() == before.ino()
-        && fs::remove_file(&path)
-            .and_then(|()| super::sync_parent_dir(&path))
-            .is_ok()
+pub(super) fn release_marker(root: &Path, agent: PreviewAgent, claim: &ownership::Claim) -> bool {
+    claim.finish(root, agent).is_ok()
 }
 
 fn sha256_file_hex(path: &Path) -> Result<String> {
@@ -376,7 +369,9 @@ pub(super) fn spawn_agent(
     agent: PreviewAgent,
     mode: &str,
     workspace: &Path,
-) -> Result<(MacObservedAcp, String)> {
+    root: &Path,
+) -> Result<(MacObservedAcp, String, ownership::Claim)> {
+    if marker_exists(root, agent) { return Err(super::EXIT_UNKNOWN.into()); }
     let home = user_home()?;
     fs::create_dir_all(workspace)?;
     let mut env = vec![
@@ -457,16 +452,21 @@ pub(super) fn spawn_agent(
         }
     };
     let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    // Publish the process-bound record before the kernel barrier allows exec.
+    let mut owner = None;
     let (session, stdin, stdout, stderr) =
-        ObserveOnlySession::spawn_interactive(&exe, &arg_refs, &env, workspace)?;
+        ObserveOnlySession::spawn_guarded(&exe, &arg_refs, &env, workspace, |child| {
+            owner = Some(ownership::Claim::arm(root, agent, child)?);
+            Ok(())
+        })?;
     let observed = MacObservedAcp::attach(session, stdin, stdout, stderr);
     let runtime_id = format!("mac-{}-{}", agent.key(), observed.stream_id());
-    Ok((observed, runtime_id))
+    Ok((observed, runtime_id, owner.ok_or(super::EXIT_UNKNOWN)?))
 }
 
 struct LiveConn {
     client: AcpClient<MacObservedAcp>,
-    marker: File,
+    marker: ownership::Claim,
     runtime_id: String,
     mode: String,
     agent_version: String,
@@ -528,22 +528,6 @@ impl MacPersonalAcpHost {
             );
         }
         json!({ "agents": agents })
-    }
-
-    pub(crate) fn shutdown_agent(&self, acp_root: &Path, agent: PreviewAgent) {
-        let Ok(mut conns) = self.conns.lock() else {
-            return;
-        };
-        if let Some(mut conn) = conns.remove(agent.key()) {
-            conn.cancel_flag.store(true, Ordering::Release);
-            if let (Some(sid), true) = (conn.session_id.take(), conn.supports_close) {
-                let _ = conn.client.close_session(&sid, Duration::from_secs(3));
-            }
-            let evidence = conn.client.transport_mut().close();
-            if evidence.is_some_and(|ev| ev.may_release_personal_marker()) {
-                let _ = release_marker(acp_root, agent, &conn.marker);
-            }
-        }
     }
 
     pub(crate) fn shutdown_all(&self, acp_root: &Path) {
@@ -626,7 +610,7 @@ pub(crate) async fn mac_agent_runtime_status(window: WebviewWindow) -> Ipc<Value
     let core = window.state::<Core>();
     let host = window.state::<MacPersonalAcpHost>();
     let acp_root = core.data_root.join("mac-personal-acp");
-    Ok(host.status(&core.data_root, &acp_root))
+    window.state::<super::Host>().project_personal_status(host.status(&core.data_root, &acp_root))
 }
 
 #[tauri::command]
@@ -641,6 +625,8 @@ pub(crate) async fn enable_mac_agent_runtime(
         if provider_stats::no_provider_mode() || core.control.requested().unwrap_or(true) {
             return Err("当前运行模式不允许启用本机 Agent".into());
         }
+        let host = window.state::<super::Host>();
+        let expected = host.while_mac_idle(agent, || Ok(opted_in_entry(&core.data_root, agent)))?;
         let (fingerprint, path_label) = verify_runtime(agent).map_err(|e| e.to_string())?;
         let mode = if personal_profile { "personal" } else { "isolated" };
         let disclosure = match agent {
@@ -664,20 +650,30 @@ pub(crate) async fn enable_mac_agent_runtime(
             ),
         };
         confirm_native(&window, "授权启用本机 Agent 运行？", disclosure, "确认启用")?;
-        let mut ledger = read_opt_in(&core.data_root);
-        ledger.schema = 1;
-        ledger.agents.insert(
-            agent.key().into(),
-            OptInEntry {
-                enabled: true,
-                mode: mode.into(),
-                pinned_fingerprint: fingerprint,
-                authorized_at: now_secs(),
-            },
-        );
-        write_opt_in(&core.data_root, &ledger).map_err(|e| e.to_string())?;
+        let _hold = core.updates.begin_agent_operation()?;
+        if provider_stats::no_provider_mode() || core.control.requested().unwrap_or(true)
+            || !verify_runtime(agent).is_ok_and(|(current, _)| current == fingerprint)
+        { return Err("本机程序或工作台状态已变化，未保存授权。".into()); }
+        host.while_mac_idle(agent, || {
+            if opted_in_entry(&core.data_root, agent) != expected {
+                return Err("本机授权已经改变，请重新核对。".into());
+            }
+            let mut ledger = read_opt_in(&core.data_root);
+            if ledger.schema != 1 { return Err("无法核对本机授权，已保留原记录。".into()); }
+            ledger.agents.insert(
+                agent.key().into(),
+                OptInEntry {
+                    enabled: true,
+                    mode: mode.into(),
+                    pinned_fingerprint: fingerprint,
+                    authorized_at: now_secs(),
+                },
+            );
+            write_opt_in(&core.data_root, &ledger).map_err(|e| e.to_string())?;
+            Ok(())
+        })?;
         let acp_root = core.data_root.join("mac-personal-acp");
-        Ok(window.state::<MacPersonalAcpHost>().status(&core.data_root, &acp_root))
+        host.project_personal_status(window.state::<MacPersonalAcpHost>().status(&core.data_root, &acp_root))
     })
     .await
     .map_err(|_| "授权流程异常中断".to_string())?
@@ -692,11 +688,14 @@ pub(crate) async fn disable_mac_agent_runtime(
     let core = window.state::<Core>();
     let host = window.state::<MacPersonalAcpHost>();
     let acp_root = core.data_root.join("mac-personal-acp");
-    host.shutdown_agent(&acp_root, agent);
-    let mut ledger = read_opt_in(&core.data_root);
-    ledger.agents.remove(agent.key());
-    write_opt_in(&core.data_root, &ledger).map_err(|e| e.to_string())?;
-    Ok(host.status(&core.data_root, &acp_root))
+    let _hold = core.updates.begin_agent_operation()?;
+    window.state::<super::Host>().while_mac_idle(agent, || {
+        let mut ledger = read_opt_in(&core.data_root);
+        if ledger.schema != 1 { return Err("无法核对本机授权，已保留原记录。".into()); }
+        ledger.agents.remove(agent.key());
+        write_opt_in(&core.data_root, &ledger).map_err(|e| e.to_string())
+    })?;
+    window.state::<super::Host>().project_personal_status(host.status(&core.data_root, &acp_root))
 }
 
 #[tauri::command]
@@ -738,15 +737,9 @@ pub(crate) async fn mac_personal_acp_request(
                 if fingerprint != opt.pinned_fingerprint {
                     return Err("程序版本或摘要已变化，请重新核验并授权。".into());
                 }
-                let marker = acquire_marker(&acp_root, agent).map_err(|e| e.to_string())?;
                 let workspace = acp_root.join("workspaces").join(agent.key());
-                let (observed, runtime_id) = match spawn_agent(agent, &opt.mode, &workspace) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        let _ = release_marker(&acp_root, agent, &marker);
-                        return Err(e.to_string());
-                    }
-                };
+                let (observed, runtime_id, marker) = spawn_agent(agent, &opt.mode, &workspace, &acp_root)
+                    .map_err(|e| e.to_string())?;
                 let mut client = AcpClient::new_for_runtime(&runtime_id, observed);
                 let hello = match client.initialize(HANDSHAKE_TIMEOUT) {
                     Ok(h) => h,
@@ -755,7 +748,7 @@ pub(crate) async fn mac_personal_acp_request(
                         if ev.is_some_and(|x| x.may_release_personal_marker()) {
                             let _ = release_marker(&acp_root, agent, &marker);
                         }
-                        return Err(format!("ACP 握手失败：{e}"));
+                        return Err(format!("ACP 握手失败：{}", super::protocol(e)));
                     }
                 };
                 let conn = LiveConn {

@@ -481,6 +481,9 @@ fn collect_update_tasks(app: &tauri::AppHandle) -> Vec<String> {
     #[cfg(target_os = "macos")]
     let tasks = {
         let mut tasks = tasks;
+        if app.state::<native_preview::Host>().mac_personal_update_blocked() {
+            tasks.push("请先断开本机 Agent 并核对进程退出。".into());
+        }
         if app.state::<local_resources::mcp_inspect::Host>().active()
             || local_resources::mcp_inspect::blocks_update(&app.state::<Core>().data_root)
         {

@@ -223,7 +223,7 @@ impl Host {
             || inner
                 .connections
                 .get(agent.key())
-                .is_some_and(|c| !matches!(c.job.active(), Ok(1..)))
+                .is_some_and(|c| !matches!(c.active(), Ok(1..)))
             || inner.book.sessions.iter().any(|s| {
                 s.agent == row.agent
                     && s.id != row.id

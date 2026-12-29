@@ -215,3 +215,31 @@ fn grok_uses_the_legacy_ledger_without_aliasing_credentials_or_dispatch() {
         }
     }
 }
+
+#[test]
+fn personal_exit_receipt_has_one_host_no_process_arguments_and_requires_admission() {
+    let action = json!({"op":"reconcileExit","ticket":"b".repeat(64)});
+    for provider in ["antigravity", "deepseek-harness", "minimax-code", "grok-build"] {
+        let r = route(json!({"provider":provider,"action":action}));
+        assert_eq!(r.is_some(), cfg!(target_os = "macos"));
+        #[cfg(target_os = "macos")]
+        {
+            let Some(Route::Acp(Some(owner), req)) = r else { panic!() };
+            assert_eq!(json!(owner), provider);
+            assert!(acp::needs_admission(&req));
+            assert!(matches!(req, native_preview::Request::ReconcileExit { .. }));
+        }
+    }
+    for provider in ["codex", "cursor", "cursor-agent"] {
+        assert!(route(json!({"provider":provider,"action":action})).is_none());
+    }
+    assert!(route(json!({"action":action})).is_none());
+    for invalid in [
+        json!({"ticket":""}), json!({"ticket":"b".repeat(64),"pid":123}),
+        json!({"ticket":"b".repeat(64),"path":"/tmp/mock"}),
+    ] {
+        let mut invalid = invalid;
+        invalid["op"] = json!("reconcileExit");
+        assert!(route(json!({"provider":"antigravity","action":invalid})).is_none());
+    }
+}
