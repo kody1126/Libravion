@@ -79,7 +79,7 @@ export type PreviewQuotaBucket = {
   usedPercent: number | null
   resetTime?: string | null
 }
-export type PreviewQuota = { status: string; detail?: string | null; sampledAt?: number | null; buckets: PreviewQuotaBucket[] }
+export type PreviewQuota = { status: string; runtimeId?: string; detail?: string | null; sampledAt?: number | null; buckets: PreviewQuotaBucket[] }
 export type PreviewHello = {
   protocolVersion: number
   agentName: string
@@ -277,12 +277,14 @@ export function previewSessionStateLabel(session: PreviewSession): string {
 /** Maps host not-sent reasons to fixed, user-facing Chinese copy free of engineering tokens. */
 export function previewNotSentUserCopy(rawReason: string | null | undefined): string {
   if (!rawReason) return '未发送，输入已保留。'
+  if (rawReason.includes('分组额度') || rawReason.includes('额度查询') || rawReason.includes('未知 Antigravity 模型分组')) {
+    return '未发送，输入已保留。当前无法核对所选模型的额度，请在额度中心刷新后再试。'
+  }
   if (
     rawReason.includes('额度已耗尽') ||
     rawReason.includes('AI Credits') ||
     rawReason.includes('受限状态') ||
-    rawReason.includes('额度分组') ||
-    rawReason.includes('额度查询')
+    rawReason.includes('额度分组')
   ) {
     return '未发送，输入已保留：当前所选模型分组额度已耗尽或受限，已阻止发送以免动用额外付费额度；请切换到仍有额度的模型分组。'
   }

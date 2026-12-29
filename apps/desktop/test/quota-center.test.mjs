@@ -387,3 +387,38 @@ test('a rolling restriction clears figures and pending reads, without retiring t
   assert.match(copy(), /普通额度可用/)
   assert.equal(textOf(shortcut()), '模型 5h 78%')
 })
+
+test('Antigravity refresh belongs to one runtime and a late error cannot replace its successor', async () => {
+  const pending = deferred()
+  const reads = []
+  const preview = runtime => ({ sessions: [], agents: { antigravity: {
+    runtime, safeToStart: true, connected: true, blocked: false, connecting: false,
+    install: { isolation: { quotaAllowed: true } },
+    quota: { status: 'ok', sampledAt: now / 1000, runtimeId: runtime, detail: 'private',
+      buckets: [{ bucketId: 'a', bucketName: '每周', group: 'Gemini Models', disabled: false,
+        remainingPercent: 64, usedPercent: 36, resetTime: new Date(now + 3000).toISOString() }] },
+  } } })
+  await update({
+    previewSnapshot: preview('first'),
+    manifests: [...props.manifests, { agentId: 'antigravity', models: [], availability: 'ready' }],
+    refreshAgy: runtime => { reads.push(runtime); return pending.promise },
+  })
+  await open()
+  await click(select('antigravity'))
+  const agyButton = () => button('刷新 Antigravity 额度')
+  assert.match(copy(), /64%/)
+  assert.doesNotMatch(copy(), /private/)
+  const run = agyButton().props.onClick
+  await act(async () => { run(); run() })
+  assert.deepEqual(reads, ['first'])
+  await update({ previewSnapshot: preview('second') })
+  await act(async () => { pending.resolve(null); await pending.promise })
+  assert.equal(agyButton().props.disabled, false)
+  assert.doesNotMatch(copy(), /读取失败/)
+  assert.match(copy(), /64%/)
+  now += 3000
+  await act(async () => window.dispatchEvent(new Event('focus')))
+  assert.match(copy(), /需刷新|已过期/)
+  assert.doesNotMatch(copy(), /64%/)
+  assert.deepEqual(reads, ['first'])
+})

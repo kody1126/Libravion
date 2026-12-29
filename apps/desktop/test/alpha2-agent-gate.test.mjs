@@ -230,6 +230,9 @@ test('buildGrokManifest separates verified macOS handshake from billing and chat
 })
 
 test('previewNotSentUserCopy maps Antigravity quota exhaustion and binary drift cleanly', () => {
+  const unknown = previewNotSentUserCopy('无法核对 Antigravity 的分组额度，已阻止发送。')
+  assert.match(unknown, /无法核对/)
+  assert.doesNotMatch(unknown, /耗尽/)
   assert.match(
     previewNotSentUserCopy('Claude and GPT models 额度已耗尽（Weekly Limit Remaining 剩余 0%），已阻止发送以免动用额外 AI Credits。'),
     /额度已耗尽或受限/,

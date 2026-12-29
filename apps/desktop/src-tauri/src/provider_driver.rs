@@ -131,7 +131,7 @@ enum Operation {
     Reconcile {
         target: Recovery,
     },
-    Quota {},
+    Quota { expected_runtime: Option<String> },
     // Retain the separately contained Windows DSH transport until its native
     // persistence and cancellation proofs can be migrated without loss.
     WindowsDsh {
@@ -268,7 +268,7 @@ impl Request {
                         value,
                     },
                     Op::RecheckConfig { id } => Acp::RecheckConfig { agent, id },
-                    Op::Quota {} => Acp::Quota { agent },
+                    Op::Quota { expected_runtime } => Acp::Quota { agent, expected_runtime },
                     Op::RenameLocalSession { edit } => Acp::RenameLocalSession { agent, edit },
                     Op::SessionLifecycle {
                         id,

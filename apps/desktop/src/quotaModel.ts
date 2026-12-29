@@ -1,3 +1,4 @@
+import { antigravityWindows } from './antigravityQuota.ts'
 import { grokRuntimeVerified, isLegacyGrok } from './productAgents.ts'
 // Read-only projections. Provider units and model buckets are never pooled.
 // Source of truth is a native account read on the current connection. The
@@ -167,21 +168,28 @@ export function previewQuota(id: Exclude<QuotaAgent, 'codex'>, host: QuotaHost, 
 
   if (id === 'antigravity') {
     const isolation = state?.install?.['isolation'] as { quotaAllowed?: boolean } | undefined
-    const allowed = connected && isolation?.quotaAllowed === true
+    const allowed = connected && isolation?.quotaAllowed === true && state?.authState !== 'needsLogin' &&
+      typeof state.runtime === 'string' && !!state.runtime.trim()
     view.readBlock = allowed ? null : '请先连接已授权的个人运行时。'
-    if (allowed && state?.quota?.status === 'ok' && state.quota.detail) {
+    const readings = allowed ? antigravityWindows(state) : null
+    if (readings && state) {
       const sample = (state.quota.sampledAt ?? 0) * 1000
-      const resets = state.quota.buckets.flatMap(bucket => {
-        if (!bucket.resetTime) return []
-        const reset = Date.parse(bucket.resetTime)
-        return Number.isFinite(reset) ? [{ name: bucket.group + ' ' + (bucket.window || bucket.bucketName), reset }] : []
-      })
+      const resets = readings.flatMap(bucket => bucket.reset === null ? [] :
+        [{ name: bucket.group + ' ' + bucket.name, reset: bucket.reset }])
+      const summary = new Map<string, string[]>()
+      for (const reading of readings) {
+        const parts = summary.get(reading.group) ?? []
+        parts.push(reading.name + ' ' + (reading.remaining === null ? '已禁用'
+          : reading.remaining === 0 ? '额度已耗尽' : formatPercent(reading.remaining)))
+        summary.set(reading.group, parts)
+      }
       const stale = !Number.isSafeInteger(sample) || sample <= 0 || sample > nowMs ||
         nowMs - sample >= LIVE_MS || resets.some(item => item.reset <= nowMs)
       view.state = stale ? 'expired' : 'live'
       view.status = stale ? '需刷新' : '已核对（分组保护）'
       view.source = 'Antigravity CLI · agy usage'
-      view.title = stale ? '额度快照已过期，请刷新' : state.quota.detail
+      view.title = stale ? '额度快照已过期，请刷新'
+        : [...summary].map(([label, parts]) => label + ' · ' + parts.join(' / ')).join('；')
       view.hint = stale ? '历史读数不能确认当前剩余额度。' : [
         '发送前重新核对所选分组。额度耗尽、受限或无法确认时停止发送。',
         ...resets.map(item => item.name + ' 重置于 ' + new Date(item.reset).toLocaleString('zh-CN')),
@@ -190,7 +198,7 @@ export function previewQuota(id: Exclude<QuotaAgent, 'codex'>, host: QuotaHost, 
       view.state = 'failed'
       view.status = '读取失败'
       view.source = 'Antigravity CLI · agy usage'
-      view.title = '未取得当前额度'
+      view.title = state?.quota?.status === 'partial' ? '分组信息不完整，请重新核对' : '未取得当前额度'
       view.hint = '请刷新额度或在官方客户端中核对。'
     } else {
       view.state = 'unavailable'

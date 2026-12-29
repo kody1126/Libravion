@@ -136,7 +136,11 @@ pub enum Request {
     Send { agent: PreviewAgent, id: String, request: String, text: String, selection: ExpectedSelection },
     Cancel { agent: PreviewAgent, id: String, request: String },
     Reconcile { agent: PreviewAgent, id: String, request: String },
-    Quota { agent: PreviewAgent },
+    Quota {
+        agent: PreviewAgent,
+        #[serde(rename = "expectedRuntime")]
+        expected_runtime: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2281,7 +2285,19 @@ impl Host {
                     Request::RecheckConfig { agent, id } => self.recheck_config(&mut inner, agent, &id)?,
                     Request::Send { agent, id, request, text, selection } => self.send(&mut inner, agent, &id, &request, &text, &selection, &mut emit, admission)?,
                     Request::Reconcile { agent, id, request } => self.reconcile(&mut inner, agent, &id, &request)?,
-                    Request::Quota { agent } => self.read_quota(&mut inner, agent)?,
+                    Request::Quota { agent, expected_runtime } => {
+                        if expected_runtime.as_deref().is_some_and(|id| id.is_empty() ||
+                            !inner.connections.get(agent.key()).is_some_and(|conn| conn.runtime_id == id))
+                        {
+                            return Err("额度查询所绑定的连接已变化。".into());
+                        }
+                        #[cfg(target_os = "macos")]
+                        if agent == PreviewAgent::Antigravity && self.is_mac_personal(agent)
+                            && expected_runtime.is_none() {
+                            return Err("请在当前连接重新核对额度。".into());
+                        }
+                        self.read_quota(&mut inner, agent)?;
+                    }
                     Request::RenameLocalSession { .. } | Request::SessionLifecycle { .. }
                     | Request::Cancel { .. } | Request::Connect { .. }
                     | Request::AutoStart {} | Request::Status {} => unreachable!(),
@@ -2367,6 +2383,9 @@ impl Host {
                 }
             }
             inner.connecting.insert(key.clone());
+            // A connection attempt invalidates any prior balance, even when
+            // the new initial sample is unavailable or the attempt fails.
+            inner.quota.remove(&key);
             inner.last_error.remove(&key);
         }
         let result = self.open_connection(agent, manual);
@@ -2389,12 +2408,13 @@ impl Host {
         }
         match result {
             Ok(conn) => {
+                #[cfg(target_os = "macos")]
+                if let Some(mut sample) = initial_quota.filter(|_| self.personal_quota_allowed(&conn)) {
+                    sample["runtimeId"] = json!(conn.runtime_id);
+                    inner.quota.insert(key.clone(), sample);
+                }
                 inner.connections.insert(key.clone(), conn);
                 inner.last_error.remove(&key);
-                #[cfg(target_os = "macos")]
-                if let Some(q) = initial_quota {
-                    inner.quota.insert(key, q);
-                }
                 Ok(())
             }
             Err(error) => {
@@ -2913,6 +2933,7 @@ impl Host {
 
     fn disconnect(&self, inner: &mut Inner, agent: PreviewAgent) -> Result<(), String> {
         let key = agent.key();
+        inner.quota.remove(key);
         if let Some(exit) = inner.unconfirmed_exits.get(key) {
             if !self.stop_owned(key, &exit.job, exit.agy_lock.as_ref()) {
                 return Err(EXIT_UNKNOWN.into());
@@ -3813,9 +3834,12 @@ impl Host {
             .is_some_and(|conn| matches!(conn.job, OwnedProcess::MacObserved { .. })) {
             inner.quota.remove(&key);
             let usage = mac_personal_acp::read_agy_quota_json().map_err(|e| e.to_string())?;
-            inner.quota.insert(key.clone(), mac_personal_acp::parse_agy_quota_view(&usage).map_err(|e| e.to_string())?);
+            let mut view = mac_personal_acp::parse_agy_quota_view(&usage).map_err(|e| e.to_string())?;
+            let conn = inner.connections.get(&key).ok_or(UNKNOWN)?;
+            self.check_mac_consent(agent, conn)?;
+            view["runtimeId"] = json!(conn.runtime_id);
+            inner.quota.insert(key.clone(), view);
             mac_personal_acp::check_agy_quota_value(&usage, &selection.model).map_err(|e| e.to_string())?;
-            self.check_mac_consent(agent, inner.connections.get(&key).ok_or(UNKNOWN)?)?;
         }
         {
             let mut slot = self.active.lock().map_err(|_| UNKNOWN)?;
@@ -4086,10 +4110,11 @@ impl Host {
                     if !self.personal_quota_allowed(conn) {
                         return Err("隔离或受限连接不能查询个人额度。".into());
                     }
-                    let view = mac_personal_acp::read_agy_quota_view().unwrap_or_else(|_| json!({
+                    let mut view = mac_personal_acp::read_agy_quota_view().unwrap_or_else(|_| json!({
                         "status":"unavailable", "buckets":[], "detail":"额度查询失败，请稍后重试。"
                     }));
                     self.check_mac_consent(agent, conn)?;
+                    view["runtimeId"] = json!(conn.runtime_id);
                     inner.quota.insert("antigravity".into(), view);
                     return Ok(());
                 }
@@ -4333,7 +4358,12 @@ impl Host {
             }
             _ => None,
         };
-        let quota = match inner.quota.get(key) {
+        let quota = match inner.quota.get(key).filter(|q| {
+            agent != PreviewAgent::Antigravity || !matches!(q["status"].as_str(),Some("ok" | "partial"))
+                || (!blocked && !inner.connecting.contains(key)
+                    && install.pointer("/isolation/quotaAllowed") == Some(&Value::Bool(true))
+                    && conn.is_some_and(|c| q["runtimeId"].as_str() == Some(c.runtime_id.as_str())))
+        }) {
             Some(q) => q.clone(),
             None if matches!(agent, PreviewAgent::Dsh) => json!({
                 "status": "unknown",

@@ -314,64 +314,9 @@ pub(crate) fn verify_runtime(agent: PreviewAgent) -> Result<(String, String)> {
     }
 }
 
-/// Real-time Antigravity quota-group guard parsed from `agy usage --json`.
-/// Hard-blocks sending if the target model's group is exhausted (`<= 0.0`),
-/// disabled, or unrecognized (fail-closed) so paid AI credits are never drawn.
-pub(crate) fn check_agy_quota_value(usage: &Value, model_id: &str) -> Result<String> {
-    if usage["status"] != "SUCCESS" {
-        return Err("未能确认 Antigravity 额度状态，已阻止发送。".into());
-    }
-    let target_group = if model_id.starts_with("gemini-") {
-        "Gemini Models"
-    } else if model_id.starts_with("claude-") || model_id.starts_with("gpt-") {
-        "Claude and GPT models"
-    } else {
-        return Err("未知 Antigravity 模型分组，已阻止发送。".into());
-    };
-    let groups = usage
-        .pointer("/command/data/groups")
-        .and_then(Value::as_array)
-        .ok_or("Antigravity 额度分组格式无法识别，已阻止发送。")?;
-    let mut matching = groups.iter().filter(|g| g["name"].as_str() == Some(target_group));
-    let group = matching.next().ok_or("未找到对应模型分组额度，已阻止发送。")?;
-    if matching.next().is_some() || group.get("disabled").is_some_and(|v| v != false) {
-        return Err("额度分组重复、受限或状态未知，已阻止发送。".into());
-    }
-    let buckets = group["buckets"]
-        .as_array()
-        .filter(|b| !b.is_empty())
-        .ok_or("额度分桶缺失，已阻止发送。")?;
-    let mut summary = Vec::new();
-    for bucket in buckets {
-        // agy 1.6.4 omits false. A present but malformed value is not false.
-        let disabled = match bucket.get("disabled") {
-            None => false,
-            Some(v) => v.as_bool().ok_or("额度状态未知，已阻止发送。")?,
-        };
-        let remaining = bucket["remaining_fraction"].as_f64();
-        let name = bucket["name"].as_str().unwrap_or("额度");
-        if disabled {
-            return Err(format!(
-                "{target_group} 当前处于受限状态（{name} 已禁用），已阻止发送以免动用额外付费额度。"
-            )
-            .into());
-        }
-        let Some(fraction) = remaining else {
-            return Err("额度剩余比例缺失，已阻止发送。".into());
-        };
-        if !fraction.is_finite() || !(0.0..=1.0).contains(&fraction) {
-            return Err("额度比例异常，已阻止发送。".into());
-        }
-        if fraction == 0.0 {
-            return Err(format!(
-                "{target_group} 额度已耗尽（{name} 剩余 0%），已阻止发送以免动用额外 AI Credits。"
-            )
-            .into());
-        }
-        summary.push(format!("{name} {:.0}%", (fraction * 100.0).clamp(0.0, 100.0)));
-    }
-    Ok(format!("{target_group} · {}", summary.join(" / ")))
-}
+mod usage;
+pub(crate) use usage::check_agy_quota_value;
+pub(super) use usage::parse_agy_quota_view;
 
 pub(super) fn read_agy_quota_json() -> Result<Value> {
     let home = user_home()?;
@@ -382,6 +327,7 @@ pub(super) fn read_agy_quota_json() -> Result<Value> {
         .tempdir_in("/private/tmp")?;
     let mut child = Command::new(&exe)
         .args(["usage", "--json"])
+        .current_dir(dir.path())
         .env_clear()
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         .env("HOME", &home)
@@ -396,7 +342,7 @@ pub(super) fn read_agy_quota_json() -> Result<Value> {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
         let mut s = String::new();
-        if out.take(262_144).read_to_string(&mut s).is_ok() {
+        if out.take(262_145).read_to_string(&mut s).is_ok() && s.len() <= 262_144 {
             let _ = tx.send(s);
         }
     });
@@ -414,63 +360,6 @@ pub(super) fn read_agy_quota_json() -> Result<Value> {
         }
     };
     Ok(serde_json::from_str(&raw)?)
-}
-
-pub(super) fn parse_agy_quota_view(usage: &Value) -> Result<Value> {
-    if usage["status"] != "SUCCESS" {
-        return Err("未能确认 Antigravity 额度状态".into());
-    }
-    let groups = usage
-        .pointer("/command/data/groups")
-        .and_then(Value::as_array)
-        .ok_or("Antigravity 额度分组格式无法识别")?;
-    let mut buckets_out = Vec::new();
-    let mut summaries = Vec::new();
-    for group in groups {
-        let group_name = group["name"].as_str().unwrap_or("未知分组");
-        let Some(buckets) = group["buckets"].as_array() else {
-            continue;
-        };
-        let mut parts = Vec::new();
-        for bucket in buckets {
-            let disabled = match group.get("disabled") {
-                Some(Value::Bool(true)) => Some(true),
-                Some(Value::Bool(false)) | None => bucket.get("disabled").map_or(Some(false), Value::as_bool),
-                _ => None,
-            };
-            let name = bucket["name"].as_str().unwrap_or("额度");
-            let fraction = bucket["remaining_fraction"].as_f64();
-            let pct = fraction
-                .filter(|f| disabled == Some(false) && (0.0..=1.0).contains(f))
-                .map(|f| (f * 100.0).round() as i64);
-            if disabled == Some(true) {
-                parts.push(format!("{name} 已禁用"));
-            } else if let Some(p) = pct {
-                parts.push(format!("{name} {p}%"));
-            } else {
-                parts.push(format!("{name} 未知"));
-            }
-            buckets_out.push(json!({
-                "group": group_name,
-                "bucketId": bucket.get("id").and_then(Value::as_str).unwrap_or(""),
-                "bucketName": name,
-                "window": bucket.get("window").and_then(Value::as_str),
-                "disabled": disabled,
-                "remainingPercent": if disabled == Some(true) { Some(0) } else { pct },
-                "usedPercent": if disabled == Some(true) { None } else { pct.map(|p| 100 - p) },
-                "resetTime": bucket.get("reset_time").and_then(Value::as_str),
-            }));
-        }
-        if !parts.is_empty() {
-            summaries.push(format!("{group_name}: {}", parts.join(" / ")));
-        }
-    }
-    Ok(json!({
-        "status": if buckets_out.is_empty() { "unavailable" } else { "ok" },
-        "sampledAt": now_secs(),
-        "detail": summaries.join("；"),
-        "buckets": buckets_out,
-    }))
 }
 
 pub(super) fn read_agy_quota_view() -> Result<Value> {
@@ -1229,9 +1118,13 @@ mod tests {
         });
         let view = parse_agy_quota_view(&sample).unwrap();
         assert_eq!(view["status"], "ok");
-        assert_eq!(view["buckets"][0]["remainingPercent"], 84);
+        assert_eq!(view["buckets"][0]["remainingPercent"].as_f64(), Some(84.0));
         assert_eq!(view["buckets"][1]["disabled"], true);
-        assert_eq!(view["buckets"][1]["remainingPercent"], 0);
+        // A disabled bucket has no usable reading. Zero is reserved for a
+        // measured exhausted balance, never synthesized from disabled=true.
+        assert_eq!(view["buckets"][1].get("remainingPercent"), Some(&Value::Null));
+        assert_eq!(view["buckets"][1].get("usedPercent"), Some(&Value::Null));
+        assert!(check_agy_quota_value(&sample, "claude-opus-5-5-high").is_err());
         assert!(view["detail"].as_str().unwrap().contains("Gemini Models"));
         assert!(view["detail"].as_str().unwrap().contains("已禁用"));
     }
@@ -1349,7 +1242,9 @@ mod tests {
         // 1. Antigravity: Connect -> Quota -> New -> Select(gemini) -> Send -> Disconnect -> Connect -> Resume -> Blocked Claude Send -> Disconnect
         let snap = host.handle(Request::Connect { agent: PreviewAgent::Antigravity }, |_| {}).expect("agy connect");
         assert_eq!(snap["agents"]["antigravity"]["connected"], true);
-        let q = host.handle(Request::Quota { agent: PreviewAgent::Antigravity }, |_| {}).expect("agy quota");
+        let q = host.handle(Request::Quota { agent: PreviewAgent::Antigravity,
+            expected_runtime: Some(snap["agents"]["antigravity"]["runtime"].as_str().unwrap().into())
+        }, |_| {}).expect("agy quota");
         println!("AGY_QUOTA: {}", q["agents"]["antigravity"]["quota"]["detail"]);
 
         let created = host.handle(Request::New { agent: PreviewAgent::Antigravity }, |_| {}).expect("agy new");

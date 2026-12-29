@@ -808,6 +808,32 @@ fn manual_disconnect_stays_stopped_and_manual_connect_resets_recovery() {
 }
 
 #[test]
+fn agy_quota_is_scoped_to_the_selected_runtime_and_removed_on_disconnect() {
+    let h = host_for("quota-reconnect", "normal");
+    ok(&h, json!({"op":"connect","agent":"antigravity"}));
+    let agent = PreviewAgent::Antigravity;
+    {
+        let mut inner=h.inner.lock().unwrap();
+        let id=inner.connections.get(agent.key()).unwrap().runtime_id.clone();
+        let install=json!({"isolation":{"quotaAllowed":true}});
+        let mut sample=json!({"status":"ok","runtimeId":"other","detail":"previous","buckets":[]});
+        inner.quota.insert(agent.key().to_string(),sample.clone());
+        assert_ne!(h.agent_view(&inner,agent,install.clone())["quota"]["status"], "ok");
+        sample["runtimeId"]=json!(id);
+        inner.quota.insert(agent.key().to_string(),sample);
+        assert_eq!(h.agent_view(&inner,agent,install)["quota"]["status"],"ok");
+        assert_ne!(h.agent_view(&inner,agent,json!({}))["quota"]["status"],"ok");
+    }
+    let stale = call(&h, json!({"op":"quota","agent":"antigravity","expectedRuntime":"other"})).unwrap_err();
+    assert!(stale.contains("连接已变化"));
+    assert!(h.inner.lock().unwrap().quota.contains_key(agent.key()));
+    ok(&h, json!({"op":"disconnect","agent":"antigravity"}));
+    assert!(!h.inner.lock().unwrap().quota.contains_key(agent.key()));
+    let next=ok(&h, json!({"op":"connect","agent":"antigravity"}));
+    assert!(!next["agents"]["antigravity"]["quota"].to_string().contains("previous"));
+}
+
+#[test]
 fn agy_uses_official_isolated_home_and_blocks_unsafe_home() {
     let root = temp_root("agy-isolation");
     let h = Host::new(root.clone());

@@ -160,7 +160,8 @@ test('opted-in macOS Antigravity reports live quota and exposes workflow destina
       },
     },
     quota: {
-      status: 'available',
+      status: 'ok',
+      runtimeId: 'rt-agy-1',
       sampledAt: 1798480000,
       buckets: [
         { group: 'Gemini Models', bucketId: 'g-week', bucketName: 'Weekly Limit Remaining', remainingPercent: 75, usedPercent: 25, disabled: false },
@@ -203,6 +204,9 @@ test('opted-in macOS Antigravity reports live quota and exposes workflow destina
   assert.equal(agyManifest.availability, 'ready')
   assert.equal(agyManifest.capabilities.plainTextChat, true)
   assert.equal(agyManifest.capabilities.quotaReporting, 'known')
+  const stale = buildAgyManifest({ state: { ...snap.agents.antigravity, runtime: 'rt-agy-2' },
+    catalog: null, isolation: gate.isolation, authStatus: 'signedIn' })
+  assert.notEqual(stale.capabilities.quotaReporting, 'known')
 
   const grokManifest = buildGrokManifest({
     state: {

@@ -5,6 +5,7 @@
 // allowed to branch on a vendor name: a control exists because a manifest
 // declares the capability, and disappears when it does not.
 
+import { antigravityWindows } from './antigravityQuota.ts'
 import { VENDOR_ACP_CANDIDATES } from './vendorAcpCandidate.ts'
 import { grokRuntimeVerified, type ProductAgent, type AcpProduct } from './productAgents.ts'
 import { GROK_IDENTITY_UNKNOWN } from './agentAccountModel.ts'
@@ -391,8 +392,8 @@ export const AGY_BLOCK_REASON =
 /**
  * Antigravity follows the same capability contract as the other agents. The
  * isolation decision belongs to the host: `safe` means the isolated launch was
- * audited, `connected` means the verified CLI answered the handshake. The quota
- * read stays disabled for this agent in every state.
+ * audited, `connected` means the verified CLI answered the handshake. Only
+ * an opted-in connection with a matching sample can report a measured quota.
  */
 export function buildAgyManifest(input: AgyManifestInput): AgentCapabilityManifest {
   const isolation = input.isolation
@@ -400,9 +401,8 @@ export function buildAgyManifest(input: AgyManifestInput): AgentCapabilityManife
   const hostBlocked = input.state?.blocked === true
   const connected = input.state?.connected === true
   const signedOut = input.authStatus === 'signedOut' || input.state?.authState === 'needsLogin'
-  const quotaStatus = input.state?.quota?.status
-  const hasLiveQuota = safe && Array.isArray(input.state?.quota?.buckets) &&
-    input.state.quota.buckets.length > 0 && quotaStatus !== 'disabled' && quotaStatus !== 'notRead'
+  const hasLiveQuota = safe && !signedOut && isolation.quotaAllowed === true &&
+    antigravityWindows(input.state) !== null
   const manifest: AgentCapabilityManifest = {
     agentId: 'antigravity',
     displayName: AGENT_DISPLAY_NAMES.antigravity,

@@ -50,7 +50,7 @@ export type PreviewOperation =
   | { op: 'select'; agent: PreviewAgent; id: string; key: string; value: string }
   | { op: 'send'; agent: PreviewAgent; id: string; request: string; text: string; selection: PreviewExpectedSelection; workflow?: WorkflowBinding }
   | { op: 'cancel'; agent: PreviewAgent; id: string; request: string }
-  | { op: 'quota'; agent: PreviewAgent }
+  | { op: 'quota'; agent: PreviewAgent; expectedRuntime: string }
 
 export type PreviewStream = {
   contextUsage?: ContextUsage | null

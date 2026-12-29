@@ -222,12 +222,26 @@ test('malformed or incomplete values cannot appear as money, a free plan, an unk
 test('AGY quota needs a current personal connection, timestamp and unexpired window', () => {
   const data = { ...host, previewSnapshot: { sessions: [], agents: { antigravity: {
     connected: true, blocked: false, safeToStart: true, install: { isolation: { quotaAllowed: true } },
-    quota: { status: 'ok', sampledAt: at, detail: 'Weekly 60%', buckets: [
-      { group: 'Gemini', window: 'weekly', resetTime: new Date(nowMs + 20000).toISOString() },
+    runtime: 'agy-fixture',
+    quota: { status: 'ok', sampledAt: at, runtimeId: 'agy-fixture', detail: 'private stale text', buckets: [
+      { group: 'Gemini Models', bucketId: 'weekly', window: 'weekly', disabled: false,
+        remainingPercent: 60, usedPercent: 40, resetTime: new Date(nowMs + 20000).toISOString() },
     ] },
   } } } }
   const project = (offset = 0) => previewQuota('antigravity', data, null, nowMs + offset)
   assert.match(project().hint, /weekly 重置于/)
+  assert.match(project().title, /60%/)
+  assert.doesNotMatch(project().title, /private/)
+  const agent = data.previewSnapshot.agents.antigravity
+  const reading = agent.quota
+  for (const bad of [{ runtimeId: 'old' }, { runtimeId: undefined }, { buckets: [] }, { status: 'partial' },
+    { buckets: [...reading.buckets, ...reading.buckets] },
+    { buckets: [{ ...reading.buckets[0], usedPercent: 2 }] }, { buckets: [{ ...reading.buckets[0], disabled: true }] }]) {
+    agent.quota = { ...reading, ...bad }
+    assert.equal(project().state, 'failed')
+    assert.doesNotMatch(project().title, /60%|private/)
+  }
+  agent.quota = reading
   for (const offset of [-1, 20000, LIVE_MS]) {
     assert.equal(project(offset).state, 'expired')
     assert.doesNotMatch(project(offset).title, /60%/)
@@ -246,7 +260,13 @@ test('previewQuota surfaces opted-in live AGY quota and verified handshake witho
         antigravity: {
           label: 'Antigravity', connected: true, connecting: false, blocked: false, safeToStart: true,
           install: { isolation: { quotaAllowed: true } },
-          quota: { status: 'ok', sampledAt: at, detail: 'Gemini Models: Weekly 75% / 5h 58%', buckets: [] },
+          runtime: 'agy-session',
+          quota: { status: 'ok', sampledAt: at, runtimeId: 'agy-session', buckets: [
+            { group: 'Gemini Models', bucketId: 'w', window: 'weekly', disabled: false, remainingPercent: 75, usedPercent: 25 },
+            { group: 'Gemini Models', bucketId: '5h', window: '5h', disabled: false, remainingPercent: 0.01, usedPercent: 99.99 },
+            { group: 'Claude and GPT models', bucketId: 'w', window: 'weekly', disabled: true, remainingPercent: null, usedPercent: null },
+            { group: 'Claude and GPT models', bucketId: '5h', window: '5h', disabled: false, remainingPercent: 0, usedPercent: 100 },
+          ] },
         },
       },
       sessions: [],
@@ -256,6 +276,10 @@ test('previewQuota surfaces opted-in live AGY quota and verified handshake witho
   assert.equal(agyLive.state, 'live')
   assert.equal(agyLive.status, '已核对（分组保护）')
   assert.match(agyLive.title, /75%/)
+  assert.match(agyLive.title, /<0\.1%/)
+  assert.match(agyLive.title, /已禁用/)
+  assert.match(agyLive.title, /额度已耗尽/)
+  assert.equal(agyLive.allowed, null)
 
   const cursorVerified = previewQuota('grok-build', {
     ...host,
