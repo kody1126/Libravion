@@ -100,9 +100,9 @@ function Actions({ flow, node, run, disabled, pending, sessions, send, change }:
       <p>请对照目标和验收标准核对本轮原文。拒答、占位或未完成的回复应驳回。验收通过后，后续任务可使用这份结果。</p>
       <TextField label="驳回原因（驳回时必填）" rows={2} value={note} limit={512} onChange={setNote} disabled={disabled} />
       <div className="lr-toolbar">
-        <button type="button" disabled={disabled || !allowed('accept') || !!note.trim()}
+        <button tabIndex={0} type="button" disabled={disabled || !allowed('accept') || !!note.trim()}
           onClick={() => act('accept', run.result)}>验收通过并解锁后续任务</button>
-        <button type="button" disabled={disabled || !allowed('reject') || !note.trim() || lengthOf(note) > 512}
+        <button tabIndex={0} type="button" disabled={disabled || !allowed('reject') || !note.trim() || lengthOf(note) > 512}
           onClick={() => act('reject', note.trim())}>驳回成果</button>
       </div>
       {flow.state === 'paused' && <small>请先继续工作流，再验收成果。</small>}
