@@ -162,3 +162,26 @@ fn preflight_cannot_extend_an_expiring_review() -> Result<()> {
     assert!(ticket.active(&st, end).is_err());
     Ok(())
 }
+
+#[test]
+fn human_decisions_cannot_be_reused_under_changed_requirements() -> Result<()> {
+    let mut missed = Vec::new();
+    for field in ["goal", "nodes[0].goal", "nodes[1].acceptance", "nodes[1].links[0]"] {
+        let st = fixture()?;
+        let f = approved_input(&st)?;
+        let p = preview(&st, &f, "task", "1")?;
+        let mut b = binding(&f, "task", &p)?;
+        b.reviewed_inputs = Some(b.digest.clone());
+        st.0.execute(
+            "UPDATE workflows SET snapshot=json_set(snapshot,?1,?2)",
+            params![format!("$.definition.{field}"), "https://github.com/example/repo/pull/22"],
+        )?;
+        if preview(&st, &f, "task", "1").is_ok()
+            || reserve(&st, &b, &p, "1", REQUEST, T + 300).is_ok()
+        {
+            missed.push(field);
+        }
+    }
+    assert!(missed.is_empty(), "stale approval still usable after changes to {missed:?}");
+    Ok(())
+}

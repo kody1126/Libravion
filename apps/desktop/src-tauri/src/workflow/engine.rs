@@ -62,6 +62,7 @@ impl Flow {
         let node = index.map(|i| &self.data.nodes[i]);
         self.changes.push(Event {
             accepted: None,
+            decision_scope: None,
             seq: 0,
             time: 0,
             node_id: node.map(|n| n.id.clone()),
@@ -355,6 +356,10 @@ impl Flow {
             Dispatch | Reconcile | Rework => return Err(DENIED.into()),
         };
         self.record(Some(i), message);
+        if matches!(action, Approve | Complete) {
+            let scope = self.decision_scope(i)?;
+            self.changes.last_mut().ok_or(DENIED)?.decision_scope = Some(scope);
+        }
         if action == Accept {
             self.changes.last_mut().ok_or(DENIED)?.accepted = Some(true);
         }
@@ -439,6 +444,8 @@ impl Flow {
                         self.project
                     );
                     self.record(Some(i), "读取项目检查点");
+                    let scope = self.decision_scope(i)?;
+                    self.changes.last_mut().ok_or(DENIED)?.decision_scope = Some(scope);
                     advanced = true;
                     continue;
                 }

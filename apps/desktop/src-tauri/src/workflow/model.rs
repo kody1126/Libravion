@@ -157,6 +157,8 @@ pub(super) struct Snapshot {
 pub(super) struct Event {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accepted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_scope: Option<String>,
     pub seq: i64,
     pub time: i64,
     pub node_id: Option<String>,

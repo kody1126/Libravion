@@ -9,6 +9,15 @@ pub(super) const ACCEPTED: &str = "人工验收 Agent 成果";
 const INVALID: &str = "前置结果与原始记录不一致。请保留记录，核对来源后重新安排。";
 
 impl Flow {
+    // Bind only the reviewed work. Reassigning an unrelated pending node
+    // must not invalidate this decision. Each parent is checked in turn.
+    pub(super) fn decision_scope(&self, i: usize) -> Result<String> {
+        let d = &self.data.definition;
+        let n = &self.data.nodes[i];
+        super::hash(("human-decision/v1", self.project, self.id, &d.goal, &d.nodes[i],
+                     n.attempt, &n.result, &n.evidence))
+    }
+
     pub(super) fn parents_ready(&self, i: usize) -> bool {
         self.data.definition.nodes[i].depends_on.iter().all(|id| {
             self.data
@@ -95,16 +104,19 @@ impl Flow {
                             n.result, serde_json::to_value(spec.agent)?.as_str()], |r| r.get(0))?;
                     if !accepted { legacy.push(i); }
                 }
+            } else if e.decision_scope.as_ref() != Some(&self.decision_scope(i)?) {
+                // Missing legacy scope is not a grant for today's inputs.
+                legacy.push(i);
             }
         }
         if !legacy.is_empty() {
             for i in legacy {
                 let node = &mut self.data.nodes[i];
                 node.state = State::Stopped;
-                node.detail = "旧版回执未经验收，已保留原文。请核对后复制为草稿。".into();
-                self.record(Some(i), "旧版回复未验收");
+                node.detail = "验收依据缺失或已变化，已保留原文。请核对后复制为草稿。".into();
+                self.record(Some(i), "验收依据失效");
             }
-            self.halt("旧版回执没有验收记录，停止后续派发");
+            self.halt("缺少匹配的验收依据，停止后续派发");
         }
         Ok(())
     }
