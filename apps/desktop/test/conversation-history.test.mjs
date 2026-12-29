@@ -71,3 +71,67 @@ test('a stopped stream, an old answer and a partial chunk do not announce a new 
     assert.doesNotMatch(status(), /上一轮|仅收到一部分/)
   }
 })
+
+const { transcriptMatches } = await loadDesktopModule('/src/ConversationFind.tsx')
+
+test('transcript lookup stays within the visible text and excludes foreign metadata and control blocks', () => {
+  const rows = [
+    { ...agentReply, id: 'hidden-key', text: '案例 <analysis>hidden scratch</analysis>AnalysIS' },
+    { ...agentReply, role: 'system', text: 'hidden system' },
+    { ...agentReply, role: 'user', text: 'Café [V2]', id: 'q' },
+    { ...agentReply, id: 'json', text: '{"jsonrpc": "2.0", "data":"hidden"}' },
+    { ...agentReply, id: 'e', text: '<internal>never displayed' },
+  ]
+  assert.deepEqual(transcriptMatches(rows, 'hidden'), [])
+  assert.deepEqual(transcriptMatches(rows, 'never displayed'), [])
+  assert.deepEqual(transcriptMatches(rows, '　案例 ANALYSIS '), [0])
+  assert.deepEqual(transcriptMatches(rows, 'ＣＡＦＥ\u0301 [v2]'), [2])
+  assert.deepEqual(transcriptMatches(rows, '.*'), [])
+})
+
+test('find in a long session wraps, pauses stream following, respects IME and clears on close', async t => {
+  const rows = Array.from({ length: 120 }, (_, i) =>
+    ({ ...agentReply, id: 'm' + i, text: (i === 2 || i === 112 ? '数据模型 ' : '文献 ') + i }))
+  const jumps = []
+  const input = { focus() {}, select() {} }
+  const r = await mount(t, { messages: rows }, {
+    createNodeMock: node => node.type === 'input' ? input : {
+      focus() {}, scrollIntoView: opts => jumps.push(opts.block),
+    },
+  })
+  const root = r.root
+  const key = async (value, extra = {}) => {
+    let prevented = false
+    await act(async () => { root.findByProps({ className: 'alpha2-session' }).props.onKeyDown({
+      nativeEvent: {}, target: input, key: value, preventDefault() { prevented = true }, ...extra,
+    }) })
+    return prevented
+  }
+  const find = () => root.findByProps({ 'aria-label': '查找已加载的消息' })
+  const active = () => root.findByProps({ 'aria-current': 'true' })
+  const command = name => act(async () => { root.find(n => n.type === 'button' && (n.props['aria-label'] === name || textOf(n) === name)).props.onClick() })
+  assert.equal(await key('f', { ctrlKey: true, keyCode: 229 }), false)
+  assert.equal(await key('f', { metaKey: true }), true)
+  await act(async () => { find().props.onCompositionStart() })
+  await act(async () => { find().props.onChange({ target: { value: '数据' } }) })
+  assert.equal(await key('Enter'), false)
+  assert.equal(root.findAllByProps({ 'aria-current': 'true' }).length, 0)
+  await act(async () => { find().props.onCompositionEnd({ currentTarget: { value: '数据' } }) })
+  assert.match(textOf(active()), /数据模型 2$/)
+  await key('Enter', { shiftKey: true })
+  assert.match(textOf(active()), /数据模型 112$/)
+  await command('下一条匹配')
+  assert.match(textOf(active()), /数据模型 2$/)
+  const until = jumps.length
+  await act(async () => { r.update(view({ messages: rows, streaming: true, streamingText: '数据模型 arriving' })) })
+  assert.equal(jumps.length, until)
+  assert.match(textOf(root.findByProps({ role: 'search' })), /1 \/ 2 条/)
+  assert.equal(root.findByType('textarea').props.value, '草稿')
+  await command('回到最新')
+  assert.equal(jumps.at(-1), 'end')
+  assert.equal(root.findAllByProps({ role: 'search' }).length, 0)
+  assert.equal(await key('f', { ctrlKey: true }), true)
+  assert.equal(find().props.value, '')
+  assert.equal(await key('Escape'), true)
+  assert.equal(root.findAllByProps({ role: 'search' }).length, 0)
+})

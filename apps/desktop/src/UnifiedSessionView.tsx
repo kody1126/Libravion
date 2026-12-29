@@ -8,6 +8,7 @@ import type { ContextUsage } from './providers/contextUsage'
 //   - a red card for a local process that exited unexpectedly, which must
 //     never be described as paused or resumable.
 
+import { useConversationFind } from './ConversationFind'
 import { useMessageInput } from './useMessageInput'
 import { ComposerShortcutHint } from './ComposerShortcutHint'
 import { ExecutionVisibilityPanel } from './ExecutionVisibilityPanel'
@@ -102,7 +103,9 @@ function turnAnnouncement(
 const Message = memo(function Message({
   message,
   badge,
+  match,
 }: {
+  match: React.RefObject<HTMLElement | null> | null
   message: UnifiedMessage
   badge: MessageBadge
 }) {
@@ -110,7 +113,7 @@ const Message = memo(function Message({
   if (!text.trim()) return null
   const className = 'alpha2-message is-' + message.role + (message.state === 'not_sent' ? ' is-not-sent' : '')
   return (
-    <article className={className}>
+    <article className={className} ref={match} aria-current={match ? 'true' : undefined}>
       {message.role === 'user' ? (
         <>
           <div className="alpha2-bubble">{message.text}</div>
@@ -245,18 +248,29 @@ export function UnifiedSessionView({
   }, [streaming, lastMessage, stage, unknownOutcome, processExit, cancelPending])
 
   const follow = useRef(true)
+  const match = useRef<HTMLElement>(null)
+  const find = useConversationFind(messages, () => {
+    follow.current = true
+    end.current?.scrollIntoView?.({ block: 'end' })
+  })
+  useEffect(() => {
+    if (find.selected === undefined) return
+    follow.current = false
+    match.current?.scrollIntoView?.({ block: 'start' })
+  }, [find.selected])
   const answer = streamingText ? conversationText(streamingText, streaming) : ''
   useEffect(() => {
-    if (!follow.current) return
+    if (find.open || !follow.current) return
     const anchor = end.current as { scrollIntoView?: (arg: unknown) => void } | null
     if (anchor && typeof anchor.scrollIntoView === 'function') {
       anchor.scrollIntoView({ block: 'end' })
     }
-  }, [lastMessage?.id, lastMessage?.text, streamingText, execution?.request, execution?.stage])
+  }, [find.open, lastMessage?.id, lastMessage?.text, streamingText, execution?.request, execution?.stage])
 
   return (
-    <div className="alpha2-session" aria-label={title}>
+    <div className="alpha2-session" aria-label={title} onKeyDown={find.keyDown}>
       <p className="sr-only" role="status" aria-live="polite">{liveStatus}</p>
+      {find.bar}
       {/* The conversation is the reading surface, and it is a scroll
           container of its own. Whether such a container can take the focus is
           an engine decision, so it is decided here: the keyboard can reach
@@ -276,9 +290,10 @@ export function UnifiedSessionView({
           {messages.length === 0 && !streaming && !execution && (
             <p className="alpha2-stream-empty">这段会话还没有消息。</p>
           )}
-          {messages.map(message => {
+          {messages.map((message, index) => {
             if (message.role === 'system') return null
-            return <Message key={message.id} message={message} badge={badge} />
+            return <Message key={message.id} message={message} badge={badge}
+              match={index === find.selected ? match : null} />
           })}
 
           {execution && <ExecutionVisibilityPanel key={execution.request} input={execution.input} conversation={execution} />}
@@ -369,6 +384,7 @@ export function UnifiedSessionView({
               lockAgent
             />
             {projectRecords}
+            {find.button}
             <span className="alpha2-controlbar-spacer" />
             <div className="alpha2-controlbar-tail">
               {streaming && onStop ? (
