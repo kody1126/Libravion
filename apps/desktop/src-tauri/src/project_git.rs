@@ -13,6 +13,8 @@ mod journal;
 #[cfg(target_os = "macos")]
 mod repository;
 #[cfg(target_os = "macos")]
+mod review;
+#[cfg(target_os = "macos")]
 mod shadow;
 #[cfg(all(test, target_os = "macos"))]
 mod tests;
@@ -75,6 +77,13 @@ enum Action {
         snapshot: String,
         change: usize,
     },
+    Review {
+        snapshot: String,
+        change: usize,
+        stamp: String,
+        revision: i64,
+        verdict: Verdict,
+    },
     Switch {
         snapshot: String,
         worktree: usize,
@@ -87,6 +96,13 @@ enum Action {
         snapshot: String,
         decision: Decision,
     },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum Verdict {
+    Accepted,
+    Changes,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]

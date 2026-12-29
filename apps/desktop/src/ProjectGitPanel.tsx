@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { Files, GitBranch, GitCompare, RefreshCw, X } from 'lucide-react'
 import {
   canChangeWorktree, changeLabel, changeWorktree, gitDiff, gitFailure, gitStatus, validBranch,
+  reviewDiff, type GitPatch, type GitVerdict,
   recoverWorktree, type GitReport, type GitRecovery, type RecoveryDecision, type WorktreeResult,
 } from './projectGit'
 import './projectGit.css'
@@ -14,9 +15,13 @@ type Props = {
   onBound: (pending: boolean) => void
 }
 
-type Patch = { change: number; text: string }
-
-function Diff({ patch, onClose }: { patch: Patch; onClose: () => void }) {
+function Diff({ patch, onClose, onReview, busy }: {
+  patch: GitPatch
+  onClose: () => void
+  onReview: (verdict: GitVerdict) => void
+  busy: boolean
+}) {
+  const review = patch.review
   const ref = useRef<HTMLPreElement>(null)
   useLayoutEffect(() => { ref.current?.focus() }, [patch])
   return (
@@ -30,6 +35,17 @@ function Diff({ patch, onClose }: { patch: Patch; onClose: () => void }) {
             line.startsWith('@@') ? 'hunk' : undefined}>{line}{'\n'}</span>
         ))}
       </pre>
+      {review && <>
+        <div className="pg-tabs" role="group" aria-label="本地审阅意见">
+          <button tabIndex={0} type="button" aria-pressed={review.verdict === 'accepted'}
+            disabled={busy || review.verdict === 'accepted'} onClick={() => onReview('accepted')}>审阅通过</button>
+          <button tabIndex={0} type="button" aria-pressed={review.verdict === 'changes'}
+            disabled={busy || review.verdict === 'changes'} onClick={() => onReview('changes')}>需修改</button>
+          <span aria-live="polite">{review.verdict === 'accepted' ? '此版已通过' :
+            review.verdict === 'changes' ? '此版需修改' : '尚未审阅'}</span>
+        </div>
+        <small>意见仅对应这次查看的差异，不改动文件、不暂存或授权执行。刷新可核对最新改动。</small>
+      </>}
     </div>
   )
 }
@@ -84,7 +100,7 @@ export function ProjectGitPanel({ projectId, boundAtMs, disabled, onBusy, onBoun
   const [recovery, setRecovery] = useState<GitRecovery | null>(null)
   const [interrupted, setInterrupted] = useState(false)
   const [tab, setTab] = useState<'changes' | 'trees' | 'branches'>('changes')
-  const [patch, setPatch] = useState<Patch | null>(null)
+  const [patch, setPatch] = useState<GitPatch | null>(null)
   const [name, setName] = useState('')
   const [notice, setNotice] = useState('')
   const [progress, setProgress] = useState('')
@@ -230,12 +246,14 @@ export function ProjectGitPanel({ projectId, boundAtMs, disabled, onBusy, onBoun
                     if (patch?.change === index) { closePatch(); return }
                     focused.current = event.currentTarget
                     void run('正在核对文件差异…', () => gitDiff(scope, report, index),
-                      text => setPatch({ change: index, text }), ['Protected', 'Limit'])
+                      setPatch, ['Protected', 'Limit'])
                   }}>
                   <bdi>{file.path}</bdi>
                   <span>{changeLabel(file.status)}</span>
                 </button>
-                {patch?.change === index && <Diff patch={patch} onClose={closePatch} />}
+                {patch?.change === index && <Diff patch={patch} busy={busy} onClose={closePatch}
+                  onReview={verdict => void run('正在重新核对差异并保存意见…',
+                    () => reviewDiff(scope, report, patch, verdict), setPatch)} />}
               </li>
             ))}
           </ul>

@@ -1031,3 +1031,148 @@ fn project_git_context_document_is_visible_but_backups_remain_private_and_dirty(
     fs::write(f.root.join(".git/info/exclude"), ".libravion/*.bak\n").unwrap();
     assert_eq!(Snapshot::capture(&repo).unwrap().report.hidden, 0);
 }
+#[test]
+fn project_git_review_is_bound_to_the_visible_bytes_and_survives_reopen_without_writing_git() {
+    use super::{review::response, Action, Verdict};
+    let _guard = super::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut f = Fixture::new();
+    let file = f.root.join("src/初始 file.txt");
+    fs::write(&file, "proposed\n").unwrap();
+    let index = fs::read(f.root.join(".git/index")).unwrap();
+    let repo = f.repo();
+    let captured = Snapshot::capture(&repo).unwrap();
+    let patch = captured.diff(&repo, 0).unwrap();
+    let request = |report: &super::shadow::Report| Action::Diff {
+        snapshot: report.snapshot.clone(),
+        change: 0,
+    };
+    let report = &captured.report;
+    let preview = response(&f.db, f.scope(), report, 0, &patch, request(report)).unwrap();
+    assert_eq!(preview["review"]["revision"], 0);
+    assert!(!f.db.0.table_exists(None, "project_git_review_v1").unwrap());
+    let stamp = preview["review"]["stamp"].as_str().unwrap();
+    let mark = |revision, verdict| Action::Review {
+        snapshot: report.snapshot.clone(),
+        change: 0,
+        stamp: stamp.into(),
+        revision,
+        verdict,
+    };
+    assert_eq!(
+        response(
+            &f.db,
+            f.scope(),
+            report,
+            0,
+            "+different",
+            mark(0, Verdict::Accepted)
+        ),
+        Err(Fault::Stale)
+    );
+    let mut rebound = f.scope();
+    rebound.bound += 1;
+    assert_eq!(
+        response(
+            &f.db,
+            rebound,
+            report,
+            0,
+            &patch,
+            mark(0, Verdict::Accepted)
+        ),
+        Err(Fault::Stale)
+    );
+    let saved = response(
+        &f.db,
+        f.scope(),
+        report,
+        0,
+        &patch,
+        mark(0, Verdict::Changes),
+    )
+    .unwrap();
+    assert_eq!(saved["review"]["verdict"], "changes");
+    assert!(saved.get("patch").is_none());
+    assert_eq!(
+        response(
+            &f.db,
+            f.scope(),
+            report,
+            0,
+            &patch,
+            mark(0, Verdict::Accepted)
+        ),
+        Err(Fault::Stale)
+    );
+    assert_eq!(
+        response(
+            &f.db,
+            f.scope(),
+            report,
+            0,
+            &patch,
+            mark(1, Verdict::Changes)
+        ),
+        Err(Fault::Stale)
+    );
+    let accepted = response(
+        &f.db,
+        f.scope(),
+        report,
+        0,
+        &patch,
+        mark(1, Verdict::Accepted),
+    )
+    .unwrap();
+    assert_eq!(accepted["review"]["revision"], 2);
+    assert_eq!(accepted["review"]["verdict"], "accepted");
+    let backup = f._base.path().join("backup.sqlite");
+    f.db.backup_to(&backup).unwrap();
+    f.db = Store::open(&backup).unwrap();
+    let new_repo = f.repo();
+    let reopened = Snapshot::capture(&new_repo).unwrap();
+    let diff = reopened.diff(&new_repo, 0).unwrap();
+    let fresh = &reopened.report;
+    let read = response(&f.db, f.scope(), fresh, 0, &diff, request(fresh)).unwrap();
+    assert_eq!(read["review"], accepted["review"]);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "proposed\n");
+    assert_eq!(fs::read(f.root.join(".git/index")).unwrap(), index);
+    fs::write(&file, "revised\n").unwrap();
+    let mut changed = Snapshot::capture(&new_repo).unwrap();
+    let revised = changed.diff(&new_repo, 0).unwrap();
+    let next = &changed.report;
+    let no_decision = response(&f.db, f.scope(), next, 0, &revised, request(next)).unwrap();
+    assert_eq!(no_decision["review"]["verdict"], serde_json::Value::Null);
+    assert_ne!(no_decision["review"]["stamp"], stamp);
+    assert_eq!(
+        response(
+            &f.db,
+            f.scope(),
+            next,
+            0,
+            &revised,
+            mark(2, Verdict::Changes)
+        ),
+        Err(Fault::Stale)
+    );
+    changed.report.truncated = true;
+    let partial = &changed.report;
+    assert!(
+        response(&f.db, f.scope(), partial, 0, &revised, request(partial))
+            .unwrap()
+            .get("review")
+            .is_none()
+    );
+}
+
+#[test]
+fn project_git_review_does_not_accept_a_path_or_an_executable_decision() {
+    use serde_json::json;
+    let mut action = json!({"op":"review","snapshot":"a".repeat(64),"change":0,"stamp":"b".repeat(64),"revision":0,"verdict":"accepted"});
+    assert!(serde_json::from_value::<super::Action>(action.clone()).is_ok());
+    action["path"] = json!("src/example");
+    assert!(serde_json::from_value::<super::Action>(action.clone()).is_err());
+    action.as_object_mut().unwrap().remove("path");
+    action["verdict"] = json!("apply");
+    assert!(serde_json::from_value::<super::Action>(action).is_err());
+}

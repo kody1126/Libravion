@@ -1,6 +1,7 @@
 use super::{
     journal::{Journal, Phase, Scope},
     repository::{same, Repository},
+    review,
     shadow::Snapshot,
     worktree::{bind, publish, Plan},
     Action, Decision, Fault, Local, Request,
@@ -56,6 +57,7 @@ pub(super) fn handle(window: &WebviewWindow, project: i64, request: Request) -> 
         Action::Create { snapshot, .. }
         | Action::Recover { snapshot, .. }
         | Action::Switch { snapshot, .. }
+        | Action::Review { snapshot, .. }
         | Action::Diff { snapshot, .. } => Some(snapshot),
     };
     if expected.is_some_and(|stamp| {
@@ -113,17 +115,16 @@ pub(super) fn handle(window: &WebviewWindow, project: i64, request: Request) -> 
             recheck(&store, project, bound, &repo)?;
             return serde_json::to_value(&snapshot.report).map_err(|_| Fault::Layout);
         }
-        Action::Diff {
-            snapshot: expected,
-            change,
-        } => {
+        action @ (Action::Diff { change, .. } | Action::Review { change, .. }) => {
             let text = snapshot.diff(&repo, change)?;
             let current = {
                 let store = db()?;
                 recheck(&store, project, bound, &repo)?
             };
             snapshot.revalidate(&current)?;
-            return Ok(json!({"snapshot": expected, "change": change, "patch": text}));
+            let store = db()?;
+            recheck(&store, project, bound, &current)?;
+            return review::response(&store, scope, &snapshot.report, change, &text, action);
         }
         Action::Create {
             snapshot: expected,

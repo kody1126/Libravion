@@ -254,3 +254,56 @@ test('malformed status rows and extra binding input fail closed before rendering
     assert.equal(validBranch(invalid), false, invalid)
   }
 })
+test('review sends only the native stamp and decision, checks the receipt and reopens the precise revision', async () => {
+  const stamp = 'a'.repeat(64)
+  const patch = '+synthetic changes'
+  let review = { stamp, revision: 0, verdict: null }
+  await fixture((cmd, args) => {
+    if (cmd === 'read_project_folder') return folder
+    const action = args.request.action
+    if (action.op === 'status') return dirty
+    if (action.op === 'diff') return { snapshot, change: 0, patch, review }
+    assert.equal(action.op, 'review')
+    review = { stamp, revision: action.revision + 1, verdict: action.verdict }
+    return { snapshot, change: 0, review }
+  }, async ({ calls, click, screen }) => {
+    await click('查看改动与工作树')
+    await click('src/中文 test.md')
+    assert.match(screen(), /尚未审阅/)
+    await click('需修改')
+    assert.deepEqual(calls.at(-1)[1], { projectId: 1, request: { boundAtMs: 11,
+      action: { op: 'review', snapshot, change: 0, stamp, revision: 0, verdict: 'changes' } } })
+    assert.match(screen(), /此版需修改/)
+    await click('关闭差异')
+    await click('src/中文 test.md')
+    assert.match(screen(), /此版需修改/)
+    await click('审阅通过')
+    assert.equal(calls.at(-1)[1].request.action.revision, 1)
+    assert.match(screen(), /此版已通过/)
+    assert.match(screen(), /不改动文件/)
+  })
+})
+
+test('review rejects stale verdicts and mismatched replies without showing an approval or retrying', async () => {
+  const stamp = 'a'.repeat(64)
+  for (const fail of ['stale','wrong-file','wrong-revision','wrong-stamp','wrong-choice']) {
+    await fixture((cmd, args) => {
+      if (cmd === 'read_project_folder') return folder
+      const action = args.request.action
+      if (action.op === 'status') return dirty
+      if (action.op === 'diff') return { snapshot, change: 0, patch: '+synthetic',
+        review: { stamp, revision: 0, verdict: null } }
+      if (fail === 'stale') throw 'Stale'
+      return { snapshot, change: fail === 'wrong-file' ? 1 : 0, review: {
+        stamp: fail === 'wrong-stamp' ? 'f'.repeat(64) : stamp, revision: fail === 'wrong-revision' ? 3 : 1,
+        verdict: fail === 'wrong-choice' ? 'changes' : 'accepted' } }
+    }, async ({ calls, click, screen }) => {
+      await click('查看改动与工作树')
+      await click('src/中文 test.md')
+      await click('审阅通过')
+      assert.match(screen(), /请刷新目录信息后重新查看|未能确认 Git 操作结果/)
+      assert.doesNotMatch(screen(), /此版已通过|\+synthetic/)
+      assert.equal(calls.filter(([,args]) => args.request?.action.op === 'review').length, 1)
+    })
+  }
+})

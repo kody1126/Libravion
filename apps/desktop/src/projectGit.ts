@@ -28,7 +28,7 @@ type Mutation = { op: 'switch'; worktree: number } | { op: 'create'; branch: str
 
 const failures = {
   Busy: '工作区正在处理其他任务，或上一次任务结果尚待核对。请稍后重试。',
-  Stale: '绑定、分支或文件已变动。请刷新目录信息后重新查看。',
+  Stale: '绑定、分支、文件或审阅意见已变动。请刷新目录信息后重新查看。',
   Untrusted: '无法安全读取目录。请检查目录权限、链接和本地磁盘状态。',
   Tools: '未找到可信的 Git。请在这台 Mac 上安装 Apple 命令行工具后重试。',
   Layout: '无法核对仓库结构。请绑定普通 Git 仓库或同级工作树。暂不支持子模块、链接文件和稀疏检出。',
@@ -189,17 +189,49 @@ export async function recoverWorktree(scope: Scope, report: GitRecovery, decisio
   return receipt(result, decision === 'clear')
 }
 
-export async function gitDiff(scope: Scope, report: GitReport, change: number): Promise<string> {
+export type GitVerdict = 'accepted' | 'changes'
+type GitReview = { stamp: string; revision: number; verdict: GitVerdict | null }
+export type GitPatch = { change: number; text: string; review: GitReview | null }
+
+function readReview(value: unknown): GitReview {
+  if (!record(value) || typeof value.stamp !== 'string' || !/^[a-f0-9]{64}$/.test(value.stamp) ||
+      typeof value.revision !== 'number' || !Number.isSafeInteger(value.revision) || value.revision < 0 ||
+      (value.verdict !== null && value.verdict !== 'accepted' && value.verdict !== 'changes') ||
+      (value.revision === 0) !== (value.verdict === null)) throw Error('Invalid Git review')
+  return { stamp: value.stamp, revision: value.revision, verdict: value.verdict }
+}
+
+function reviewable(report: GitReport) {
+  return !report.truncated && !report.partial && !report.operation && !report.hidden
+}
+
+export async function gitDiff(scope: Scope, report: GitReport, change: number): Promise<GitPatch> {
   if (!Number.isSafeInteger(change) || !report.changes[change]) throw Error('Invalid file selection')
   const value = await request(scope, { op: 'diff', snapshot: report.snapshot, change })
   if (!record(value) || value.snapshot !== report.snapshot || value.change !== change ||
     typeof value.patch !== 'string' || !value.patch || value.patch.length > 96 * 1024 ||
     control.test(value.patch.replace(/[\r\n\t]/g, ''))) throw Error('Invalid Git diff')
-  return value.patch
+  const review = reviewable(report) && 'review' in value ? readReview(value.review) : null
+  return { change, text: value.patch, review }
+}
+
+export async function reviewDiff(scope: Scope, report: GitReport, patch: GitPatch, verdict: GitVerdict): Promise<GitPatch> {
+  const { change } = patch
+  const { stamp, revision, verdict: previous } = readReview(patch.review)
+  if (!reviewable(report) || !Number.isSafeInteger(change) || !report.changes[change] ||
+      (verdict !== 'accepted' && verdict !== 'changes') || previous === verdict ||
+      revision === Number.MAX_SAFE_INTEGER) throw Error('Invalid review selection')
+  const value = await request(scope, { op: 'review', snapshot: report.snapshot, change, stamp, revision, verdict })
+  if (!record(value) || value.snapshot !== report.snapshot || value.change !== change) throw Error('Unconfirmed Git review')
+  const review = readReview(value.review)
+  if (review.stamp !== stamp || review.revision !== revision + 1 || review.verdict !== verdict) {
+    throw Error('Unconfirmed Git review')
+  }
+  return { ...patch, review }
 }
 
 export function canChangeWorktree(report: GitReport) {
-  return !report.truncated && !report.partial && !report.operation && !report.hidden && !report.changes.length
+  return reviewable(report) && !report.changes.length
 }
 
 export function validBranch(branch: string) {
