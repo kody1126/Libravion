@@ -178,7 +178,7 @@ import { copyToClipboard } from './clipboard'
 import { AgentAccountCenter, AgentAccountDiagnostics } from './AgentAccountCenter'
 import { AccountRuntimeContext } from './AgentBottomDock'
 import { QuotaCenter } from './QuotaCenter'
-import { resolveProjectHandoff, type ProjectHandoff } from './projectContextModel'
+import { resolveProjectHandoff, type ContextRoute, type ProjectHandoff } from './projectContextModel'
 import { nativeMac, useAppearance } from './appearance'
 import { reconnectPreviewAccount, type ReconnectResult } from './accountReconnect'
 import { invalidateCodexAccount, invalidateCodexQuota, peekAgentAuth, peekCodexSnapshot, subscribeAgentAuth, subscribeCodexSnapshot } from './agentAccountStore'
@@ -1844,6 +1844,17 @@ export function Desktop() {
       Boolean(data?.projects.some(item => item.id === projectId)))
   }
 
+  function contextRoute(agent: AgentId, thinking: string): ContextRoute | null {
+    const effort = thinking || null
+    if (agent === 'codex') {
+      return !runtime.current || catalogEpoch === null ? null : { runtimeId: runtime.current, catalogEpoch, effort }
+    }
+    if (!isPreviewHostAgent(agent)) return null
+    const state = preview.snapshot?.agents[hostAgentOf(agent)]
+    return state?.connected && state.runtime && !state.blocked && state.authState !== 'needsLogin'
+      ? { runtimeId: state.runtime, catalogEpoch: null, effort } : null
+  }
+
   async function startCodexSession(
     text: string,
     modelOverride: string,
@@ -1879,6 +1890,7 @@ export function Desktop() {
       setChoices(prev => ({ ...prev, [fresh.id]: { model: modelOverride, effort: effortOverride } }))
       const message = handoff ? await resolveProjectHandoff(handoff, {
         projectId, agentId: 'codex', modelId: modelOverride, text: prompt, sessionId: String(fresh.id),
+        route: contextRoute('codex', effortOverride),
       }).catch(() => null) : prompt
       if (!message || projectNavigationVersion.current !== navigation || (handoff && latestComposerStart.current !== start)) {
         if (handoff) setCodexIssues(prev => ({ ...prev, [fresh.id]: { kind: 'preflight', request: null, detail: handoffStopped } }))
@@ -1981,7 +1993,10 @@ export function Desktop() {
       if (request === null) return false
       setPreviewNotice(null)
       const message = handoff ? await resolveProjectHandoff(handoff, {
-        projectId, agentId: previewAgentId(agent), modelId: modelOverride, text: prompt, sessionId: fresh.id,
+        projectId, agentId: previewAgentId(agent), modelId: prepared.selection.model, text: prompt, sessionId: fresh.id,
+        route: state?.runtime ? {
+          runtimeId: state.runtime, catalogEpoch: null, effort: prepared.selection.effort,
+        } : null,
       }).catch(() => null) : prompt
       if (!message || projectNavigationVersion.current !== navigation || (handoff && latestComposerStart.current !== start)) {
         if (handoff && latestComposerStart.current === start) notePreviewFailure(agent, handoffStopped, fresh.id)
@@ -2759,6 +2774,7 @@ export function Desktop() {
         onToggleTheme={() => appearance.select(light ? 'dark' : 'light')}
         manifests={manifests}
         composerBlock={composerBlock}
+        contextRoute={contextRoute}
         sessions={unifiedSessions}
         workbench={workbench}
         execution={execution}

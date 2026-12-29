@@ -21,7 +21,7 @@ const INIT: &str = "CREATE TABLE project_sidebar_v1 (
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Change {
-    id: i64,
+    pub(crate) id: i64,
     expected_name: String,
     expected_revision: i64,
     archived: bool,

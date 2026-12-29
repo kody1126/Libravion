@@ -113,7 +113,7 @@ impl Core {
                 p.requested_effort.as_deref(),
                 p.effective_effort.as_deref(),
                 &req.prompt,
-                Some(&req.runtime_id),
+                Some((&req.runtime_id, req.catalog_epoch)),
                 Some(&req.request_id),
             )?;
             Ok((p, id))

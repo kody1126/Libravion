@@ -103,7 +103,9 @@ fn workspace(window: tauri::WebviewWindow, core: State<'_, Core>, edit: Option<E
     };
     let mut db = core.db()?;
     match edit {
-        Some(action) => db.edit(action),
+        Some(action) => project_context::edit_workspace(
+            &mut db, &window.state::<native_preview::Host>(), action,
+        ),
         None => db.snapshot(),
     }
     .map_err(|e| e.to_string())

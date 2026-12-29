@@ -3676,7 +3676,9 @@ impl Host {
         if text.trim().starts_with(crate::workflow::HEADER) != admission.is_some() {
             return Err(crate::workflow::CHANGED.into());
         }
-        self.check_context_dispatch(inner, agent, id, &selection.model, text)?;
+        let handoff = self.check_context_dispatch(
+            inner, agent, id, &selection.model, selection.effort.as_deref(), text,
+        )?;
         let key = agent.key().to_string();
         if let Some(error) = &inner.store_error {
             return Err(format!("本地 Preview 记录不可用，已保留原文件：{error}"));
@@ -3810,13 +3812,16 @@ impl Host {
             if slot.is_some() {
                 return Err("已有一个 Preview 轮次正在运行，请等待或取消".into());
             }
-            if let Some(gate) = admission.as_deref_mut() {
+            if admission.is_some() || handoff.is_some() {
                 workflow_barrier::verify_before(self, inner, request)?;
+            }
+            if let Some(gate) = admission.as_deref_mut() {
                 workflow_access::admit(inner, gate, agent, id, request, text)?;
             }
             *slot = Some(Active { agent: key.clone(), id: id.to_string(), request: request.to_string(), cancel: false });
         }
-        let result = self.do_send(inner, index, agent, id, request, text, emit, admission.as_deref());
+        let result = self.do_send(inner, index, agent, id, request, text, emit,
+            admission.as_deref(), handoff.as_deref());
         if let Ok(mut slot) = self.active.lock() {
             *slot = None;
         }
@@ -3833,6 +3838,7 @@ impl Host {
         text: &str,
         emit: &mut dyn FnMut(Value),
         admission: Option<&crate::workflow::Admission>,
+        handoff: Option<&str>,
     ) -> Result<(), String> {
         let key = agent.key().to_string();
         let sid = inner.book.sessions[index].native_session_id.clone().ok_or("会话没有原生 session ID")?;
@@ -3907,7 +3913,12 @@ impl Host {
                 prompt_wait,
                 &mut || match admission {
                     Some(gate) => workflow_barrier::arm(self, &mut inner.book, index, request, &runtime, gate),
-                    None => Ok(()),
+                    None => handoff.map_or(Ok(()), |ticket| {
+                        if !workflow_barrier::durable(&self.book_path).is_some_and(|(raw, _)| raw == inner.book) {
+                            return Err(AcpError::Invalid(crate::project_context::HANDOFF_INVALID.into()));
+                        }
+                        self.arm_context_dispatch(ticket).map_err(AcpError::Invalid)
+                    }),
                 },
                 &mut submitted,
                 |progress: &AcpPromptProgress| {

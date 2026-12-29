@@ -261,7 +261,7 @@ mod tests {
                 None,
                 None,
                 "hello",
-                Some("run"),
+                Some(("run", 1)),
                 Some("different")
             )
             .is_err());

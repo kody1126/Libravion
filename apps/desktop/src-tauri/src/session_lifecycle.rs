@@ -9,7 +9,7 @@ use std::path::Path;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Change {
-    id: i64,
+    pub(crate) id: i64,
     action: Action,
     #[serde(deserialize_with = "Option::deserialize")]
     expected_project_id: Option<i64>,

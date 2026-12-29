@@ -12,7 +12,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { imagePreview, nativeMac, type Appearance } from './appearance'
 import { WorkbenchEntry, IdentityPage, EmptyInbox } from './WorkbenchEntry'
 import { useProjectContext } from './ProjectContext'
-import { discardApproval, type ProjectHandoff } from './projectContextModel'
+import { discardApproval, type ContextRoute, type ProjectHandoff } from './projectContextModel'
 import { LocalResources } from './LocalResources'
 import { Inbox, X } from 'lucide-react'
 import { SessionSearchDialog } from './SessionSearchDialog'
@@ -108,6 +108,7 @@ export type Alpha2AppProps = {
   onToggleTheme: () => void
   manifests: readonly AgentCapabilityManifest[]
   composerBlock?: (agent: AgentId, model?: string) => string
+  contextRoute?: (agent: AgentId, effort: string) => ContextRoute | null
   googleIdentity?: GoogleIdentityControls
   macConnectionPrompt?: ReactNode
   codexAccountRequired?: boolean
@@ -519,10 +520,11 @@ export function Alpha2App(props: Alpha2AppProps) {
       }}>{m.displayName} · 新会话</button>)}</div>
   </details> : null
   const context = useProjectContext(sessionProject !== null ? {
-    projectId: sessionProject, scope: 'session:' + props.activeSessionKey, agentId: null, modelId: '', text: '',
+    projectId: sessionProject, scope: 'session:' + props.activeSessionKey, agentId: null, modelId: '', text: '', route: null,
   } : {
     projectId: projectTargetValid && (projectComposer || view === 'home') ? targetProjectId : null,
     agentId: composerAgentId, modelId: composerAgentId ? composerModelId : '', scope: composerScope, text: composerText,
+    route: composerAgentId ? props.contextRoute?.(composerAgentId, composerThinking) ?? null : null,
   }, sessionProject === null ? undefined : () => {
     setRequestedProjectId(sessionProject)
     props.onSelectProject(sessionProject)

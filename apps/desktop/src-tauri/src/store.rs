@@ -491,10 +491,13 @@ impl Store {
         requested_effort: Option<&str>,
         effective_effort: Option<&str>,
         text: &str,
-        runtime: Option<&str>,
+        runtime: Option<(&str, u64)>,
         request: Option<&str>,
     ) -> Result<i64> {
-        crate::project_context::check_codex_dispatch(&self.0, session, model, text)?;
+        crate::project_context::check_codex_dispatch(
+            &self.0, session, model, text, runtime, requested_effort,
+        )?;
+        let runtime = runtime.map(|(id, _)| id);
         let req_effort = valid_effort(requested_effort)?;
         let eff_effort = valid_effort(effective_effort)?;
         self.thread(session)?;

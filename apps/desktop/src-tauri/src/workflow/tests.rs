@@ -661,7 +661,7 @@ fn stop_between_preparation_and_submission_rejects_the_pending_turn_and_recovers
             None,
             None,
             p["prompt"].as_str().unwrap(),
-            Some("run"),
+            Some(("run", 1)),
             Some(REQUEST)
         )
         .is_err());
