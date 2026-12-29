@@ -59,7 +59,7 @@ pub(super) fn arm(
     let slot = host.active.lock().map_err(|_| invalid())?;
     let row = book.sessions.get(index).ok_or_else(invalid)?;
     if !slot.as_ref().is_some_and(|a| {
-        a.id == row.id && a.agent == row.agent && a.request == request && !a.cancel
+        a.workflow && a.id == row.id && a.agent == row.agent && a.request == request && !a.cancel
     }) || !durable(&host.book_path).is_some_and(|(raw, _)| raw == *book)
     {
         return Err(invalid());

@@ -964,7 +964,12 @@ impl Server {
                     self.events.emit("cancel.deferred");
                 }
             }
-            let limit = self.stop.deadline.unwrap_or(deadline).min(deadline);
+            let awaiting_turn = if self.events.turn.is_none() {
+                self.control.pending_deadline(deadline)?
+            } else {
+                None
+            };
+            let limit = self.stop.deadline.or(awaiting_turn).unwrap_or(deadline).min(deadline);
             if cancellable {
                 if let Some(job) = &self.job {
                     if let Some(answer) = job.reply()? {
@@ -997,6 +1002,8 @@ impl Server {
             let wait = if cancellable {
                 let tick = remaining.min(Duration::from_millis(80));
                 if self.stop.requested { tick.min(gate) } else { tick }
+            } else if awaiting_turn.is_some() {
+                remaining.min(Duration::from_millis(80))
             } else {
                 remaining
             };

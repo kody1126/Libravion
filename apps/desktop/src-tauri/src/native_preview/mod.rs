@@ -1448,6 +1448,7 @@ struct Inner {
 }
 
 struct Active {
+    workflow: bool,
     agent: String,
     id: String,
     request: String,
@@ -3818,7 +3819,10 @@ impl Host {
             if let Some(gate) = admission.as_deref_mut() {
                 workflow_access::admit(inner, gate, agent, id, request, text)?;
             }
-            *slot = Some(Active { agent: key.clone(), id: id.to_string(), request: request.to_string(), cancel: false });
+            *slot = Some(Active {
+                workflow: admission.is_some(),
+                agent: key.clone(), id: id.to_string(), request: request.to_string(), cancel: false,
+            });
         }
         let result = self.do_send(inner, index, agent, id, request, text, emit,
             admission.as_deref(), handoff.as_deref());

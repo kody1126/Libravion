@@ -144,7 +144,8 @@ impl Host {
         let Some(current) = slot.as_mut() else {
             return false;
         };
-        if current.agent != agent.key()
+        if !current.workflow
+            || current.agent != agent.key()
             || current.id != session
             || current.request != request
             || current.cancel

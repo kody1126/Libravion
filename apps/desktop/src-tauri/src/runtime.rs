@@ -67,6 +67,13 @@ impl Core {
         self.execute_tracked(req, &mut false, None)
     }
 
+    // Same in-memory fixture path as execute(), with an actual workflow
+    // admission. No new IPC or alternate production authorization.
+    #[cfg(test)]
+    pub(crate) fn execute_synthetic_workflow(&self, req: Request, admission: &mut crate::workflow::Admission) -> Result<()> {
+        self.execute_tracked(req, &mut false, Some(admission))
+    }
+
     fn execute_tracked(&self, req: Request, reserved: &mut bool,
         mut admission: Option<&mut crate::workflow::Admission>) -> Result<()> {
         if req.prompt.trim().starts_with(crate::workflow::HEADER) != admission.is_some() {
@@ -106,7 +113,7 @@ impl Core {
             }
             // History and project checks can overlap a rolling quota update.
             s.require_current_billing()?;
-            let id = db.reserve(
+            let mut reserve = || db.reserve(
                 req.session,
                 &p.thread_id,
                 &req.model,
@@ -115,7 +122,14 @@ impl Core {
                 &req.prompt,
                 Some((&req.runtime_id, req.catalog_epoch)),
                 Some(&req.request_id),
-            )?;
+            );
+            let id = if admission.is_some() {
+                self.control.reserve_workflow(
+                    &req.runtime_id, req.session, &req.request_id, &p.thread_id, reserve,
+                )?
+            } else {
+                reserve()?
+            };
             Ok((p, id))
         })();
         let (p, id) = match prepared {

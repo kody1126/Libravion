@@ -1081,3 +1081,43 @@ fn personal_subscription_relay() -> Result<()> {
     Ok(())
 }
 mod dependencies;
+
+pub(crate) fn synthetic_codex_admission(
+    core: &Core,
+    runtime: &str,
+) -> Result<(crate::runtime::Request, Binding)> {
+    let mut db = core.db()?;
+    *db = fixture()?;
+    let definition = graph(vec![
+        spec("task", "agent", &[]),
+        spec("review", "approval", &["task"]),
+    ]);
+    let draft = send(
+        &db,
+        json!({"op":"save","prior":null,"definition":definition}),
+        now_ms()?,
+    )?;
+    let flow = send(
+        &db,
+        json!({"op":"control","flow":key(&draft),"action":"start"}),
+        now_ms()?,
+    )?;
+    let plan = send(
+        &db,
+        json!({"op":"preview","flow":key(&flow),"nodeId":"task","sessionId":"1",
+        "target":{"runtimeId":runtime,"model":"a","effort":"high","catalogEpoch":1}}),
+        now_ms()?,
+    )?;
+    Ok((
+        crate::runtime::Request {
+            runtime_id: runtime.into(),
+            catalog_epoch: 1,
+            session: 1,
+            request_id: REQUEST.into(),
+            model: "a".into(),
+            effort: Some("high".into()),
+            prompt: plan["prompt"].as_str().unwrap().into(),
+        },
+        binding(&flow, "task", &plan)?,
+    ))
+}

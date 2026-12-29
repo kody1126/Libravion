@@ -526,3 +526,93 @@ fn conflicting_terminal_does_not_prove_success_or_failure() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn workflow_halt_between_turn_write_and_acknowledgement_reaches_only_that_turn() -> Result<()> {
+    use crate::workflow::{interlock, tests::synthetic_codex_admission, Admission};
+    for mode in ["cancel-before-ack", "cancel-missing-ack"] {
+        let (core, log) = setup(mode)?;
+        let core = Arc::new(core);
+        let (req, binding) = synthetic_codex_admission(&core, mode)?;
+        let weak = Arc::downgrade(&core);
+        let history = log.clone();
+        let dir = std::env::temp_dir().join(format!("halt-synthetic-{}", rand::random::<u64>()));
+        std::fs::create_dir(&dir)?;
+        let host = crate::native_preview::Host::isolated_context_book(dir.clone());
+        core.registry
+            .lock()
+            .unwrap()
+            .connection
+            .as_mut()
+            .unwrap()
+            .events = Events::new(mode.into(), move |event| {
+            let Some(core) = weak.upgrade() else { return };
+            let mut events = history.lock().unwrap();
+            if event["kind"] == "resource.checked" && event["data"]["reason"] == "quotaChanged" {
+                // Synchronous fixture notification before the turn/start RPC response.
+                assert!(event["turnId"].is_null());
+                let result = interlock::apply_to_core(
+                    &core,
+                    &host,
+                    interlock::Request::Halt { revision: 1 },
+                )
+                .unwrap();
+                assert_eq!(result["outstanding"], 1);
+                events.push(result);
+            }
+            if event["kind"] == "turn.started" && !core.control.requested().unwrap() {
+                // Bound the negative test as well. Record the missed halt before
+                // cleaning up the isolated process through an ordinary cancel.
+                events.push(serde_json::json!({"kind":"missed"}));
+                let stop: crate::stop::Binding = serde_json::from_value(serde_json::json!({
+                    "runtimeId":mode,"sessionId":1,"requestId":event["requestId"],
+                    "threadId":event["threadId"],"turnId":event["turnId"],
+                }))
+                .unwrap();
+                core.control.request(&stop).unwrap();
+            }
+            events.push(event);
+        });
+        let mut gate = Admission::new(&core, binding);
+        let stopped = core.execute_synthetic_workflow(req, &mut gate).unwrap_err();
+        gate.finish(None, false)?;
+        let events = log.lock().unwrap();
+        std::fs::remove_dir_all(dir)?;
+        let halt = events
+            .iter()
+            .find(|e| e["closed"] == true)
+            .unwrap_or_else(|| panic!("halt missed: {stopped}"));
+        assert_eq!(halt["cancelRequested"], 1);
+        assert!(!events.iter().any(|e| e["kind"] == "missed"));
+        let acknowledged = mode == "cancel-before-ack";
+        for kind in [
+            "cancel.sent",
+            "cancel.acknowledged",
+            "turn.terminated",
+            "turn.started",
+        ] {
+            assert_eq!(
+                events.iter().filter(|e| e["kind"] == kind).count(),
+                usize::from(acknowledged),
+                "{kind}"
+            );
+        }
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e["kind"] == "process.exit")
+                .count(),
+            1
+        );
+        assert!(!events.iter().any(|e| e["kind"] == "turn.completed"));
+        let proven = cfg!(windows) && acknowledged;
+        assert_eq!(events.iter().any(|e| e["kind"] == "stop.confirmed"), proven);
+        assert!(!core.control.requested()?);
+        let outcome: String =
+            core.db()?
+                .0
+                .query_row("SELECT outcome FROM workflow_attempts", [], |r| r.get(0))?;
+        assert_eq!(outcome, if proven { "failed" } else { "unknown" });
+    }
+    Ok(())
+}

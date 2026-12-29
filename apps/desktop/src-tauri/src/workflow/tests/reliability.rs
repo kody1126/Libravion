@@ -194,3 +194,41 @@ fn manual_placeholders_never_advance_but_a_report_about_failure_is_valid() -> Re
     );
     Ok(())
 }
+
+#[test]
+fn damaged_request_identity_never_prevents_a_global_halt_or_frees_a_reservation() -> Result<()> {
+    use interlock::{apply, Request::*};
+    let st = fixture()?;
+    let damaged = start(&st, vec![spec("task", "agent", &[])])?;
+    dispatch_first(&st, &damaged)?;
+    let healthy = start(&st, vec![spec("other", "agent", &[])])?;
+    let p = preview(&st, &healthy, "other", "2")?;
+    reserve(
+        &st,
+        &binding(&healthy, "other", &p)?,
+        &p,
+        "2",
+        OTHER,
+        T + 300,
+    )?;
+    st.0.execute(
+        "UPDATE workflow_attempts SET request=CAST(X'FF' AS TEXT) WHERE request=?",
+        [REQUEST],
+    )?;
+    let (state, pending) = apply(&st.0, Halt { revision: 1 }, T + 400)?;
+    assert_eq!(state["closed"], true);
+    assert_eq!(state["outstanding"], 2);
+    assert_eq!(pending.len(), 1);
+    let current = send(&st, json!({"op":"read","id":healthy["id"]}), T + 401)?;
+    assert_eq!(current["state"], "paused");
+    assert!(session_clear(&st.0, "codex", "1").is_err());
+    assert!(apply(
+        &st.0,
+        Release {
+            revision: state["revision"].as_i64().unwrap()
+        },
+        T + 500
+    )
+    .is_err());
+    Ok(())
+}
