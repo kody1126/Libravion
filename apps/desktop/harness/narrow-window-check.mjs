@@ -185,6 +185,21 @@ function pageLib() {
     }
     return result === -Infinity ? 0 : round(result)
   }
+  // The horizontal twin of maxBottomOverflow. The bar does not clip its
+  // children, so the clip region of an ancestor (the shell starts at the
+  // left edge of the window) is not the edge of the bar: reading it as one
+  // reports the distance between the bar and the shell as an overflow of
+  // the bar, and the wider the sidebar the larger the reported overflow.
+  // What counts here is a child box that reaches past the bar itself.
+  const maxOverflowPast = (root, box) => {
+    let result = -Infinity
+    for (const el of root.querySelectorAll('*')) {
+      const b = el.getBoundingClientRect()
+      if (b.width === 0 && b.height === 0) continue
+      result = Math.max(result, b.right - box.r, box.x - b.left)
+    }
+    return result === -Infinity ? 0 : round(result)
+  }
   const maxBottomOverflow = (root, box) => {
     let result = -Infinity
     for (const el of root.querySelectorAll('*')) {
@@ -265,11 +280,11 @@ function pageLib() {
     }
     return last ? part(last, visibleBox(el, true)).f : 1
   }
-  return { round, rect, describe, style, visibleBox, part, hitTest, visibility, text, textLines, hasDirectText, maxOverflow, maxBottomOverflow, intersect, contrast, tokenColor, lastLineShare }
+  return { round, rect, describe, style, visibleBox, part, hitTest, visibility, text, textLines, hasDirectText, maxOverflow, maxOverflowPast, maxBottomOverflow, intersect, contrast, tokenColor, lastLineShare }
 }
 
 function pageMeasure(L) {
-  const { rect, describe, style, visibility, text, textLines, hasDirectText, maxOverflow, maxBottomOverflow, intersect } = L
+  const { rect, describe, style, visibility, text, textLines, hasDirectText, maxOverflow, maxOverflowPast, maxBottomOverflow, intersect } = L
   const q = (selector, root = document) => root.querySelector(selector)
   const qa = (selector, root = document) => [...root.querySelectorAll(selector)]
   const de = document.documentElement
@@ -368,7 +383,7 @@ function pageMeasure(L) {
   const right = q('.alpha2-topbar-right')
   const topbarInfo = {
     rect: tbRect, clientWidth: topbar.clientWidth, scrollWidth: topbar.scrollWidth,
-    maxOverflowX: maxOverflow(topbar, tbRect), maxOverflowY: maxBottomOverflow(topbar, tbRect),
+    maxOverflowX: maxOverflowPast(topbar, tbRect), maxOverflowY: maxBottomOverflow(topbar, tbRect),
     title: q('.alpha2-topbar-title') ? text(q('.alpha2-topbar-title')) : null,
     left: left ? { rect: rect(left), children: qa(':scope > *', left).map(el => ({ name: describe(el), rect: rect(el), ...text(el) })) } : null,
     right: right ? {

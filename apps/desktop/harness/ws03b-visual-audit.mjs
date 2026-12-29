@@ -148,12 +148,27 @@ try {
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
     await sleep(220)
   }
+  // The top bar carries the appearance control, so the theme is switched
+  // through it. A plain click on the old theme button found nothing to
+  // click, and the audit kept reporting the dark theme under the name of
+  // the light one.
   const setTheme = async theme => {
-    await evalJson(`(() => {
+    const mode = theme === 'light' ? 'light' : 'dark'
+    const switched = await evalJson(`(() => {
+      const select = document.querySelector('select[aria-label="外观主题"]');
+      if (select) {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
+        setter.call(select, ${JSON.stringify(mode)});
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        return 'select';
+      }
       const btn = document.querySelector(${JSON.stringify(theme === 'light' ? 'button[aria-label="切换至浅色主题"]' : 'button[aria-label="切换至深色主题"]')});
-      if (btn) btn.click();
+      if (btn) { btn.click(); return 'button'; }
+      return 'none';
     })()`)
-    await sleep(180)
+    await sleep(240)
+    const now = await evalJson(`document.documentElement.dataset.theme || 'dark'`)
+    assert.equal(now, theme, `the theme did not switch to ${theme} (control: ${switched})`)
   }
   const snap = async name => {
     const { data } = await send('Page.captureScreenshot', { format: 'png' })
@@ -215,6 +230,36 @@ try {
       sendRightDiff: br && sr ? Math.round(Math.abs(br.right - sr.right)) : null,
       leakedTerms: terms.filter(t => bodyText.includes(t)),
       staleCobalt: bodyText.includes('Cobalt Anchor'),
+    };
+  })()`
+
+  // The entry state: an environment that admits no Agent at all. This is
+  // the first answer of a fresh install, so it has to be auditable too: the
+  // guide takes the place of the composer, and it never offers a composer
+  // that cannot send.
+  const entryProbeCode = `(() => {
+    const doc = document.documentElement;
+    const entry = document.querySelector('.workbench-entry');
+    const heading = entry ? entry.querySelector('.entry-inner h1') : null;
+    const actions = [...document.querySelectorAll('.entry-connect-actions button')]
+      .map(b => (b.textContent || '').trim());
+    const cards = [...document.querySelectorAll('.entry-actions button')]
+      .map(b => { const span = b.querySelector('span'); return span && span.childNodes[0] ? span.childNodes[0].textContent.trim() : ''; })
+      .filter(Boolean);
+    const primary = document.querySelector('.entry-connect-actions .primary');
+    const bodyText = document.body.innerText || '';
+    const terms = ['ACP', 'PID', 'Runtime ID', 'strictMediumVerified', 'SQLite', 'fixture', 'policy=null', 'LIBRAVION_AGY_ISOLATION_PROVEN'];
+    return {
+      theme: doc.dataset.theme || 'dark',
+      overflowX: doc.scrollWidth > doc.clientWidth,
+      entryPresent: !!entry,
+      heading: heading ? heading.textContent.trim() : null,
+      actions,
+      cards,
+      composerPresent: !!document.querySelector('#home-agent'),
+      primaryText: primary ? (primary.textContent || '').trim() : null,
+      primaryVisible: primary ? primary.getBoundingClientRect().width > 0 && primary.getBoundingClientRect().height > 0 : false,
+      leakedTerms: terms.filter(t => bodyText.includes(t)),
     };
   })()`
 
@@ -333,12 +378,48 @@ try {
   report.checks.settingsGeneralDark = await evalJson(layoutProbeCode)
   await snap('05-settings-general-dark-1440')
 
+  // 4. The entry state of a fresh install: no Agent is admitted, so the
+  //    guide answers instead of the composer.
+  await setTheme('dark')
+  await setSize(1440, 900)
+  await send('Page.navigate', { url: `${origin}/harness/index.html?agents=blocked` })
+  let entryReady = false
+  for (let i = 0; i < 80; i++) {
+    try {
+      const ok = await evalJson(`Boolean(document.querySelector('.workbench-entry'))`)
+      if (ok) { entryReady = true; break }
+    } catch (err) {
+      if (!String(err).includes('navigated or closed')) throw err
+    }
+    await sleep(150)
+  }
+  assert.equal(entryReady, true, 'The entry state did not render on /harness/index.html?agents=blocked')
+  report.checks.entryStateDark = await evalJson(entryProbeCode)
+  await snap('06-entry-state-dark-1440')
+  await setTheme('light')
+  report.checks.entryStateLight = await evalJson(entryProbeCode)
+  await snap('07-entry-state-light-1440')
+
   assert.equal(report.consoleErrors.length, 0, `Console errors: ${report.consoleErrors.join('; ')}`)
+  assert.equal(report.checks.homeDark1695.theme, 'dark')
+  assert.equal(report.checks.homeDark1440.theme, 'dark')
+  assert.equal(report.checks.homeDark800.theme, 'dark')
+  assert.equal(report.checks.entryStateDark.theme, 'dark')
+  assert.equal(report.checks.entryStateLight.theme, 'light')
   assert.equal(report.checks.homeDark1440.overflowX, false)
   assert.equal(report.checks.homeDark1440.sendRightDiff, 0)
   assert.equal(report.checks.homeDark800.overflowX, false)
   assert.equal(report.checks.homeDark800.sendRightDiff, 0)
   assert.equal(report.checks.settingsGeneralDark.staleCobalt, false)
+  assert.equal(report.checks.entryStateDark.entryPresent, true, 'The entry state has to show the guide')
+  assert.equal(report.checks.entryStateDark.composerPresent, false, 'The entry state must not offer a composer that cannot send')
+  assert.equal(report.checks.entryStateDark.overflowX, false)
+  assert.equal(report.checks.entryStateLight.overflowX, false)
+  assert.deepEqual(report.checks.entryStateDark.leakedTerms, [])
+  assert.deepEqual(report.checks.entryStateLight.leakedTerms, [])
+  assert.match(report.checks.entryStateDark.primaryText, /连接 Agent/)
+  assert.equal(report.checks.entryStateDark.primaryVisible, true)
+  assert.deepEqual(report.checks.entryStateDark.cards, ['创建项目', '查找会话', '额度中心'])
 
   writeFileSync(path.join(outDir, 'audit-report.json'), JSON.stringify(report, null, 2))
   console.log(`WS03B_AUDIT_PASS out=${outDir} screenshots=${report.screenshots.length} consoleErrors=${report.consoleErrors.length} kbOptions=${kbBefore.portalOptions.length}`)
