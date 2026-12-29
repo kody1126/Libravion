@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{Manager, WebviewWindow};
 
+mod github_note;
 pub(crate) mod node_inputs;
 mod purpose;
 mod transfer;
@@ -149,6 +150,13 @@ impl Destination {
 )]
 pub(crate) enum Request {
     List,
+    GithubNote {
+        note: github_note::GithubNote,
+    },
+    ConfirmGithubNote {
+        note: github_note::GithubNote,
+        confirmation: github_note::Confirmation,
+    },
     Transfer {
         bound_at_ms: i64,
         action: transfer::Action,
@@ -786,6 +794,10 @@ fn request(db: &mut Store, host: &Host, project: i64, request: Request) -> Resul
                 "transfers":cfg!(target_os="macos"),"folder":transfer::label(db,project)?}),
             )
         }
+        GithubNote { note } => github_note::record(db, host, project, note, None),
+        ConfirmGithubNote { note, confirmation } => {
+            github_note::record(db, host, project, note, Some(confirmation))
+        }
         Transfer {
             bound_at_ms,
             action,
@@ -1101,6 +1113,11 @@ mod tests {
     use super::*;
     use crate::store::{Edit, WORKSPACE_SCHEMA_VERSION};
     use std::{fs, path::PathBuf};
+
+    mod github {
+        use super::*;
+        include!("project_context/github_note_tests.rs");
+    }
 
     mod purpose {
         use super::*;

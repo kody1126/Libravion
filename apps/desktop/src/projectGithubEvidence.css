@@ -29,7 +29,7 @@
   gap: 5px;
 }
 
-.alpha2-github-card .github-evidence :is(input, select) {
+.alpha2-github-card .github-evidence :is(input, select, textarea) {
   box-sizing: border-box;
   min-height: 32px;
   min-width: 0;
@@ -40,6 +40,18 @@
   background: var(--bg);
   color: var(--ink);
   font: inherit;
+}
+
+.alpha2-github-card .github-evidence textarea {
+  min-height: 5em;
+  resize: vertical;
+}
+
+.alpha2-github-card .github-note-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 8px;
+  width: 100%;
 }
 
 .alpha2-github-card .github-evidence :focus-visible {

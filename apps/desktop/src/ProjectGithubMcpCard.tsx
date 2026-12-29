@@ -1,3 +1,4 @@
+import { ProjectGithubNote } from './ProjectGithubNote'
 import { conversationText } from './conversationText'
 import { GithubEvidenceLookup, GithubEvidenceResult, GithubReference, checkEvidence, draftLabel,
   type EvidenceTarget, type EvidenceCheck } from './ProjectGithubEvidence'
@@ -712,6 +713,9 @@ function ProjectGithubMcpSelection({ projectId }: { projectId: number }) {
         ))}
       </div>
 
+      {binding && savedMatchesInput &&
+        <ProjectGithubNote key={binding.repository} binding={binding} disabled={operation !== null}
+          match={result && 'target' in result.data && result.data.data ? result.data.target : null} />}
       {binding?.readOnlyEnabled && savedMatchesInput && operation !== 'disable' &&
         <GithubEvidenceLookup key={binding.repository} repository={binding.repository} disabled={!canRead}
           read={target => void loadResource(target.resource, target)}

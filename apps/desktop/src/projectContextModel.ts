@@ -93,7 +93,15 @@ export function requestTransfer<K extends keyof TransferRequests>(
   })
 }
 
+export type GithubNote = {
+  repository: string; updatedAtMs: number; issue: number
+  agentId: AgentId | 'human'; kind: 'task' | 'result' | 'review' | 'decision'; text: string
+  pull: number | null; comment: number | null; run: number | null; commit: string | null
+}
+
 type ContextRequests = {
+  githubNote: [{ note: GithubNote }, ContextPreview]
+  confirmGithubNote: [{ note: GithubNote; confirmation: ContextPreview }, ContextRef]
   list: [object, ProjectRecords]
   history: [{ id: string }, Entry[]]
   summarySources: [{ summary: ContextRef }, Entry[]]
