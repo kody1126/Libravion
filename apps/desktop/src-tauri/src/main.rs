@@ -479,7 +479,9 @@ fn collect_update_tasks(app: &tauri::AppHandle) -> Vec<String> {
     #[cfg(target_os = "macos")]
     let tasks = {
         let mut tasks = tasks;
-        if local_resources::mcp_inspect::blocks_update(&app.state::<Core>().data_root) {
+        if app.state::<local_resources::mcp_inspect::Host>().active()
+            || local_resources::mcp_inspect::blocks_update(&app.state::<Core>().data_root)
+        {
             tasks.push("本地 MCP 核对仍在进行，或上次退出未确认".into());
         }
         if let Some(blocker) = human_terminal::update_blocker(&app.state::<Core>()) {
@@ -499,6 +501,12 @@ fn updater_status_value(app: &tauri::AppHandle) -> Ipc<Value> {
     #[cfg(target_os = "macos")]
     if let Some(build) = option_env!("LIBRAVION_BUILD_NUMBER") {
         object.insert("currentBuild".into(), json!(build));
+    }
+    #[cfg(target_os = "macos")]
+    if app.state::<local_resources::mcp_inspect::Host>().active() {
+        object.insert("mcpInspection".into(), json!("active"));
+    } else if local_resources::mcp_inspect::blocks_update(&app.state::<Core>().data_root) {
+        object.insert("mcpInspection".into(), json!("unsettled"));
     }
     object.insert(
         "activeTasks".into(),
@@ -765,7 +773,15 @@ fn close_workspace(window: &impl tauri::Manager<tauri::Wry>) -> bool {
     #[cfg(target_os = "macos")]
     let terminal = window.state::<human_terminal::Host>();
     #[cfg(target_os = "macos")]
-    if !terminal.begin_close(&core) { return false; }
+    let inspections = window.state::<local_resources::mcp_inspect::Host>();
+    #[cfg(target_os = "macos")]
+    {
+        if !inspections.begin_close() { return false; }
+        if !terminal.begin_close(&core) {
+            inspections.resume();
+            return false;
+        }
+    }
     let closed = coordinate_window_close(
         || dsh.close(),
         || preview.close(),
@@ -777,7 +793,10 @@ fn close_workspace(window: &impl tauri::Manager<tauri::Wry>) -> bool {
         || google_identity::clear_on_close(window),
     );
     #[cfg(target_os = "macos")]
-    if !closed { terminal.resume(); }
+    if !closed {
+        terminal.resume();
+        inspections.resume();
+    }
     closed
 }
 
@@ -843,6 +862,8 @@ fn main() {
             // The main native_preview Host is the sole production ACP dispatch.
             #[cfg(target_os = "macos")]
             local_resources::mcp_inspect::inspect_local_mcp,
+            #[cfg(target_os = "macos")]
+            local_resources::mcp_inspect::reconcile_local_mcp,
             #[cfg(target_os = "macos")]
             mac_environment::choose_local_cli,
             #[cfg(target_os = "macos")]
@@ -924,6 +945,8 @@ fn main() {
             app.manage(engineering::Workbench::default());
             #[cfg(target_os = "macos")]
             app.manage(human_terminal::Host::default());
+            #[cfg(target_os = "macos")]
+            app.manage(local_resources::mcp_inspect::Host::default());
             #[cfg(target_os = "macos")]
             app.manage(native_preview::mac_personal_acp::MacPersonalAcpHost::new());
             #[cfg(target_os = "macos")]
@@ -1008,10 +1031,15 @@ fn main() {
             if let tauri::RunEvent::ExitRequested { api, .. } = &_event {
                 if let Some(window) = _app.get_webview_window("main") {
                     if !close_workspace(&window) { api.prevent_exit(); }
+                } else if let Some(host) = _app.try_state::<local_resources::mcp_inspect::Host>() {
+                    if !host.begin_close() { api.prevent_exit(); }
                 }
             }
             #[cfg(target_os = "macos")]
             if matches!(_event, tauri::RunEvent::Exit) {
+                if let Some(host) = _app.try_state::<local_resources::mcp_inspect::Host>() {
+                    let _ = host.begin_close();
+                }
                 if let Some(terminal) = _app.try_state::<human_terminal::Host>() {
                     terminal.shutdown();
                 }

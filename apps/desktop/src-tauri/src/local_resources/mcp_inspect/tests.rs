@@ -172,7 +172,7 @@ fn runs_readonly_initialize_and_tools_list_without_calling_tools() {
     "#;
     let peer = compile_peer(dir.path(), script);
     assert!(request.resolve(dir.path()).unwrap() == peer);
-    let out = transport::discover(&peer, TIMEOUT, || Ok(())).unwrap();
+    let out = transport::discover(dir.path(), &peer, TIMEOUT, || Ok(())).unwrap();
     assert_eq!(out.protocol, "2025-06-18");
     assert_eq!(out.tools, ["read_item"]);
     assert!(out.partial);
@@ -196,7 +196,7 @@ fn runs_readonly_initialize_and_tools_list_without_calling_tools() {
     }
     let failed = compile_peer(dir.path(), &format!("{script}\n return 17;"));
     assert_eq!(
-        transport::discover(&failed, TIMEOUT, || Ok(())).err(),
+        transport::discover(dir.path(), &failed, TIMEOUT, || Ok(())).err(),
         Some("transport")
     );
 }
@@ -209,11 +209,12 @@ fn unterminated_frame_is_bounded_and_revocation_interrupts_a_silent_peer() {
         r#"fputs("{",stdout); fflush(stdout); sleep(8);"#,
     );
     let start = Instant::now();
-    let failure = transport::discover(&plan, Duration::from_millis(400), || Ok(())).err();
+    let failure =
+        transport::discover(dir.path(), &plan, Duration::from_millis(400), || Ok(())).err();
     assert_eq!(failure, Some("timeout"));
     assert!(start.elapsed() < Duration::from_secs(4));
     let start = Instant::now();
-    let revoked = transport::discover(&plan, TIMEOUT, || {
+    let revoked = transport::discover(dir.path(), &plan, TIMEOUT, || {
         if start.elapsed() > Duration::from_millis(220) {
             Err("project")
         } else {
@@ -232,7 +233,7 @@ fn oversized_frame_and_non_mcp_response_never_become_a_tool_inventory() {
         r#"for(int i=0;i<300000;i++) putchar('x'); fflush(stdout);"#,
     );
     assert_eq!(
-        transport::discover(&peer, TIMEOUT, || Ok(())).err(),
+        transport::discover(dir.path(), &peer, TIMEOUT, || Ok(())).err(),
         Some("limit")
     );
     let bad = compile_peer(
@@ -240,45 +241,81 @@ fn oversized_frame_and_non_mcp_response_never_become_a_tool_inventory() {
         r#"puts("{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"message\":\"private\"}}");"#,
     );
     assert_eq!(
-        transport::discover(&bad, TIMEOUT, || Ok(())).err(),
+        transport::discover(dir.path(), &bad, TIMEOUT, || Ok(())).err(),
         Some("protocol")
     );
     assert_eq!(
-        transport::discover(&peer, TIMEOUT, || Ok(())).err(),
+        transport::discover(dir.path(), &peer, TIMEOUT, || Ok(())).err(),
         Some("changed")
     );
 }
 
 #[test]
-fn unconfirmed_process_or_replaced_marker_stops_a_second_probe_and_update() {
-    let root = tempfile::tempdir_in("/private/tmp").unwrap();
-    let root = root.path();
-    assert!(!blocks_update(root));
-    assert_eq!(
-        with_marker(root, || {
-            assert!(blocks_update(root));
-            assert_eq!(with_marker(root, || Ok(1)), Err("unsettled"));
-            Err::<(), _>("timeout")
-        }),
-        Err("timeout")
+fn quit_cancels_a_running_confined_peer_and_waits_for_marker_cleanup() {
+    use std::sync::mpsc;
+    let (dir, _) = fixture();
+    let peer = compile_peer(
+        dir.path(),
+        r#"fputs("{",stdout); fflush(stdout); sleep(8);"#,
     );
-    assert!(!blocks_update(root));
-    assert_eq!(
-        with_marker(root, || Err::<(), _>("unsettled")),
-        Err("unsettled")
-    );
-    assert!(blocks_update(root));
-    assert_eq!(with_marker(root, || Ok(1)), Err("unsettled"));
-    let other = tempfile::tempdir_in("/private/tmp").unwrap();
-    let file = other.path().join(ACTIVE);
-    assert_eq!(
-        with_marker(other.path(), || {
-            fs::rename(&file, other.path().join("held")).unwrap();
-            fs::write(&file, "replacement").unwrap();
-            Ok(())
-        }),
-        Err("unsettled")
-    );
-    assert_eq!(fs::read(&file).unwrap(), b"replacement");
-    assert!(blocks_update(other.path()));
+    let root = dir.path();
+    let owner = Host::default();
+    let (tx, rx) = mpsc::channel();
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            let lease = owner.begin().unwrap();
+            let ticks = std::cell::Cell::new(0);
+            transport::discover(root, &peer, TIMEOUT, || {
+                if blocks_update(root) {
+                    ticks.set(ticks.get() + 1);
+                    // Past both pre-exec checks and the initial RPC write,
+                    // polling the deliberately silent peer.
+                    if ticks.get() == 5 {
+                        tx.send(()).unwrap();
+                    }
+                }
+                lease.check()
+            })
+            .err()
+        });
+        rx.recv_timeout(Duration::from_secs(6)).unwrap();
+        assert!(owner.active() && blocks_update(root));
+        assert!(owner.begin().is_err());
+        assert_eq!(marker::reconcile(root), Err("unsettled"));
+        let start = Instant::now();
+        assert!(owner.begin_close());
+        assert!(start.elapsed() < Duration::from_secs(3));
+        assert!(!owner.active() && !blocks_update(root));
+        assert!(owner.begin().is_err());
+        assert_eq!(worker.join().unwrap(), Some("closing"));
+    });
+    owner.resume();
+    assert!(owner.begin().is_ok());
+}
+
+#[test]
+fn closing_while_waiting_for_native_consent_does_not_need_the_main_thread() {
+    use std::sync::{atomic::Ordering, mpsc};
+    let owner = Host::default();
+    let (ready, alerted) = mpsc::channel();
+    let (_blocked, reply) = mpsc::channel();
+    std::thread::scope(|scope| {
+        let host = &owner;
+        let worker = scope.spawn(move || {
+            let lease = host.begin().unwrap();
+            ready.send(lease.token()).unwrap();
+            lease.confirmation(reply)
+        });
+        let token = alerted.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(owner.begin_close());
+        assert!(token.load(Ordering::Acquire));
+        assert_eq!(worker.join().unwrap(), Err("closing"));
+    });
+    owner.resume();
+    let lease = owner.begin().unwrap();
+    assert!(!owner.close_within(Duration::from_millis(5)));
+    assert_eq!(lease.check(), Err("closing"));
+    assert!(owner.begin().is_err());
+    drop(lease);
+    assert!(owner.begin().is_ok());
 }

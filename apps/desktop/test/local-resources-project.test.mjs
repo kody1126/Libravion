@@ -377,3 +377,50 @@ test('an abandoned one-time list never survives project switch, re-entry, or rec
   assert.equal(byLabel(inspect).props.disabled,true)
   assert.match(text(),/无法确认本次进程已退出/)
 })
+
+test('MCP recovery does not launch, replay or require an existing project resource', async () => {
+  snapshot = { items: [], partial: false }
+  let proof = 'needsReboot'
+  intercept = (cmd, args) => {
+    if (cmd === 'reconcile_local_mcp') {
+      assert.deepEqual(args, {})
+      return proof
+    }
+  }
+  await mount({ projects: [], activeProjectId: null })
+  assert.equal(calls.filter(([cmd]) => cmd === 'reconcile_local_mcp').length, 0)
+  const recover = () => click(buttonByText(root(), '核对上次 MCP 退出'))
+  await recover()
+  assert.match(text(), /重新启动 Mac/)
+  proof = 'rebooted'
+  await recover()
+  assert.match(text(), /旧记录已归档/)
+  assert.equal(calls.filter(([cmd]) => cmd === 'inspect_local_mcp').length, 0)
+  await mount({ projects: [], noProviderMode: true })
+  assert.doesNotMatch(text(), /核对上次 MCP 退出/)
+})
+
+test('an unsettled MCP check stays locked on an untrusted reply and recovery never retries it automatically', async () => {
+  snapshot = { items: [codexMcp], partial: false }
+  selections.set(7,[serverChoice])
+  let evidence = { ok: true, name:'private' }
+  intercept = (cmd, args) => {
+    if (args?.request?.op === 'preview') return catalog
+    if (cmd === 'inspect_local_mcp') return Promise.reject('unsettled')
+    if (cmd === 'reconcile_local_mcp') return evidence
+    if (cmd === 'local_resource_request') return undefined
+  }
+  await mount()
+  await click(byLabel(peek))
+  await click(byLabel(inspect))
+  const retry = () => click(buttonByText(root(), '核对检查进程'))
+  await retry()
+  assert.equal(byLabel(inspect).props.disabled, true)
+  assert.match(text(), /退出证据不足/)
+  assert.doesNotMatch(text(), /private/)
+  evidence = 'exited'
+  await retry()
+  assert.equal(byLabel(inspect).props.disabled, false)
+  assert.equal(calls.filter(([cmd]) => cmd === 'inspect_local_mcp').length, 1)
+  assert.match(text(), /再次核对工具列表仍需单独确认/)
+})

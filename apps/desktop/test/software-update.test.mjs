@@ -398,3 +398,15 @@ test('mounted preview shows the embedded Build but never checks or applies an up
     }
   }
 })
+
+test('the update blocker distinguishes an active check from an unsettled MCP process', async () => {
+  for (const mcpInspection of ['active','unsettled']) {
+    const {api, calls} = makeApi({ mcpInspection, activeTasks:['local mcp'] })
+    const view = await mount(api, 'simple', true)
+    assert.match(textOf(view.root), mcpInspection === 'active' ? /MCP 检查尚未结束/ : /本地资源.*核对上次退出/)
+    await click(button(view.root,'检查更新'))
+    assert.equal(button(view.root,'更新到 v').props.disabled,true)
+    assert.deepEqual(calls.install,[])
+    await act(async () => view.unmount())
+  }
+})

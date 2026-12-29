@@ -4,6 +4,10 @@
 #[cfg(test)]
 mod tests;
 mod transport;
+mod lifecycle;
+mod marker;
+
+pub(crate) use lifecycle::Host;
 
 use super::{preview, resolve_selection, valid_name, Binding};
 use crate::{mac_desktop, provider_stats, Core, Ipc, Store};
@@ -14,7 +18,6 @@ use std::{
     io::Read,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    sync::Mutex,
     time::Duration,
 };
 use tauri::{Manager, WebviewWindow};
@@ -22,7 +25,6 @@ use tauri::{Manager, WebviewWindow};
 const TIMEOUT: Duration = Duration::from_secs(12);
 const MAX_TOOLS: usize = 64;
 const MAX_EXE: u64 = 128 * 1024 * 1024;
-static PROBE: Mutex<()> = Mutex::new(());
 
 type Check<T> = Result<T, &'static str>;
 
@@ -246,52 +248,36 @@ pub(crate) fn blocks_update(root: &Path) -> bool {
     !matches!(root.join(ACTIVE).symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
-// An interrupted confirmation is harmless. Once launch is possible, persist
-// a content-free marker until the same owner observes process group exit.
-fn with_marker<T>(root: &Path, run: impl FnOnce() -> Check<T>) -> Check<T> {
-    let path = root.join(ACTIVE);
-    let marker = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK)
-        .open(&path)
-        .map_err(|_| "unsettled")?;
-    marker
-        .sync_all()
-        .and_then(|_| crate::native_preview::sync_parent_dir(&path))
-        .map_err(|_| "unsettled")?;
-    let original = marker.metadata().map_err(|_| "unsettled")?;
-    let result = run();
-    if matches!(result, Err("unsettled")) {
-        return result;
-    }
-    let now = path.symlink_metadata().map_err(|_| "unsettled")?;
-    if !now.is_file()
-        || now.nlink() != 1
-        || original.dev() != now.dev()
-        || original.ino() != now.ino()
-        || now.len() != 0
-        || now.ctime() != original.ctime()
-        || now.ctime_nsec() != original.ctime_nsec()
-    {
-        return Err("unsettled");
-    }
-    std::fs::remove_file(&path)
-        .and_then(|_| crate::native_preview::sync_parent_dir(&path))
-        .map_err(|_| "unsettled")?;
-    result
+// Explicit recovery is global to this data root. It also works when the
+// bookmarked resource no longer exists. No service path or pid from IPC.
+#[tauri::command]
+pub(crate) async fn reconcile_local_mcp(window: WebviewWindow) -> Ipc<marker::Outcome> {
+    crate::only_main_window(&window)?;
+    tauri::async_runtime::spawn_blocking(move || -> Ipc<marker::Outcome> {
+        let host = window.state::<Host>();
+        let lease = host.begin()?;
+        let core = window.state::<Core>();
+        if provider_stats::no_provider_mode() || mac_desktop::root().is_none()
+            || core.control.requested().unwrap_or(true) {
+            return Err("restricted".into());
+        }
+        let _hold = core.updates.begin_agent_operation().map_err(|_| "busy")?;
+        lease.check()?;
+        marker::reconcile(&core.data_root).map_err(str::to_owned)
+    }).await.map_err(|_| "unsettled".to_owned())?
 }
 
 #[tauri::command]
 pub(crate) async fn inspect_local_mcp(window: WebviewWindow, request: Probe) -> Ipc<Receipt> {
     crate::only_main_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || -> Ipc<Receipt> {
-        let _one = PROBE.try_lock().map_err(|_| "busy")?;
+        let host = window.state::<Host>();
+        let lease = host.begin()?;
         let core = window.state::<Core>();
         if blocks_update(&core.data_root) {return Err("unsettled".into())}
         let _hold = core.updates.begin_agent_operation().map_err(|_| "busy")?;
         let check = || -> Check<()> {
+            lease.check()?;
             if provider_stats::no_provider_mode() || mac_desktop::root().is_none()
                 || core.control.requested().unwrap_or(true) {
                 return Err("restricted");
@@ -309,13 +295,15 @@ pub(crate) async fn inspect_local_mcp(window: WebviewWindow, request: Probe) -> 
             plan.args.first().map(String::as_str).unwrap_or("无"), plan.hash
         );
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let token = lease.token();
         window.run_on_main_thread(move || {
+            if token.load(std::sync::atomic::Ordering::Acquire) { return; }
             let _ = tx.send(mac_desktop::dialog("允许启动一次本地 MCP 程序？", &label, Some("核对一次")));
         }).map_err(|_| "busy")?;
-        if !rx.recv_timeout(Duration::from_secs(120)).unwrap_or(false) {return Err("cancelled".into())}
+        lease.confirmation(rx)?;
         check()?;
         if request.resolve(&home)? != plan { return Err("changed".into()) }
-        let found = with_marker(&core.data_root, || transport::discover(&plan, TIMEOUT, check))?;
+        let found = transport::discover(&core.data_root, &plan, TIMEOUT, check)?;
         check()?;
         if request.resolve(&home)? != plan { return Err("changed".into()) }
         Ok(Receipt { project_id: request.project_id, item: request.item, server: plan.name,

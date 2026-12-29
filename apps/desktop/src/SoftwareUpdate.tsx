@@ -33,6 +33,7 @@ export type UpdaterStatus = {
   lastOutcome: LastOutcome | null
   currentVersionRecorded?: boolean | null
   pendingRestart?: boolean
+  mcpInspection?: 'active' | 'unsettled'
   updating: boolean
   warning: string | null
   activeTasks: string[]
@@ -341,7 +342,10 @@ export function SoftwareUpdatePanel({ api, mode = 'diagnostics', macHost = false
         {(macHost || status?.pendingRestart) && outcome && <p role="status">{outcome}</p>}
         {activeTasks.length > 0 && (
           <div className="software-update-banner is-warning" role="status">
-            有 {activeTasks.length} 个后台任务正在进行，完成后再更新。
+            {status?.mcpInspection === 'unsettled'
+              ? '上次本地 MCP 检查的进程状态未确认。请在“本地资源”核对上次退出，再回来检查更新。'
+              : status?.mcpInspection === 'active' ? '本地 MCP 检查尚未结束，请稍后再检查更新。'
+              : <>有 {activeTasks.length} 个后台任务正在进行，完成后再更新。</>}
           </div>
         )}
         {message && <div className="software-update-banner is-error" role="alert">{message}</div>}

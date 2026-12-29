@@ -218,6 +218,7 @@ fn project(result: &Value, target: &Target, protocol: &str) -> Check<Found> {
 }
 
 pub(super) fn discover(
+    root: &Path,
     target: &Target,
     timeout: Duration,
     check: impl Fn() -> Check<()>,
@@ -242,9 +243,27 @@ pub(super) fn discover(
         return Err("changed");
     }
     check()?;
-    let (session, stdin, stdout, stderr) =
-        ObserveOnlySession::spawn_interactive(Path::new("/usr/bin/sandbox-exec"), &argv, &env, cwd)
-            .map_err(|_| "unsafe")?;
+    let mut marker = None;
+    let spawned = ObserveOnlySession::spawn_guarded(
+        Path::new("/usr/bin/sandbox-exec"),
+        &argv,
+        &env,
+        cwd,
+        |pinned| {
+            check()?;
+            marker = Some(super::marker::Marker::arm(root, pinned)?);
+            check()?;
+            Ok(())
+        },
+    );
+    let (session, stdin, stdout, stderr) = spawned.map_err(|_| {
+        if marker.is_some() || super::blocks_update(root) {
+            "unsettled"
+        } else {
+            check().err().unwrap_or("unsafe")
+        }
+    })?;
+    let marker = marker.ok_or("unsettled")?;
     let result = exchange(target, stdin, stdout, Instant::now() + timeout, &check);
     drop(stderr);
     // Closing the pipes and observing the process happens on every outcome,
@@ -257,6 +276,7 @@ pub(super) fn discover(
     {
         return Err("unsettled");
     }
+    marker.finish()?;
     if result.is_ok() && (evidence.forced || evidence.root != "WAIT:0") {
         return Err("transport");
     }

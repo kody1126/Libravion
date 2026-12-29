@@ -762,6 +762,18 @@ pub(crate) fn spawn_session_locked(
     env: &[(String, String)],
     cwd: &Path,
 ) -> Result<(PinnedIdentity, i32, File, File, File)> {
+    spawn_session_before_exec(exe, args, env, cwd, |_| Ok(()))
+}
+
+// Parent-only admission while the child is still blocked on go. Failure
+// closes go without writing G and reaps the child before returning.
+fn spawn_session_before_exec(
+    exe: &Path,
+    args: &[&str],
+    env: &[(String, String)],
+    cwd: &Path,
+    before_exec: impl FnOnce(PinnedIdentity) -> Result<()>,
+) -> Result<(PinnedIdentity, i32, File, File, File)> {
     let exe_c = CString::new(exe.as_os_str().as_bytes())?;
     let cwd_c = CString::new(cwd.as_os_str().as_bytes())?;
     let mut argv_c = Vec::with_capacity(args.len() + 1);
@@ -894,6 +906,7 @@ pub(crate) fn spawn_session_locked(
         if unsafe { getpgid(pid) } != pid {
             return Err("初始进程组归属未确认".into());
         }
+        before_exec(pinned)?;
         let kq = register_proc_kqueue(pid)?;
         Ok((pinned, kq))
     })();
@@ -970,7 +983,18 @@ impl ObserveOnlySession {
         env: &[(String, String)],
         cwd: &Path,
     ) -> Result<(Self, File, File, File)> {
-        let (pinned, kq, stdin, stdout, stderr) = spawn_session_locked(exe, args, env, cwd)?;
+        Self::spawn_guarded(exe, args, env, cwd, |_| Ok(()))
+    }
+
+    pub(crate) fn spawn_guarded(
+        exe: &Path,
+        args: &[&str],
+        env: &[(String, String)],
+        cwd: &Path,
+        before_exec: impl FnOnce(PinnedIdentity) -> Result<()>,
+    ) -> Result<(Self, File, File, File)> {
+        let (pinned, kq, stdin, stdout, stderr) =
+            spawn_session_before_exec(exe, args, env, cwd, before_exec)?;
         let session = Self {
             pinned,
             kq,

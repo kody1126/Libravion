@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Search, Star, EyeOff, Eye, RefreshCw, FileText, Plug } from 'lucide-react'
+import { McpRecovery } from './LocalMcpCheck'
 import { LocalResourcePreview } from './LocalResourcesPreview'
 import { ProjectChoices, useProjectChoices, type Project } from './LocalResourcesProject'
 import {
@@ -97,6 +98,11 @@ export function LocalResources({ macHost, noProviderMode, projects = [], activeP
         : <ResourceCatalog key={String(project?.id) + '.' + revision}
             result={result} projects={eligible} project={project} activeProjectId={activeProjectId} onProject={setTarget}
             preferences={preferences} mark={mark} temporary={temporary} />}
+      {permitted && <details className="local-selected-rows">
+        <summary>本地 MCP 退出核对</summary>
+        <p>如果检查意外中断，可在这里核对上次退出。仅核对进程记录，不会启动或停止程序。</p>
+        <McpRecovery />
+      </details>}
     </section>
   )
 }
