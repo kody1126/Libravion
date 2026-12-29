@@ -1,5 +1,9 @@
 # Personal Stable 01 接续
 
+## #49 下一版个人工作台 · Kody 的 Draft #71
+
+[固定源码、公开缺陷核销、五个 Agent 和九个日用场景](docs/delivery/NEXT-PERSONAL-WORKBENCH.md) 对照 #69 的 530 与 #71 的产品源码 536。最新候选的完整 SHA、树、双平台结果和本机映像摘要以 [#71](https://github.com/waynewayne893/Libravion/pull/71) 和 [#49](https://github.com/waynewayne893/Libravion/issues/49) 的同一固定回执为准。请 AGY Neon 定向复验，Asuka 评估净增量并保留当前版本的签发保护。当前未授权合并、发布、真实账号或正式数据操作。
+
 ## #49 个人工作台 · Kody 的 Draft #65
 
 从 [Preview.14 验收矩阵与恢复说明](docs/delivery/ULTIMATE-WORKBENCH-49.md) 接手。独立输入为 #64 Build 440 `ab6aa0d5`。本线使用 `kody1126:collab/ultimate-workbench-49`，评审目标为 `waynewayne893:integration/personal-mvp-s01-s02`。请从 [#65](https://github.com/waynewayne893/Libravion/pull/65) 和 [#49](https://github.com/waynewayne893/Libravion/issues/49) 回读同一候选的 SHA、CI 与产物摘要。
