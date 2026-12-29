@@ -38,13 +38,15 @@ impl Target<'_> {
     pub(crate) fn armed(&self, session: &str) -> Result<String> {
         hash(("acp/submit/v1", self, session))
     }
-    fn codex(&self, db: &Connection) -> Result<Receipt> {
+    pub(super) fn codex(&self, db: &Connection) -> Result<Receipt> {
         let row=db.query_row(
             "SELECT s.project,t.session,t.prompt,t.effective_state,t.native_id,t.reply,t.runtime_id,s.thread
              FROM codex_turns t JOIN sessions s ON s.id=t.session
              JOIN workflow_attempts a ON a.turn_id=t.id AND t.request_id=a.request
-             WHERE t.request_id=?",
-            [self.request],|row|Ok((row.get::<_,Option<i64>>(0)?,row.get::<_,i64>(1)?,row.get::<_,String>(2)?,
+             WHERE t.request_id=? AND a.flow=? AND a.project=? AND a.node=? AND a.attempt=?
+                AND a.session=? AND a.agent='codex'
+                AND NOT EXISTS(SELECT 1 FROM session_lifecycle WHERE session=t.session AND archived=1)",
+            params![self.request,self.flow,self.project,self.node,self.attempt,self.session],|row|Ok((row.get::<_,Option<i64>>(0)?,row.get::<_,i64>(1)?,row.get::<_,String>(2)?,
                 row.get::<_,String>(3)?,row.get::<_,Option<String>>(4)?,row.get::<_,Option<String>>(5)?,
                 row.get::<_,Option<String>>(6)?,row.get::<_,Option<String>>(7)?))).optional()?;
         let Some((project, session, prompt, state, turn, reply, runtime, thread)) = row else {

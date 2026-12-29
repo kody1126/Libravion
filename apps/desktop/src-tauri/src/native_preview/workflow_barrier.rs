@@ -20,7 +20,7 @@ fn session_key(row: &SessionRecord, runtime: &str) -> crate::Result<String> {
 // Never infer an empty ledger from a missing file. Require the actual book
 // emitted by persist_book, including explicit nulls, and the validated view
 // held by this Host. parse_book normalizes interrupted turns to UNKNOWN.
-fn durable(path: &Path) -> Option<(Book, Book)> {
+pub(super) fn durable(path: &Path) -> Option<(Book, Book)> {
     if !std::fs::symlink_metadata(path).ok()?.is_file() {
         return None;
     }

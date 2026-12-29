@@ -1,5 +1,6 @@
 //! Project-scoped workflows. Only an explicit send through provider_driver
 //! may consume a one-use preview. No timer or restore path sends messages.
+mod dependencies;
 mod dispatch;
 mod editing;
 mod engine;
@@ -146,6 +147,9 @@ fn execute(
                 }
                 f.settle(&tx, host, i, now, false)?;
             } else if f.changes.is_empty() {
+                if matches!(action, Action::Approve | Action::Complete) {
+                    f.verify_inputs(store, i, dependencies::Sources::Inspect(host))?;
+                }
                 if action == Action::Assign {
                     f.assign(&tx, i, agent.ok_or(ledger::STALE)?, &text, &evidence)?;
                 } else if action == Action::Rework {

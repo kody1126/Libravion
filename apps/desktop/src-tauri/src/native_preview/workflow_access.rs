@@ -163,6 +163,16 @@ impl Host {
         }
         stamp(&inner, project, agent, id)
     }
+    pub(crate) fn workflow_source(&self, target: Target<'_>) -> crate::Result<Receipt> {
+        let inner = self.inner.try_lock().map_err(|_| UNAVAILABLE)?;
+        let row = session(&inner, target.project, target.agent, target.session).ok_or(UNAVAILABLE)?;
+        let (_, saved) = super::workflow_barrier::durable(&self.book_path).ok_or(UNAVAILABLE)?;
+        if saved != inner.book || row.lifecycle().archived || row.selection_drift.is_some() {
+            return Err(UNAVAILABLE.into());
+        }
+        receipt(&inner, target)
+    }
+
     pub(crate) fn workflow_receipt(
         &self,
         target: Target<'_>,

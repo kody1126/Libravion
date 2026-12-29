@@ -41,7 +41,7 @@ export type Policy = {
   delegation?: boolean
 }
 export type Definition = { name: string; goal: string; nodes: NodeSpec[]; policy: Policy }
-export type Action = 'complete' | 'approve' | 'reject' | 'retry' | 'rework' | 'assign' | 'correct' | 'dispatch' | 'reconcile' | 'stop'
+export type Action = 'complete' | 'approve' | 'revoke' | 'reject' | 'retry' | 'rework' | 'assign' | 'correct' | 'dispatch' | 'reconcile' | 'stop'
 export type NodeRun = {
   id: string
   state: NodeState

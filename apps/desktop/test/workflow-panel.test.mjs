@@ -393,7 +393,14 @@ test('a waiting approval is distinct from a dependency blocker and may accept a 
       flow = structuredClone(flow)
       flow.state = 'done'
       flow.revision++
-      Object.assign(flow.nodes[1], { state: 'done', allowed: [] })
+      Object.assign(flow.nodes[1], { state: 'done', allowed: ['revoke'] })
+      return flow
+    }
+    if (req.action === 'revoke') {
+      flow = structuredClone(flow)
+      flow.state = 'stopped'
+      flow.revision++
+      Object.assign(flow.nodes[1], { state: 'failed', result: req.text, allowed: [] })
       return flow
     }
   })
@@ -412,6 +419,18 @@ test('a waiting approval is distinct from a dependency blocker and may accept a 
   assert.deepEqual(ui.calls.at(-1).request, { op: 'node', nodeId: 'review', action: 'approve',
     agent: null, text: '', flow: { id: 9, revision: 2 }, evidence: [] })
   assert.match(ui.text(), /已完成 2 \/ 2/)
+  await ui.click(/^2\. 验收交付物/)
+  await ui.click('撤销批准')
+  assert.ok(ui.button('确认撤销并停止派发').props.disabled)
+  await ui.input('撤销原因','需要核对原始记录')
+  await ui.click('保留批准')
+  await ui.click('撤销批准')
+  assert.ok(ui.button('确认撤销并停止派发').props.disabled)
+  await ui.input('撤销原因','已撤回授权')
+  await ui.click('确认撤销并停止派发')
+  assert.deepEqual(ui.calls.at(-1).request, { op: 'node', nodeId: 'review', action: 'revoke',
+    agent: null, text: '已撤回授权', flow: { id: 9, revision: 3 }, evidence: [] })
+  assert.match(ui.text(), /已停止/)
 })
 
 test('a project switch or unrelated host response cannot expose an old workflow', async t => {
@@ -1086,6 +1105,42 @@ test('both peers need explicit review of common inputs for this preview and dest
   assert.equal(sent.length,1)
   assert.equal(sent[0].reviewedInputs,preview.digest)
   assert.equal(sent[0].preview.sessionId,'replacement')
+})
+
+test('downstream sends require a fresh review of the exact upstream result for this preview', async t => {
+  const base = single()
+  const task = { ...base.definition.nodes[0], dependsOn: ['prior'] }
+  const prior = { ...task, id: 'prior', title: '人工核对', kind: 'human', agent: null, dependsOn: [] }
+  const flow = fixture({ ...base.definition, nodes: [task, prior] }, { state: 'active', controls: ['pause','stop'] })
+  flow.nodes[0] = base.nodes[0]
+  Object.assign(flow.nodes[1], { state: 'done', result: 'Checked tables', attempt: 1 })
+  const sent = []
+  let preview = handoff
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return [flow]
+    if (req.op === 'read') return flow
+    if (req.op === 'preview') return preview
+  }, { sessions: [session], onDispatch: async selection => sent.push(selection) })
+  await ui.open()
+  await ui.input(sessionSelect(ui),session.id)
+  await ui.click('预览交接内容')
+  assert.match(ui.text(),/无法安全展示/)
+  preview = { ...handoff, reviewInputs: true }
+  await ui.click('预览交接内容')
+  const review = () => ui.all('input').find(n => n.props.type === 'checkbox' && textOf(n.parent).includes('检查前置结果'))
+  await ui.input(confirmCheck(ui),true)
+  assert.ok(ui.button('确认发送一轮').props.disabled)
+  await ui.input(review(),true)
+  await ui.click('取消交接')
+  preview = { ...preview, digest: 'd'.repeat(64) }
+  await ui.click('预览交接内容')
+  assert.equal(review().props.checked,false)
+  assert.equal(confirmCheck(ui).props.checked,false)
+  await ui.input(review(),true)
+  await ui.input(confirmCheck(ui),true)
+  await ui.click('确认发送一轮')
+  assert.equal(sent.length,1)
+  assert.equal(sent[0].reviewedInputs,preview.digest)
 })
 
 function commonInputGraph() {

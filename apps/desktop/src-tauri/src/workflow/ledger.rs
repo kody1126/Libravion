@@ -114,7 +114,7 @@ impl Flow {
         {
             return Err(INVALID.into());
         }
-        Ok(Self {
+        let flow = Self {
             project,
             id,
             revision,
@@ -122,7 +122,9 @@ impl Flow {
             state,
             data,
             changes: vec![],
-        })
+        };
+        flow.verify_history(db)?;
+        Ok(flow)
     }
     pub(super) fn current(db: &Connection, project: i64, key: Ref, now: i64) -> Result<Self> {
         let flow = Self::load(db, project, key.id)?;
