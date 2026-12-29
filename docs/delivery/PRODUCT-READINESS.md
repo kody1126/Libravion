@@ -13,6 +13,14 @@
 | 工作流、工程、工具、终端 | [ ] 实际交付 | 原门禁保留，未执行真实写入、付费调用或外部工具 |
 | 回归 | [√] 本地定向 | macOS 前端 671 项、桌面配置 3 项、原生驱动与个人 ACP 11 项通过。完整回归与跨平台 CI 见候选 PR |
 
+### 真实双 Provider 工作流原生验证（2026-12-28，脱敏摘要）
+
+证据分类：**真实 Provider 调用 + 合成测试输入 + 原生集成测试**（`workflow::tests::personal_subscription_relay`，`#[cfg(test)]` + `#[ignore]` + 精确 stdin 确认；Release 不包含此入口）。
+
+- 环境：macOS ARM64，隔离临时项目目录，应用专属 Codex 登录独占核验通过，本机 Antigravity `1.6.4` CLI 摘要与 Google 签名复核通过。
+- 调用链与实测结果：Codex（`gpt-6.3-astra`，发现 9 个模型，`subscriptionConfirmed=true`）经 `workflow::preview` → `Admission` → `send_admitted` 对合成输入 `sum([17,24])` 返回 `41`（`text.delta count=1`）；经直接依赖传递至 Antigravity（`gemini-4-neon`）独立复核并返回 `PASS`（`deltas=1 committed=true turns=2 approval="waiting"`）；断开、重连、`Resume` 与关闭重开隔离 SQLite 后结果与待人工审批状态保留（`76.56s`，`1 passed; 0 failed`）。
+- 未覆盖范围：正式发行候选通过完整 GUI 工作流操作、真实工程代码修改、真实命令执行、真实终端准入、完整应用退出/重启后的工作流恢复、真实更新安装/自动重启/回滚、Human 最终审批与独立审计。
+
 ## #55 历史接续记录
 
 工程集成 **HOLD**，日常使用 **BLOCKED**。以 [#55](https://github.com/waynewayne893/Libravion/pull/55) 固定提交和 [#49](https://github.com/waynewayne893/Libravion/issues/49) 复核为准。此页是接续表，随可审查增量维护。各行只陈述已测范围。主机运行窗口、合成协议、真实登录与真实工程验收分别记录。

@@ -826,3 +826,25 @@ mod tests {
         fs::remove_dir_all(parent).unwrap();
     }
 }
+
+#[cfg(test)]
+pub(crate) fn exclusive_test_login() -> Result<PathBuf> {
+    let parent = env::home_dir()
+        .ok_or("Missing home")?
+        .join("Library/Application Support");
+    let root = parent.join(PROFILE);
+    if !root.join(PREFERENCE).is_file()
+        || !root
+            .join("providers/codex/personal-b1-chat/codex-home")
+            .is_dir()
+    {
+        return Err("Requires an existing authorized installation".into());
+    }
+    let profile = Profile::attach(&parent)?;
+    if !profile.approved() || !permits_chat() {
+        return Err("B1 not authorized".into());
+    }
+    profile.active.store(true, Ordering::Release);
+    SESSION.set(profile).map_err(|_| "Already in use")?;
+    Ok(root.join("workspace-v1/runtime"))
+}

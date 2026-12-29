@@ -1463,3 +1463,24 @@ mod tests {
         assert!(!marker_exists(&preview_root, PreviewAgent::CursorAgent));
     }
 }
+
+#[cfg(test)]
+pub(crate) fn relay_test_host(root: &Path) -> Result<super::Host> {
+    let agent = PreviewAgent::Antigravity;
+    let (pinned_fingerprint, _) = verify_runtime(agent)?;
+    let mut ledger = OptInLedger {
+        schema: 1,
+        ..Default::default()
+    };
+    ledger.agents.insert(
+        agent.key().into(),
+        OptInEntry {
+            enabled: true,
+            mode: "personal".into(),
+            pinned_fingerprint,
+            authorized_at: now_secs(),
+        },
+    );
+    write_opt_in(root, &ledger)?;
+    Ok(super::Host::new(root.join("native-preview")).with_mac_opt_in_root(root.to_owned()))
+}

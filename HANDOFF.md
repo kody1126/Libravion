@@ -31,4 +31,4 @@
 
 ## Mac 个人运行时与签名更新
 
-　　从 Build 418 接续的独立任务见[实机范围与恢复说明](docs/delivery/MAC-PERSONAL-RUNTIME.md)。Codex 已通过实际短消息验证。其他客户端只按各自的核验范围展示。构建、跨版本安装和人工验收以 #49 最新回执为准。
+　　从 Build 418 接续的独立任务见[实机范围与恢复说明](docs/delivery/MAC-PERSONAL-RUNTIME.md)。Build 429 已完成本机双 Provider 原生工作流接续验证（Codex `gpt-6.3-astra` → Antigravity `gemini-4-neon`，脱敏结果见[最新矩阵](docs/delivery/PRODUCT-READINESS.md)），尚未完成完整 GUI 工作流、真实工程写入与正式发行候选验收。构建、跨版本安装和人工验收以 #49 最新回执为准。
