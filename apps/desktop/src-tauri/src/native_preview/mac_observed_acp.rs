@@ -20,6 +20,16 @@ pub(super) struct StopEvidence {
 }
 #[allow(dead_code)]
 impl StopEvidence {
+    /// Personal ACP is a trusted, non-adversarial process-group policy.
+    /// Only confirmed group quiescence with no observed residual permits its
+    /// local marker release; detached descendants remain unknowable. Never
+    /// promote this to Windows Job or Tier1A complete-tree evidence.
+    pub(super) fn may_release_personal_marker(self) -> bool {
+        self.root_exit_confirmed
+            && self.group_empty == Some(true)
+            && self.verdict == HonestStopVerdict::PgrpConfirmedResidualsUnknown
+    }
+
     /// The existing Preview Job / updater / reconnect contract needs stronger
     /// proof than Darwin ObserveOnly offers, even on the clean path.
     pub(super) fn may_release_legacy_job(self) -> bool {
@@ -144,6 +154,7 @@ mod tests {
         assert_eq!(evidence.group_empty, Some(true));
         assert_eq!(evidence.verdict, HonestStopVerdict::PgrpConfirmedResidualsUnknown);
         assert!(!evidence.may_release_legacy_job());
+        assert!(evidence.may_release_personal_marker());
         assert_eq!(pipe.close(), Some(evidence));
         assert_eq!(pipe.stream_id(), id);
         let mut submitted = false;
@@ -168,6 +179,8 @@ mod tests {
         assert_eq!(evidence.verdict, HonestStopVerdict::KnownResidualDetected);
         assert!(!evidence.may_release_legacy_job());
         assert_eq!(pipe.close(), Some(evidence));
+        let transport = super::super::PreviewTransport::MacPersonal { inner: Box::new(pipe), filtered: true };
+        assert_eq!(transport.mac_personal_exit_confirmed(), Some(false), "root exited but live group must retain personal marker");
         // The fixture's finite child terminates naturally. No PID lookup or
         // signal after the owner is reaped.
         std::thread::sleep(Duration::from_millis(2100));
@@ -184,6 +197,9 @@ mod tests {
                 for root_exit_confirmed in [true, false] {
                     let evidence = StopEvidence { root_exit_confirmed, group_empty, verdict };
                     assert!(!evidence.may_release_legacy_job());
+                    assert_eq!(evidence.may_release_personal_marker(),
+                        root_exit_confirmed && group_empty == Some(true)
+                        && verdict == HonestStopVerdict::PgrpConfirmedResidualsUnknown);
                 }
             }
         }

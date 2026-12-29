@@ -639,7 +639,7 @@ impl MacPersonalAcpHost {
                 let _ = conn.client.close_session(&sid, Duration::from_secs(3));
             }
             let evidence = conn.client.transport_mut().close();
-            if evidence.is_some_and(|ev| ev.root_exit_confirmed) {
+            if evidence.is_some_and(|ev| ev.may_release_personal_marker()) {
                 let _ = release_marker(acp_root, agent, &conn.marker);
             }
         }
@@ -658,7 +658,7 @@ impl MacPersonalAcpHost {
                 }
                 let evidence = conn.client.transport_mut().close();
                 if let Some(agent) = PreviewAgent::from_key(&key) {
-                    if evidence.is_some_and(|ev| ev.root_exit_confirmed) {
+                    if evidence.is_some_and(|ev| ev.may_release_personal_marker()) {
                         let _ = release_marker(acp_root, agent, &conn.marker);
                     }
                 }
@@ -851,7 +851,7 @@ pub(crate) async fn mac_personal_acp_request(
                     Ok(h) => h,
                     Err(e) => {
                         let ev = client.transport_mut().close();
-                        if ev.is_some_and(|x| x.root_exit_confirmed) {
+                        if ev.is_some_and(|x| x.may_release_personal_marker()) {
                             let _ = release_marker(&acp_root, agent, &marker);
                         }
                         return Err(format!("ACP 握手失败：{e}"));
@@ -884,12 +884,13 @@ pub(crate) async fn mac_personal_acp_request(
                         let _ = conn.client.close_session(&sid, Duration::from_secs(3));
                     }
                     let ev = conn.client.transport_mut().close();
-                    if ev.is_some_and(|x| x.root_exit_confirmed) {
-                        let _ = release_marker(&acp_root, agent, &conn.marker);
-                    } else {
-                        return Err("根进程退出未确认，已保留锁定防止重连或更新。".into());
+                    if !ev.is_some_and(|x| x.may_release_personal_marker())
+                        || !release_marker(&acp_root, agent, &conn.marker)
+                    {
+                        return Err("进程组退出未确认或存在残留，已保留锁定防止重连或更新。".into());
                     }
                 }
+                drop(conns);
                 Ok(host.status(&core.data_root, &acp_root))
             }
             PersonalAction::New { agent } => {
@@ -1023,13 +1024,15 @@ pub(crate) async fn mac_personal_acp_request(
                 let conn = conns
                     .get_mut(agent.key())
                     .ok_or("请先连接该本机 Agent")?;
-                if let Some(sid) = conn.session_id.take() {
+                if let Some(sid) = conn.session_id.as_ref() {
                     if conn.supports_close {
                         conn.client
-                            .close_session(&sid, HANDSHAKE_TIMEOUT)
+                            .close_session(sid, HANDSHAKE_TIMEOUT)
                             .map_err(|e| format!("关闭会话失败：{e}"))?;
                     }
+                    conn.session_id = None;
                 }
+                drop(conns);
                 Ok(host.status(&core.data_root, &acp_root))
             }
             PersonalAction::Cancel { .. } => unreachable!(),

@@ -1182,7 +1182,7 @@ impl PreviewTransport {
     fn mac_personal_exit_confirmed(&self) -> Option<bool> {
         match self {
             Self::MacPersonal { inner, .. } => {
-                Some(inner.close_evidence().is_some_and(|ev| ev.root_exit_confirmed))
+                Some(inner.close_evidence().is_some_and(|ev| ev.may_release_personal_marker()))
             }
             _ => None,
         }
