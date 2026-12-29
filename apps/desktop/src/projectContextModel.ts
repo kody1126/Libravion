@@ -37,8 +37,14 @@ export type ProjectRecords = {
 }
 export type SessionResource = { item: ProjectResource; portion: 'description' | 'markdown' | 'declaration' }
 export type ContextRoute = { runtimeId: string; catalogEpoch: number | null; effort: string | null }
+export type HandoffMode = 'continue' | 'review' | 'independent'
+export type HandoffBrief = Partial<Record<
+  'goal' | 'constraints' | 'completed' | 'pending' | 'decisions' | 'references' | 'evidence', string
+>>
 export type Destination = {
   agentId: AgentId; modelId: string; text: string; route: ContextRoute; resources?: SessionResource[]
+  purpose?: Exclude<HandoffMode, 'continue'>
+  brief?: HandoffBrief
 }
 export type ProjectScope = Pick<Destination, 'modelId' | 'text'> & {
   agentId: AgentId | null; projectId: number | null; scope: string; route: ContextRoute | null

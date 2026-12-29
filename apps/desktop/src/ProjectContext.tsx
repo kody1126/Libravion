@@ -95,7 +95,9 @@ export function useProjectContext(target: ProjectScope, onNewInProject?: () => v
           title={stale ? '交接已过期或内容有变动，请重新预览或移除' : '管理项目记录，选择要交接的内容'}
           onClick={() => setOpenedOn({ ...target })}>
           <BookOpenText size={15} aria-hidden="true" />
-          {stale ? '重新预览交接' : visible?.destination.resources?.length
+          {stale ? '重新预览交接' : visible?.destination.purpose === 'independent' ? '已确认独立分析'
+            : visible?.destination.purpose === 'review' ? '已确认审阅材料'
+            : visible?.destination.brief ? '已附交接说明' : visible?.destination.resources?.length
             ? '已附 ' + (visible.items.length + visible.destination.resources.length) + ' 项'
             : visible ? '已附 ' + visible.items.length + ' 条记录' : '项目上下文'}
         </button>

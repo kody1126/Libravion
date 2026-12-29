@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, History, Plus, Quote, X } from 'lucide-react'
+import { HandoffGuide, prepareBrief } from './HandoffGuide'
 import { AGENT_DISPLAY_NAMES } from './agentCapability'
 import {
   categories, contextRequest, discardApproval, reference,
-  type Category, type ContextPreview, type ContextRef, type Destination, type Entry,
+  type Category, type ContextPreview, type ContextRef, type Destination, type Entry, type HandoffBrief, type HandoffMode,
   type ContextFolder, type ProjectHandoff, type ProjectRecords, type SessionResource, type Source, type Sources, type TransferPreview,
 } from './projectContextModel'
 import {
@@ -85,7 +86,18 @@ export function ProjectContextDialog({ projectId, destination: base, attached, o
   const [selected, setSelected] = useState<ContextRef[]>([])
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [resources, setResources] = useState<SessionResource[]>([])
-  const destination = base && resources.length ? { ...base, resources } : base
+  const [mode, setMode] = useState<HandoffMode>('continue')
+  const [brief, setBrief] = useState<HandoffBrief>({})
+  const independent = mode === 'independent'
+  const notes = prepareBrief(independent ? {} : brief)
+  // Build a fresh allowlist for this preview. In independent mode neither
+  // hidden selections nor previous notes can enter any of the three requests.
+  const destination: Destination | null = base && {
+    agentId: base.agentId, modelId: base.modelId, text: base.text, route: base.route,
+    ...(mode !== 'continue' ? { purpose: mode } : {}),
+    ...(!independent && resources.length ? { resources } : {}),
+    ...(notes.count ? { brief: notes.brief } : {}),
+  }
   const [category, setCategory] = useState<Category>('goal')
   const [body, setBody] = useState('')
   const [choice, setChoice] = useState('')
@@ -207,7 +219,8 @@ export function ProjectContextDialog({ projectId, destination: base, attached, o
   }
 
   function preview(type: 'summary' | 'preview') {
-    const items = selected
+    if (composing.current || (type === 'preview' && !canPreview)) return
+    const items = independent ? [] : selected
     const show = (data: ContextPreview) => setPage({ type, data, items })
     if (type === 'summary') void run(() => contextRequest(projectId, 'summary', { items }), show)
     else if (destination) void run(() => contextRequest(projectId, 'preview', { items, destination }), show)
@@ -250,6 +263,8 @@ export function ProjectContextDialog({ projectId, destination: base, attached, o
   const active = records?.entries.filter(row => !row.deleted) ?? []
   const removed = records?.entries.filter(row => row.deleted) ?? []
   const canAttach = !!destination?.modelId && !!destination.text && destination.agentId !== 'grok-build'
+  const canPreview = canAttach && !!records && !notes.oversized &&
+    (independent || !!(selected.length || resources.length || notes.count))
   const recipient = destination
     ? [AGENT_DISPLAY_NAMES[destination.agentId], destination.modelId, destination.route.effort].filter(Boolean).join(' · ')
     : ''
@@ -257,8 +272,8 @@ export function ProjectContextDialog({ projectId, destination: base, attached, o
   let content: ReactNode
   let actions: ReactNode
   switch (page.type) {
-    case 'list':
-      content = (
+    case 'list': {
+      const materials = independent ? <pre className="pc-preview">{base?.text}</pre> : (
         <>
           <div className="pc-actions">
             <button tabIndex={0} type="button" disabled={busy || !records} onClick={() => edit(null)}><Plus size={15} />添加记录</button>
@@ -322,26 +337,38 @@ export function ProjectContextDialog({ projectId, destination: base, attached, o
           )}
         </>
       )
+      content = (
+        <>
+          {base && !onNewInProject && base.agentId !== 'grok-build' &&
+            <HandoffGuide mode={mode} brief={brief} count={notes.count} busy={busy || !records}
+              onMode={value => { if (currentView && !running.current) { setMode(value); setError('') } }}
+              onEdit={value => { if (currentView && !running.current) { setBrief(value); setError('') } }} />}
+          {materials}
+        </>
+      )
       actions = (
         <>
-          <small>{resources.length ? '已选 ' + selected.length + ' 条记录、' + resources.length + ' 项资源'
-            : selected.length ? '已选 ' + selected.length + ' 条' : '默认不附加任何记录'}
+          <small>{independent ? '只附本次问题' : resources.length ? '已选 ' + selected.length + ' 条记录、' + resources.length + ' 项资源'
+            : selected.length ? '已选 ' + selected.length + ' 条' : notes.count ? '仅使用本次说明' : '默认不附加任何记录'}
+            {notes.count > 0 && ' · 说明 ' + notes.count + ' 项'}
+            {notes.oversized && ' · 每项最多 8192 字节，整条消息最多 32768 字节。请精简后再预览。'}
             {onNewInProject ? ' · 在项目中新建会话后，可重新选择记录并预览交接。' :
               !canAttach && ' · 选择可用模型并写好消息后可预览交接。'}
-            {hasSummary && ' · 生成摘要时请只选原始记录。'}
+            {!independent && hasSummary && ' · 生成摘要时请只选原始记录。'}
           </small>
           <div className="pc-actions">
-            <button tabIndex={0} type="button" disabled={busy || !selected.length || hasSummary}
-              onClick={() => preview('summary')}>生成交接摘要</button>
+            {!independent && <button tabIndex={0} type="button" disabled={busy || !selected.length || hasSummary}
+              onClick={() => preview('summary')}>生成交接摘要</button>}
             {onNewInProject
               ? <button tabIndex={0} type="button" className="primary" disabled={busy}
                   onClick={() => { if (currentView && !running.current) { onClose(); onNewInProject() } }}>在项目中继续</button>
-              : <button tabIndex={0} type="button" className="primary" disabled={busy || (!selected.length && !resources.length) || !canAttach}
+              : <button tabIndex={0} type="button" className="primary" disabled={busy || !canPreview}
                   onClick={() => preview('preview')}>预览交接</button>}
           </div>
         </>
       )
       break
+    }
     case 'transfer':
       content = <FileReview folder={page.folder} preview={page.preview} choice={transferChoice}
         onChoice={setTransferChoice} busy={busy} />
@@ -474,7 +501,7 @@ export function ProjectContextDialog({ projectId, destination: base, attached, o
       const review = page.type === 'preview' ? page : null
       content = <>
         <p>接收方为 <strong>{recipient}</strong>。以下是首条消息的完整内容。确认后请在 10 分钟内手动发送。</p>
-        {!!(review ? resources.length : attached?.destination.resources?.length) &&
+        {!!(review ? destination?.resources?.length : attached?.destination.resources?.length) &&
           <p>所选资源将以引用文本发送并保留在会话中。请逐行核对，不要发送私人信息或未经许可的内容。</p>}
         <pre className="pc-preview">{review?.data.preview ?? attached?.preview}</pre>
       </>

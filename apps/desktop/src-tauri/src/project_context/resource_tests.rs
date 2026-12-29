@@ -126,6 +126,33 @@ fn only_explicit_public_metadata_or_quoted_body_reaches_a_fresh_session_on_each_
 }
 
 #[test]
+fn independent_analysis_rejects_valid_project_resources_before_read_on_both_hosts() -> Result<()> {
+    for agent in ["codex", "deepseek-harness"] {
+        let (mut f, skill, mcp) = resource_fixture("PRIVATE_SELECTED_SKILL")?;
+        let mut target = destination(agent, json!([
+            {"item":skill,"portion":"markdown"}, {"item":mcp,"portion":"declaration"}
+        ]));
+        target["purpose"] = json!("review");
+        let checked = packet(&mut f, &target, &json!([]))?;
+        assert!(checked["preview"].as_str().unwrap().contains("PRIVATE_SELECTED_SKILL"));
+        target["purpose"] = json!("independent");
+        let mixed: Destination = serde_json::from_value(target.clone())?;
+        assert!(mixed.check_material(&[]).is_err());
+        let error = packet(&mut f, &target, &json!([])).unwrap_err().to_string();
+        assert!(error.contains("独立重新分析") && !error.contains("PRIVATE_SELECTED_SKILL"));
+        target["resources"] = json!([]);
+        let approved = packet(&mut f, &target, &json!([]))?;
+        let (id, message) = resolved(&mut f, agent, approved)?;
+        assert!(message.contains("独立重新分析"));
+        assert!(!message.contains("PRIVATE_SELECTED_SKILL") && !message.contains("read_notes"));
+        dispatch(&mut f, agent, &id, &message)?;
+        assert!(dispatch(&mut f, agent, &id, &message).is_err());
+        f.close()?;
+    }
+    Ok(())
+}
+
+#[test]
 fn skill_access_uses_the_native_directory_and_the_exact_recipient() -> Result<()> {
     for (directory, owner) in [
         (".agents/skills", Some("all")),

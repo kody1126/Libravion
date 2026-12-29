@@ -204,6 +204,108 @@ test('one-shot handoff resolves exact bytes once for a verified new chat, withou
   }])
 })
 
+test('an editable, one-shot handoff brief keeps the original project and repeats the reviewed bytes exactly', async t => {
+  const calls = host(t, request => {
+    if (request.op === 'preview') return { ticket: 'brief-ticket', preview: '审阅已有成果\n' + request.destination.brief.goal }
+    if (request.op === 'redeem') return { message: request.preview }
+  })
+  const h = await mount(t)
+  await click(h.root, '项目上下文')
+  await change(h.root, '交接方式', 'review')
+  assert.equal(button(h.root, '预览交接').props.disabled, true)
+  await change(h.root, '目标与背景', ' 原目标 ')
+  await change(h.root, '关键约束', '没有许可不得执行命令。')
+  await change(h.root, 'GitHub 引用与核验依据', '  Issue #21 · PR #22  ')
+  await checkFirst(h.root)
+  await click(h.root, '预览交接')
+  assert.match(textOf(h.root), /原目标/)
+  await act(async () => { label(h.root, '返回项目记录').props.onClick() })
+  assert.equal(label(h.root, '目标与背景').props.value, ' 原目标 ')
+  await change(h.root, '目标与背景', ' 新目标 ')
+  await click(h.root, '预览交接')
+  assert.doesNotMatch(textOf(h.root), /原目标/)
+  await click(h.root, '确认附加到本次消息')
+  assert.match(textOf(h.root), /已确认审阅材料/)
+  assert.equal(calls.some(c => ['redeem', 'save', 'readSource'].includes(c.op)), false)
+  let handoff
+  await act(async () => { handoff = h.state.take() })
+  assert.equal(await resolveProjectHandoff(handoff, { ...scope, sessionId: 'new-chat' }), '审阅已有成果\n新目标')
+  for (const call of calls.filter(c => c.op === 'confirm' || c.op === 'redeem')) {
+    assert.deepEqual(call.items, [ref])
+    assert.deepEqual(call.destination, { agentId: 'codex', modelId: 'alpha', text: scope.text, route,
+      purpose: 'review', brief: { goal: '新目标', constraints: '没有许可不得执行命令。', evidence: 'Issue #21 · PR #22' } })
+  }
+})
+
+test('independent analysis excludes previously selected answers and notes through preview, confirmation and redemption', async t => {
+  const calls = host(t, request => {
+    if (request.op === 'preview') return { ticket: 'independent-ticket', preview: '本次问题\n' + request.destination.text }
+    if (request.op === 'redeem') return { message: request.preview }
+  })
+  const h = await mount(t)
+  await click(h.root, '项目上下文')
+  await checkFirst(h.root)
+  await change(h.root, '已完成事项', 'PREVIOUS_ANSWER')
+  await change(h.root, '交接方式', 'independent')
+  assert.doesNotMatch(textOf(h.root), /PREVIOUS_ANSWER|已核对工作区|不传递的记录|生成交接摘要/)
+  assert.equal(h.root.findAllByType('textarea').length, 0)
+  await change(h.root, '交接方式', 'continue')
+  assert.equal(label(h.root, '已完成事项').props.value, 'PREVIOUS_ANSWER')
+  await change(h.root, '交接方式', 'independent')
+  await click(h.root, '预览交接')
+  await click(h.root, '确认附加到本次消息')
+  assert.match(textOf(h.root), /已确认独立分析/)
+  let approved
+  await act(async () => { approved = h.state.take() })
+  await resolveProjectHandoff(approved, { ...scope, sessionId: 'new-chat' })
+  assert.deepEqual(calls.map(c => c.op), ['list', 'preview', 'confirm', 'discard', 'redeem'])
+  for (const call of calls.filter(c => c.destination)) {
+    assert.deepEqual(call.items, [])
+    assert.deepEqual(call.destination, { agentId: 'codex', modelId: 'alpha', text: scope.text, route,
+      purpose: 'independent' })
+  }
+  assert.doesNotMatch(JSON.stringify(calls), /PREVIOUS_ANSWER|已核对工作区/)
+})
+
+test('independent analysis cannot silently inherit a previously selected project Skill', async t => {
+  const { events, calls } = resourceContext(t)
+  const h = await mount(t)
+  await click(h.root, '项目上下文')
+  await click(h.root, '选择项目 Skill 或 MCP')
+  await act(async () => label(h.root, '查看公开信息 共享目录 · docs').props.onClick())
+  await change(h.root, '附加 共享目录 · docs', 'markdown')
+  const visits = calls.length
+  await change(h.root, '交接方式', 'independent')
+  await click(h.root, '预览交接')
+  assert.doesNotMatch(textOf(h.root), /所选资源|共享目录/)
+  await click(h.root, '确认附加到本次消息')
+  for (const step of events.filter(c => c.destination)) {
+    assert.equal(step.destination.purpose, 'independent')
+    assert.equal('resources' in step.destination, false)
+  }
+  assert.equal(calls.length, visits)
+  await h.update({ ...scope, route: { ...route, catalogEpoch: route.catalogEpoch + 1 } })
+  assert.equal(h.state.take(), null)
+  assert.ok(events.some(e => e.op === 'discard' && e.ticket === 'approved'))
+})
+
+test('the handoff guide measures full UTF-8 bytes and discards unsaved notes on a project change', async t => {
+  const calls = host(t)
+  const h = await mount(t)
+  await click(h.root, '项目上下文')
+  const value = '🔎'.repeat(2048)
+  await change(h.root, '目标与背景', value)
+  assert.equal(button(h.root, '预览交接').props.disabled, false)
+  await change(h.root, '目标与背景', value + 'A')
+  assert.equal(button(h.root, '预览交接').props.disabled, true)
+  assert.match(textOf(h.root), /8192 字节/)
+  await h.update({ ...scope, projectId: 8 })
+  await click(h.root, '项目上下文')
+  assert.equal(label(h.root, '目标与背景').props.value, '')
+  assert.equal(button(h.root, '预览交接').props.disabled, true)
+  assert.deepEqual(calls.map(c => c.op), ['list', 'list'])
+})
+
 test('changing text, model, agent, project or leaving the composer cannot transfer an old approval', async t => {
   const calls = host(t)
   const h = await mount(t)
