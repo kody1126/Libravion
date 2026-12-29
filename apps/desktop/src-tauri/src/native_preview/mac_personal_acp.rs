@@ -30,6 +30,17 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
+// Admission at the prompt boundary; connection and session metadata alone do not establish billing.
+pub(super) fn prompt_billing_guard(agent: PreviewAgent) -> std::result::Result<(), String> {
+    match agent {
+        // Existing personal-mode consent and realtime quota proof still apply.
+        PreviewAgent::Antigravity => Ok(()),
+        PreviewAgent::Dsh => Err("DeepSeek Harness：未核实订阅计费，按量付费未获授权；消息未发送。".into()),
+        PreviewAgent::MiniMaxCode => Err("MiniMax Code：隔离配置不代表订阅计费已核实；消息未发送。".into()),
+        PreviewAgent::CursorAgent => Err("Grok Build（cursor-agent）：未核实订阅计费，按量付费未获授权；消息未发送。".into()),
+    }
+}
+
 const OPT_IN_FILE: &str = ".mac-personal-acp-opt-in.json";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -623,6 +634,7 @@ impl MacPersonalAcpHost {
                     "supportsResume": conn.map(|c| c.supports_resume),
                     "supportsClose": conn.map(|c| c.supports_close),
                     "exitUnconfirmed": unconfirmed,
+                    "sendBlockedReason": prompt_billing_guard(agent).err(),
                 }),
             );
         }
@@ -934,6 +946,8 @@ pub(crate) async fn mac_personal_acp_request(
                 text,
                 resources,
             } => {
+                // Reject before resource access, turn registration or native submission.
+                prompt_billing_guard(agent)?;
                 if text.trim().is_empty() || text.len() > 64 * 1024 {
                     return Err("消息内容为空或超过上限".into());
                 }
@@ -1045,6 +1059,15 @@ pub(crate) async fn mac_personal_acp_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn personal_prompt_billing_blocks_unverified_providers_before_send() {
+        for agent in [PreviewAgent::Dsh, PreviewAgent::MiniMaxCode, PreviewAgent::CursorAgent] {
+            let err = prompt_billing_guard(agent).expect_err("unverified billing must prevent submission");
+            assert!(err.contains("计费") && err.contains("未发送"));
+        }
+        assert!(prompt_billing_guard(PreviewAgent::Antigravity).is_ok());
+    }
 
     #[test]
     fn agy_quota_guard_blocks_exhausted_disabled_and_unknown_groups() {

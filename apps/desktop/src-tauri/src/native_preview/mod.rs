@@ -3669,6 +3669,9 @@ impl Host {
     ) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         if let Some(conn) = inner.connections.get(agent.key()) {
+            if matches!(conn.job, OwnedProcess::MacObserved { .. }) {
+                mac_personal_acp::prompt_billing_guard(agent)?;
+            }
             self.check_mac_consent(agent, conn)?;
             if agent == PreviewAgent::Antigravity && matches!(conn.job, OwnedProcess::MacObserved { .. })
                 && !self.personal_quota_allowed(conn) {
@@ -3723,11 +3726,8 @@ impl Host {
             return Err("模型或思考强度已变化，消息未发出。请核对后再发送。".into());
         }
         if agent == PreviewAgent::MiniMaxCode {
-            let live_billing = if self.is_mac_personal(agent) {
-                "isolated".to_string()
-            } else {
-                self.verify_minimax_billing_source()?
-            };
+            // Mac personal runtime is rejected above until its native subscription proof exists.
+            let live_billing = self.verify_minimax_billing_source()?;
             let sid = inner.book.sessions[index]
                 .native_session_id
                 .clone()
@@ -3762,11 +3762,7 @@ impl Host {
             if proof.verified_at.elapsed() > ttl {
                 return Err("MiniMax Code 当前会话的权限与模型证据已过期，已阻止发送且保留草稿".into());
             }
-            let allowed_billing = if self.is_mac_personal(agent) {
-                "isolated"
-            } else {
-                "subscription"
-            };
+            let allowed_billing = "subscription";
             if proof.billing_source != allowed_billing || live_billing != allowed_billing {
                 return Err("MiniMax Code 计费来源与订阅套餐不一致，已阻止发送且不会切到按量付费 API".into());
             }
@@ -4163,7 +4159,7 @@ impl Host {
                         "kind": agent.key(),
                         "available": available,
                         "detail": if available {
-                            "已授权启用本机 DeepSeek Harness ACP（默认隔离临时 DSH_HOME，工具权限默认拒绝）。"
+                            "已授权连接本机 DeepSeek Harness ACP（默认隔离临时 DSH_HOME）；订阅计费尚未核验，暂不可发送。"
                         } else {
                             err_reason.as_deref().unwrap_or(MAC_PREVIEW_CLOSED)
                         },
@@ -4173,7 +4169,7 @@ impl Host {
                         "available": available,
                         "permissionPosture": "default-enforced",
                         "detail": if available {
-                            "已授权启用 MiniMax Code 0.9.2 隔离 ACP（--profile libravion-iso，不动 ~/.minimax）。"
+                            "已授权连接 MiniMax Code 0.9.2 隔离 ACP（不动 ~/.minimax）；订阅计费尚未核验，暂不可发送。"
                         } else {
                             err_reason.as_deref().unwrap_or(MAC_PREVIEW_CLOSED)
                         },
@@ -4183,7 +4179,7 @@ impl Host {
                         "available": available,
                         "verifiedProduct": available.then_some("cursor-agent"),
                         "detail": if available {
-                            "已授权启用 Cursor Agent 本机 ACP（须先完成官方 cursor-agent login；ACP v1 仅支持新建/list/loadSession）。"
+                            "已授权启用 Cursor Agent 本机 ACP（须先完成官方 cursor-agent login；ACP v1 仅支持新建/list/loadSession；订阅计费尚未核验，暂不可发送）。"
                         } else {
                             err_reason.as_deref().unwrap_or(MAC_PREVIEW_CLOSED)
                         },
@@ -4309,7 +4305,15 @@ impl Host {
         let conn = inner.connections.get(key);
         let exiting = self.exit_unconfirmed(inner, key);
         let blocked = exiting || conn.is_some_and(|c| c.blocked);
+        #[cfg(target_os = "macos")]
+        let send_blocked_reason = if self.is_mac_personal(agent)
+            || conn.is_some_and(|c| matches!(c.job, OwnedProcess::MacObserved { .. })) {
+            mac_personal_acp::prompt_billing_guard(agent).err()
+        } else { None };
+        #[cfg(not(target_os = "macos"))]
+        let send_blocked_reason: Option<String> = None;
         let next = match conn {
+            Some(_) if send_blocked_reason.is_some() => None,
             #[cfg(target_os = "macos")]
             Some(c) if matches!(c.client.transport(), PreviewTransport::MacAntigravity(t)
                 if !t.ready() || c.auth_state != PreviewAuthState::Verified) => None,
@@ -4346,7 +4350,8 @@ impl Host {
             "label": agent.label(),
             "connected": conn.is_some(),
             "blocked": blocked,
-            "reason": if exiting { Some(EXIT_UNKNOWN.into()) } else { conn.and_then(|c| c.block_reason.clone()) },
+            "reason": if exiting { Some(EXIT_UNKNOWN.into()) } else { conn.and_then(|c| c.block_reason.clone()).or_else(|| send_blocked_reason.clone()) },
+            "sendBlockedReason": send_blocked_reason,
             "runtime": conn.map(|c| c.runtime_id.clone()),
             "transport": conn.map(|c| c.client.transport().stream_id().to_owned()),
             "hello": conn.map(|c| c.hello.clone()),
