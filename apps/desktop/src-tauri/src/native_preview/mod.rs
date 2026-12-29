@@ -1757,6 +1757,15 @@ impl Host {
     }
 
     #[cfg(target_os = "macos")]
+    pub(crate) fn has_verified_mac_personal_opt_in(&self, agent: PreviewAgent) -> bool {
+        let Some(opt) = self.mac_personal_opt_in(agent) else {
+            return false;
+        };
+        mac_personal_acp::verify_runtime(agent)
+            .is_ok_and(|(fp, _)| fp == opt.pinned_fingerprint)
+    }
+
+    #[cfg(target_os = "macos")]
     fn is_mac_personal(&self, agent: PreviewAgent) -> bool {
         self.mac_personal_opt_in(agent).is_some()
     }
@@ -2156,6 +2165,11 @@ impl Host {
         self.guarded(request, emit, admission, None)
     }
 
+    pub(crate) fn handle_admitted_checked(&self, core: &crate::Core, request: Request, emit: impl FnMut(Value),
+        admission: Option<&mut crate::workflow::Admission>) -> Result<Value, String> {
+        self.guarded(request, emit, admission, Some(core))
+    }
+
     fn guarded(&self, request: Request, mut emit: impl FnMut(Value),
         admission: Option<&mut crate::workflow::Admission>, core: Option<&crate::Core>) -> Result<Value, String> {
         let identity = match &request {
@@ -2215,15 +2229,19 @@ impl Host {
                 if inner.closed {
                     return Err("工作台已关闭，拒绝新的 Native Preview 操作".into());
                 }
-                // Recheck after taking the same book lock as admission. An
-                // orphan is active even if it has no native turn yet.
-                if let Some(core) = core {
-                    if let Request::Resume { agent, id } | Request::Select { agent, id, .. }
-                        | Request::RecheckConfig { agent, id } | Request::Send { agent, id, .. } = &other
-                    {
-                        workflow_access::ordinary(core, *agent, id)?;
-                    }
+        // Recheck after taking the same book lock as admission. An
+        // orphan is active even if it has no native turn yet.
+        // Workflow-admitted sends already hold their own workflow Admission
+        // lock/binding; do not reject them as ordinary sends.
+        if let Some(core) = core {
+            if admission.is_none() {
+                if let Request::Resume { agent, id } | Request::Select { agent, id, .. }
+                    | Request::RecheckConfig { agent, id } | Request::Send { agent, id, .. } = &other
+                {
+                    workflow_access::ordinary(core, *agent, id)?;
                 }
+            }
+        }
                 // A stale WebView must not bypass archive by invoking an older IPC op.
                 if let Request::Resume { agent, id } | Request::Select { agent, id, .. }
                     | Request::RecheckConfig { agent, id } | Request::Send { agent, id, .. }

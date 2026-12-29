@@ -134,3 +134,105 @@ test('MacAgentCard exposes MiniMax isolated login copy command without touching 
   await act(async () => { btn.props.onClick() })
   assert.match(textOf(screen.root), /mcode --profile libravion-iso login/)
 })
+
+test('opted-in macOS Antigravity reports live quota and exposes workflow destination while Cursor/Grok remain excluded', async () => {
+  const { buildAgyManifest, buildCursorManifest, buildGrokManifest, agyIsolationGate } =
+    await loadDesktopModule('/src/agentCapability.ts')
+  const { destinations } = await loadDesktopModule('/src/workflow/destination.ts')
+
+  const snap = makePreview({
+    safeToStart: true,
+    blocked: false,
+    connected: true,
+    runtime: 'rt-agy-1',
+    next: 'rt-agy-1-1',
+    authState: 'verified',
+    install: {
+      available: true,
+      isolation: {
+        mode: 'mac-personal-opt-in',
+        safe: true,
+        proven: true,
+        verifiedCliVersion: '1.6.4',
+        quotaAllowed: true,
+        stateFileContention: false,
+        blockedReason: null,
+      },
+    },
+    quota: {
+      status: 'available',
+      sampledAt: 1798480000,
+      buckets: [
+        { group: 'Gemini Models', bucketId: 'g-week', bucketName: 'Weekly Limit Remaining', remainingPercent: 75, usedPercent: 25, disabled: false },
+      ],
+    },
+  })
+  snap.sessions = [{
+    id: 'agy-s1',
+    agent: 'antigravity',
+    projectId: 1,
+    title: 'AGY Review',
+    nativeSessionId: 'native-agy-1',
+    cwd: '/tmp/p',
+    createdAt: 1,
+    model: 'gemini-4-neon',
+    effort: null,
+    config: {
+      modelConfigId: 'model',
+      effortConfigId: null,
+      models: [{ group: 'gemini', groupName: 'Gemini', value: 'gemini-4-neon', name: 'Gemini 4 Neon' }],
+      efforts: [],
+      currentModel: 'gemini-4-neon',
+      currentEffort: null,
+    },
+    open: true,
+    present: true,
+    locked: false,
+    archived: false,
+    configRecheckNeeded: false,
+    history: [],
+  }]
+
+  const gate = agyIsolationGate(snap)
+  const agyManifest = buildAgyManifest({
+    state: snap.agents.antigravity,
+    catalog: snap.sessions[0].config,
+    isolation: gate.isolation,
+    authStatus: 'signedIn',
+  })
+  assert.equal(agyManifest.availability, 'ready')
+  assert.equal(agyManifest.capabilities.plainTextChat, true)
+  assert.equal(agyManifest.capabilities.quotaReporting, 'known')
+
+  const cursorManifest = buildCursorManifest({
+    state: {
+      ...snap.agents.antigravity,
+      label: 'Cursor',
+      install: { available: true, verifiedProduct: 'cursor-agent' },
+      authState: 'needsLogin',
+    },
+    catalog: null,
+    authStatus: null,
+  })
+  const grokManifest = buildGrokManifest()
+  assert.equal(cursorManifest.capabilities.plainTextChat, false)
+  assert.equal(grokManifest.capabilities.plainTextChat, false)
+
+  const list = destinations({
+    projectId: 1,
+    manifests: [agyManifest, cursorManifest, grokManifest],
+    sessions: [
+      { projectId: 1, sourceId: 'agy-s1', agentId: 'antigravity', title: 'AGY Review', status: 'idle', lifecycle: { archived: false, blocked: false } },
+      { projectId: 1, sourceId: 'cur-s1', agentId: 'cursor-agent', title: 'Cursor Legacy', status: 'idle', lifecycle: { archived: false, blocked: false } },
+      { projectId: 1, sourceId: 'grok-s1', agentId: 'grok-build', title: 'Grok', status: 'idle', lifecycle: { archived: false, blocked: false } },
+    ],
+    snapshot: snap,
+    host: () => 'antigravity',
+    codex: () => null,
+    blocked: () => '',
+  })
+  assert.equal(list.length, 1)
+  assert.equal(list[0].agent, 'antigravity')
+  assert.equal(list[0].available, true)
+  assert.equal(list[0].target.model, 'gemini-4-neon')
+})

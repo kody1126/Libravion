@@ -134,3 +134,44 @@ fn local_lifecycle_keeps_required_nullable_project_and_revision_fields() {
         .remove("expectedProjectId");
     assert!(route(request).is_none());
 }
+
+#[test]
+fn workflow_not_sent_receipt_matches_only_object_or_true() {
+    assert!(acp::is_not_sent_receipt(&json!({"notSent": {"agent": "antigravity", "id": "s", "request": "r"}})));
+    assert!(acp::is_not_sent_receipt(&json!({"notSent": true})));
+    assert!(!acp::is_not_sent_receipt(&json!({"notSent": false})));
+    assert!(!acp::is_not_sent_receipt(&json!({"notSent": null})));
+    assert!(!acp::is_not_sent_receipt(&json!({"ok": true})));
+}
+
+#[test]
+fn workflow_acp_route_carries_provider_and_binding() {
+    let binding = json!({
+        "projectId": 1,
+        "flow": {"id": 2, "revision": 3},
+        "nodeId": "review",
+        "digest": "a".repeat(64)
+    });
+    let routed = route(json!({
+        "provider": "antigravity",
+        "action": {
+            "op": "send",
+            "turn": {
+                "kind": "acp",
+                "id": "s1",
+                "request": "rt-1",
+                "text": "check",
+                "selection": {"model": "gemini-4-neon", "effort": null}
+            },
+            "workflow": binding
+        }
+    }));
+    assert!(matches!(
+        routed,
+        Some(Route::WorkflowAcp(
+            Provider::Antigravity,
+            native_preview::Request::Send { agent: native_preview::PreviewAgent::Antigravity, .. },
+            _
+        ))
+    ));
+}

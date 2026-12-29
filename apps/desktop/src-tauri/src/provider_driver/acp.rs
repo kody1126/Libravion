@@ -44,6 +44,26 @@ pub(super) async fn reconnect_lost(app: AppHandle) -> Reply {
     .map_err(|_| json!("重连状态未知，请核对连接"))?
 }
 
+pub(super) fn is_not_sent_receipt(value: &Value) -> bool {
+    value
+        .get("notSent")
+        .is_some_and(|n| n.is_object() || n == &Value::Bool(true))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn require_mac_antigravity_connect(
+    core: &crate::Core,
+    host: &native_preview::Host,
+) -> Ipc<()> {
+    if crate::provider_stats::no_provider_mode() || core.control.requested().unwrap_or(true) {
+        return Err("当前运行不允许启动 Antigravity。".into());
+    }
+    if host.has_verified_mac_personal_opt_in(native_preview::PreviewAgent::Antigravity) {
+        return Ok(());
+    }
+    crate::mac_environment::antigravity::require_selection(core)
+}
+
 impl ProviderDriver for Acp {
     type Command = Command;
     async fn execute(app: AppHandle, command: Command, events: Option<Stream>) -> Reply {
@@ -52,25 +72,25 @@ impl ProviderDriver for Acp {
             needs_admission(&command),
             events,
             move |app, stream| {
+                let core = app.state::<Core>();
+                let host = app.state::<native_preview::Host>();
                 match &command {
                     #[cfg(target_os = "macos")]
                     Command::Connect { agent: native_preview::PreviewAgent::Antigravity } => {
-                        crate::mac_environment::antigravity::require_selection(&app.state::<Core>())?;
+                        require_mac_antigravity_connect(&core, &host)?;
                     }
                     Command::NewInProject { project_id, .. }
                     | Command::SessionLifecycle {
                         project_id: Some(project_id),
                         ..
                     } => {
-                        app.state::<Core>()
-                            .db()?
+                        core.db()?
                             .require_project(*project_id)
                             .map_err(|e| e.to_string())?;
                     }
                     _ => {}
                 }
-                app.state::<native_preview::Host>()
-                    .handle_checked(&app.state::<Core>(), command, |event| stream.emit(event))
+                host.handle_checked(&core, command, |event| stream.emit(event))
             },
         )
         .await
@@ -88,10 +108,14 @@ pub(super) async fn send_workflow(
     }
     run(app, true, events, move |app, stream| {
         let core = app.state::<Core>();
+        if crate::provider_stats::no_provider_mode() || core.control.requested().unwrap_or(true) {
+            return Err("当前运行不允许发送工作流消息。".into());
+        }
         let host = app.state::<native_preview::Host>();
         let mut gate = crate::workflow::Admission::new(&core, binding);
-        let result = host.handle_admitted(command, |event| stream.emit(event), Some(&mut gate));
-        let not_sent = result.as_ref().is_ok_and(|v| v.get("notSent").is_some());
+        let result =
+            host.handle_admitted_checked(&core, command, |event| stream.emit(event), Some(&mut gate));
+        let not_sent = result.as_ref().is_ok_and(is_not_sent_receipt);
         gate.finish(Some(&host), not_sent)
             .map_err(|_| crate::workflow::UNCONFIRMED)?;
         result

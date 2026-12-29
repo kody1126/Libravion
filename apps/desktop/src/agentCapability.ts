@@ -401,6 +401,9 @@ export function buildAgyManifest(input: AgyManifestInput): AgentCapabilityManife
   const hostBlocked = input.state?.blocked === true
   const connected = input.state?.connected === true
   const signedOut = input.authStatus === 'signedOut' || input.state?.authState === 'needsLogin'
+  const quotaStatus = input.state?.quota?.status
+  const hasLiveQuota = safe && Array.isArray(input.state?.quota?.buckets) &&
+    input.state.quota.buckets.length > 0 && quotaStatus !== 'disabled' && quotaStatus !== 'notRead'
   const manifest: AgentCapabilityManifest = {
     agentId: 'antigravity',
     displayName: AGENT_DISPLAY_NAMES.antigravity,
@@ -415,7 +418,7 @@ export function buildAgyManifest(input: AgyManifestInput): AgentCapabilityManife
       workspaceWriteAdmitted: false,
       cloudRelayAdmitted: false,
       autoDispatchAdmitted: false,
-      quotaReporting: 'disabled_by_gate',
+      quotaReporting: hasLiveQuota ? 'known' : 'disabled_by_gate',
     },
   }
   if (!safe) {
