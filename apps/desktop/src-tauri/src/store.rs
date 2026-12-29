@@ -10,7 +10,8 @@ use std::path::Path;
 pub const WORKSPACE_SCHEMA_VERSION: u32 = 14;
 const WORKSPACE_SCHEMA_VERSION_I64: i64 = WORKSPACE_SCHEMA_VERSION as i64;
 
-pub struct Store(pub(crate) Connection);
+// Drop the SQLite connection before releasing its workspace or verification handles.
+pub struct Store(pub(crate) Connection, pub(crate) Option<crate::updates::WorkspaceOwner>);
 
 /// Reconstruct only synthetic workspaces used by recovery and migration
 /// tests. Keep the exact table sets together as the production schema grows.
@@ -227,7 +228,7 @@ impl Store {
             return Err("workspace integrity check failed".into());
         }
         db.execute_batch("UPDATE turns SET state='unknown' WHERE state='pending'; COMMIT;")?;
-        Ok(Self(db))
+        Ok(Self(db, None))
     }
 
     pub fn schema_version(&self) -> u32 {

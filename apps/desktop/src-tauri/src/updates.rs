@@ -8,6 +8,8 @@
 //! admission/update gate, pre-update data snapshots, rollback eligibility,
 //! startup recovery and bounded cleanup.
 
+mod ownership;
+pub(crate) use ownership::WorkspaceOwner;
 use crate::app_data::AppData;
 use crate::store::Store;
 use rusqlite::{Connection, OpenFlags};
@@ -17,7 +19,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
@@ -183,7 +185,7 @@ impl Default for Settings {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Pending {
     /// `install` or `rollback`.
@@ -246,6 +248,7 @@ impl MigratedSnapshot {
         archive.join(format!("migration-{}.sqlite3", self.id))
     }
 
+    #[cfg(test)]
     fn matches(&self, path: &Path) -> Result<bool, String> {
         let (size, hash) = sha256_file(path)?;
         Ok(size == self.db_bytes && hash == self.db_sha256)
@@ -269,7 +272,7 @@ enum RecoveryFault {
     BackupDirectorySync,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Outcome {
     /// updated | rolled_back | install_not_applied | rollback_not_applied |
@@ -281,7 +284,7 @@ pub struct Outcome {
     pub detail: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct State {
     #[serde(default = "schema_one")]
@@ -846,19 +849,11 @@ fn load_settings(path: &Path, initial_channel: Channel) -> (Settings, Option<Str
 }
 
 fn load_state(path: &Path) -> (State, Option<String>) {
-    match fs::read(path) {
-        Ok(bytes) => match serde_json::from_slice::<State>(&bytes) {
-            Ok(state) if state.schema == STATE_SCHEMA => (state, None),
-            _ => {
-                let warning = quarantine(path, "更新状态");
-                (State::default(), warning)
-            }
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (State::default(), None),
-        Err(error) => (
-            State::default(),
-            Some(format!("读取更新状态失败：{error}")),
-        ),
+    // Unlike preferences, an unreadable state may contain a live pending
+    // update. Preserve its path and require a fresh check under the lease.
+    match ownership::read_state(path) {
+        Ok(state) => (state.unwrap_or_default(), None),
+        Err(error) => (State::default(), Some(error)),
     }
 }
 
@@ -1674,12 +1669,15 @@ impl Service {
             return Err("当前更新记录不支持数据库启动恢复".into());
         }
         self.check_recovery_write()?;
+        self.check_startup_state()?;
         let evidence = self.verify_snapshot_evidence(&pending)?;
+        let intact = ownership::intact_database(db_path)?;
         let mut marker = match self.read_restore_marker()? {
             Some(marker) => {
                 self.validate_restore_marker(&marker, &pending, &evidence)?;
                 marker
             }
+            None if intact => return Err("数据库未确认损坏，拒绝用更新前快照替换。".into()),
             None => self.create_restore_marker(&pending, &evidence)?,
         };
         self.check_recovery_write()?;
@@ -1719,6 +1717,11 @@ impl Service {
             None
         };
         let already_restored = official_hash.as_ref() == Some(expected_sha);
+        let legacy_swap = marker.migration.is_some()
+            && official_hash.as_ref() == Some(&marker.snapshot_db_sha256);
+        if intact && !already_restored && !legacy_swap {
+            return Err("恢复期间出现另一份可读数据库，已保留现场，未覆盖。".into());
+        }
         if marker.stage == "swapped" && !already_restored {
             return Err("恢复证据冲突：正式库与已切换的副本不一致，已停止且未覆盖。".into());
         }
@@ -1844,7 +1847,7 @@ impl Service {
                 Ok(true)
             }
             (Some(pending), None) => {
-                if !database_file_looks_usable(db_path) {
+                if ownership::missing_or_short(db_path)? {
                     if pending.kind == "install" && pending.to_version == self.current_label {
                         self.complete_failed_start_recovery_inner(db_path, fault)?;
                         Ok(true)
@@ -1867,15 +1870,22 @@ impl Service {
 
     /// Finish the startup state machine after the workspace database opened.
     /// This is the only place a pending install/rollback becomes "last good".
-    pub fn finalize_startup(
+    #[cfg(test)]
+    fn finalize_startup(&self, version: u32, restored: bool) -> Result<Option<Outcome>, String> {
+        let file = File::open(self.workspace_dir.join("workspace.sqlite3")).ok();
+        self.finalize_open_database(version, restored, file.as_ref())
+    }
+
+    fn finalize_open_database(
         &self,
         db_user_version: u32,
         startup_restored: bool,
+        database: Option<&File>,
     ) -> Result<Option<Outcome>, String> {
         self.check_workspace()?;
         let marker = self.read_restore_marker()?;
-        let db_path = self.workspace_dir.join("workspace.sqlite3");
-        let db_usable = database_file_looks_usable(&db_path);
+        self.check_startup_state()?;
+        let db_usable = database.is_some_and(database_file_looks_usable);
         let current = self.current_label.clone();
         let now = now_secs();
         let mut inner = self.inner.lock().map_err(|_| "更新状态已锁定".to_owned())?;
@@ -1929,7 +1939,10 @@ impl Service {
                         return Err("恢复后的工作区数据库缺失或损坏，拒绝结算更新".into());
                     }
                     if let Some(copy) = &marker.migration {
-                        if db_user_version != copy.db_user_version || !copy.matches(&db_path)? {
+                        let mut file = database.ok_or("缺少已打开数据库")?;
+                        file.rewind().map_err(|e| e.to_string())?;
+                        let (size, hash) = sha256_reader(file)?;
+                        if db_user_version != copy.db_user_version || size != copy.db_bytes || hash != copy.db_sha256 {
                             return Err("正式数据库与已核验的迁移证据不符，拒绝结算更新".into());
                         }
                     } else if db_user_version != marker.db_user_version {
@@ -2067,15 +2080,18 @@ fn valid_id_component(value: &str) -> bool {
 }
 
 fn sha256_file(path: &Path) -> Result<(u64, String), String> {
-    let mut file =
-        File::open(path).map_err(|e| format!("无法读取 {}：{e}", path.display()))?;
+    let file = File::open(path).map_err(|e| format!("无法读取 {}：{e}", path.display()))?;
+    sha256_reader(file)
+}
+
+fn sha256_reader(mut file: impl Read) -> Result<(u64, String), String> {
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 65536];
     let mut total = 0u64;
     loop {
         let read = file
             .read(&mut buffer)
-            .map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
+            .map_err(|e| format!("读取校验内容失败：{e}"))?;
         if read == 0 {
             break;
         }
@@ -2090,16 +2106,13 @@ fn sha256_file(path: &Path) -> Result<(u64, String), String> {
     Ok((total, digest))
 }
 
-fn database_file_looks_usable(path: &Path) -> bool {
-    let Ok(metadata) = fs::metadata(path) else {
+fn database_file_looks_usable(mut file: &File) -> bool {
+    let Ok(metadata) = file.metadata() else {
         return false;
     };
     if !metadata.is_file() || metadata.len() < 100 {
         return false;
     }
-    let Ok(mut file) = File::open(path) else {
-        return false;
-    };
     let mut header = [0u8; 16];
     file.read_exact(&mut header).is_ok() && &header == b"SQLite format 3\0"
 }
@@ -2244,6 +2257,7 @@ fn open_workspace_with_recovery_inner(
     first_open: impl FnOnce(&Path) -> crate::Result<Store>,
 ) -> Result<(Store, Option<Outcome>), String> {
     service.check_workspace()?;
+    let lease = service.claim_workspace(db_path)?;
     // Never call Store::open first when a restore marker or a missing/corrupt
     // DB under a pending update exists: SQLite would create an empty workspace
     // and the startup state machine could mistake that for a successful update.
@@ -2253,7 +2267,7 @@ fn open_workspace_with_recovery_inner(
     if service.pending_install()?.is_some() {
         service.check_recovery_write()?;
     }
-    let store = match first_open(db_path) {
+    let mut store = match first_open(db_path) {
         Ok(store) => store,
         Err(error) if error.is::<crate::session_lifecycle::BackupFailure>() => {
             return Err(error.to_string());
@@ -2264,7 +2278,9 @@ fn open_workspace_with_recovery_inner(
             ));
         }
         Err(first_error) => {
-            if service.has_pending_install_for_current()? {
+            if service.has_pending_install_for_current()?
+                && first_error.downcast_ref::<rusqlite::Error>().is_some_and(ownership::corruption)
+            {
                 service.complete_failed_start_recovery_inner(db_path, fault)?;
                 restored = true;
                 service.check_recovery_write()?;
@@ -2279,7 +2295,18 @@ fn open_workspace_with_recovery_inner(
     if fault == Some(RecoveryFault::AfterOpenBeforeFinalize) {
         return Err("注入故障：正式库已打开、启动结算前中断".into());
     }
-    let outcome = service.finalize_startup(store.schema_version(), restored)?;
+    let owner = WorkspaceOwner {
+        database: File::open(db_path).map_err(|e| format!("无法核对工作区：{e}"))?,
+        _lease: lease,
+    };
+    let schema = store.schema_version();
+    if schema != crate::store::WORKSPACE_SCHEMA_VERSION {
+        return Err("无法核对已打开的数据库版本，已保留更新记录。".into());
+    }
+    store.1 = Some(owner);
+    let outcome = service.finalize_open_database(
+        schema, restored, store.1.as_ref().map(|owner| &owner.database),
+    )?;
     Ok((store, outcome))
 }
 
@@ -2447,6 +2474,8 @@ pub fn test_service() -> Arc<Service> {
 
 #[cfg(test)]
 mod tests {
+    mod ownership;
+
     use super::*;
     use crate::store::Edit;
 
@@ -4292,14 +4321,16 @@ mod tests {
             );
         }
 
-        fn unsupported_version(db: &Path) {
-            Connection::open(db).unwrap().execute_batch("PRAGMA user_version=999").unwrap();
-            assert!(database_file_looks_usable(db));
+        // An intact but newer schema is not evidence of corruption (covered
+        // separately in ownership). Exercise the fallback gate with real damage.
+        fn truncated_page(db: &Path) {
+            fs::OpenOptions::new().write(true).open(db).unwrap().set_len(4096).unwrap();
+            assert!(database_file_looks_usable(&File::open(db).unwrap()));
         }
 
         #[test]
         fn fallback_database() {
-            blocked("fallback", |_, db| unsupported_version(db), Some("startup_recovered"));
+            blocked("fallback", |_, db| truncated_page(db), Some("startup_recovered"));
         }
 
         #[test]
@@ -4308,13 +4339,13 @@ mod tests {
                 let root = temp_root("late-block");
                 let (data, _, _) = seed_install(&root);
                 let db = data.workspace_dir.join("workspace.sqlite3");
-                unsupported_version(&db);
+                truncated_page(&db);
                 let service = Service::load(&data, "2.0.0").unwrap();
                 let owner = File::open(domain(&root)).unwrap();
                 let before = inventory(&root);
                 let result = open_workspace_with_recovery_inner(&service, &db, None, |path| {
-                    let err = Store::open(path).err().expect("unsupported schema");
-                    assert!(err.to_string().contains("不支持的数据库版本"));
+                    let err = Store::open(path).err().expect("truncated database");
+                    assert!(err.downcast_ref::<rusqlite::Error>().is_some_and(crate::updates::ownership::corruption));
                     if quarantine {
                         host_lost(&root);
                     } else {
