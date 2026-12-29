@@ -537,7 +537,7 @@ fn selected(
                 }
             }
             Origin::Markdown { binding, .. } | Origin::Git { binding } => {
-                transfer::check_binding(store, project, binding)?;
+                transfer::check_snapshot(store, project, binding, &row)?;
             }
             _ => {}
         }
@@ -558,7 +558,7 @@ fn summary_text(rows: &[Entry]) -> Result<String> {
             .trim();
         let snippet: String = sentence.chars().take(120).collect();
         let suffix = if snippet.len() < row.body.len() {
-            "…"
+            "…（仅为片段，后文可能含约束，须核对原文）"
         } else {
             ""
         };
@@ -568,7 +568,7 @@ fn summary_text(rows: &[Entry]) -> Result<String> {
         ));
     }
     let text = lines.join("\n");
-    safe_text(&text, MAX_ENTRY)?;
+    safety::sectioned(&text, MAX_ENTRY)?;
     Ok(text)
 }
 
@@ -626,7 +626,10 @@ fn compose(
     let proof = None;
     message.push_str("\n本次任务\n");
     message.push_str(task);
-    safe_text(&message, MAX_INPUT)?;
+    if message.matches(HEADER.trim()).count() != 1 || message.contains(crate::workflow::HEADER) {
+        return Err(HANDOFF_INVALID.into());
+    }
+    safety::sectioned(&message, MAX_INPUT)?;
     Ok((message, proof))
 }
 
@@ -737,7 +740,7 @@ pub(crate) fn check_codex_dispatch(
     runtime: Option<(&str, u64)>,
     effort: Option<&str>,
 ) -> Result<()> {
-    if !text.trim().starts_with(HEADER) {
+    if !text.contains(HEADER.trim()) {
         return Ok(());
     }
     let project: i64 = db

@@ -344,21 +344,25 @@ async fn github_mcp_call(
 
 #[tauri::command]
 fn scheduler(
+    window: tauri::WebviewWindow,
     core: State<'_, Core>,
     planner: State<'_, Mutex<agent_adapter::governance::Planner>>,
     request: agent_adapter::governance::Query,
 ) -> Ipc<Value> {
+    only_main_window(&window)?;
     let host = planner.lock().map_err(|_| "调度器已锁定".to_owned())?;
     host.query(&mut core.db()?.0, request).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn continuity(
+    window: tauri::WebviewWindow,
     core: State<'_, Core>,
     request: continuity::Request,
     events: Channel<Value>,
 ) -> Ipc<Value> {
     use continuity::Request::{Inspect, List, Lookup};
+    only_main_window(&window)?;
     let write = !matches!(request, List { .. } | Inspect { .. } | Lookup { .. });
     let result = continuity::request(&mut core.db()?.0, request).map_err(|e| e.to_string())?;
     if write {

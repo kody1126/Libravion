@@ -82,7 +82,11 @@ pub(super) fn propose(goal: String) -> Result<Value> {
     ]);
     let listed = steps(&goal);
     let parallel = !listed.is_empty()
-        && has(&["分别并行", "并行处理", "并行完成", "in parallel"])
+        && lower.lines().next().is_some_and(|line| {
+            line.split(['，', ',', '。', ':', '：']).any(|part| matches!(
+                part.trim(), "分别并行" | "并行处理" | "并行完成" | "in parallel" | "run in parallel"
+            ))
+        })
         && !has(&[
             "不要并行",
             "禁止并行",

@@ -194,7 +194,7 @@ fn a_summary_cannot_outlive_its_sources_and_duplicate_refs_cannot_be_persisted()
         1,
         2,
         1,
-        "已确认决策 · 第一项。…",
+        "已确认决策 · 第一项。…（仅为片段，后文可能含约束，须核对原文）",
         "summary",
         json!({"kind":"summary","items":[{"id":source["id"],"version":1}]}),
     )?;

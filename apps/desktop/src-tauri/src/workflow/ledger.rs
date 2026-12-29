@@ -114,7 +114,7 @@ impl Flow {
         {
             return Err(INVALID.into());
         }
-        let flow = Self {
+        let mut flow = Self {
             project,
             id,
             revision,
@@ -219,7 +219,7 @@ impl Flow {
         {
             let mut allowed = self.allowed(i);
             if closed {
-                allowed.retain(|a| !matches!(a, Action::Dispatch));
+                allowed.retain(|a| !matches!(a, Action::Dispatch | Action::Accept));
             }
             if allowed.contains(&Action::Assign) {
                 n["routes"] = json!(self.candidates(i, &history, &catalog));
@@ -281,7 +281,7 @@ pub(crate) fn attach_codex(
     prompt: &str,
     now: i64,
 ) -> Result<()> {
-    if !prompt.trim().starts_with(super::HEADER) {
+    if !prompt.contains(super::HEADER) {
         return Ok(());
     }
     super::interlock::open(db)?;
@@ -289,7 +289,7 @@ pub(crate) fn attach_codex(
         "UPDATE workflow_attempts SET turn_id=?1 WHERE agent='codex' AND session=?2 AND request=?3 AND proof=?4
          AND outcome='running' AND turn_id IS NULL AND started<=?5 AND EXISTS(
            SELECT 1 FROM workflows w JOIN sessions s ON s.project=w.project AND s.id=?6
-           WHERE w.id=workflow_attempts.flow AND w.state IN ('active','paused','failed','unknown')
+           WHERE w.id=workflow_attempts.flow AND w.state='active'
            AND json_extract(w.snapshot,'$.expiresAt')>?5 AND NOT json_extract(w.snapshot,'$.stopRequested'))",
         params![id,session.to_string(),request,super::hash(prompt)?,now,session])?;
     if affected != 1 {

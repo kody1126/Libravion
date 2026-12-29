@@ -145,6 +145,21 @@ pub(super) fn apply(db: &Connection, request: Request, now: i64) -> Result<(Valu
     Ok((result, pending))
 }
 
+pub(super) fn cancel_stopped(control: &crate::stop::Control, host: &Host, view: &Value) -> usize {
+    if view["state"] != "stopping" { return 0; }
+    let nodes = view["nodes"].as_array().into_iter().flatten();
+    let specs = view["definition"]["nodes"].as_array().into_iter().flatten();
+    let pending = nodes.zip(specs).filter_map(|(node, spec)| {
+        if node["state"] != "running" || spec["id"] != node["id"] { return None; }
+        Some(Pending {
+            agent: serde_json::from_value(spec["agent"].clone()).ok()?,
+            session: node["sessionId"].as_str()?.to_owned(),
+            request: node["requestId"].as_str()?.to_owned(),
+        })
+    }).collect();
+    cancel(control, host, pending)
+}
+
 fn cancel(control: &crate::stop::Control, host: &Host, requests: Vec<Pending>) -> usize {
     requests
         .into_iter()

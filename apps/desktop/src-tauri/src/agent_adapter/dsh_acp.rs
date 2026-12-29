@@ -997,6 +997,8 @@ impl AcpPromptProgress {
             // notification Value is dropped at receipt and no thought text enters
             // progress, recovery state, errors, logs or snapshots.
             "agent_thought_chunk" => {}
+            // A plan is advisory metadata, never a tool request or output.
+            "plan" if update.get("entries").is_some_and(Value::is_array) => {}
             "usage_update" => {
                 let used = update.get("used").and_then(Value::as_u64)
                     .ok_or_else(|| AcpError::Protocol("usage_update lacks used".into()))?;
@@ -2131,7 +2133,7 @@ impl<T: AcpTransport> AcpClient<T> {
             self.record_unknown_turn(session_id, request_id, rpc_id, format!("send result is ambiguous: {error}"), AcpPromptProgress::default());
             return Err(error);
         }
-        let deadline = Instant::now() + timeout;
+        let mut deadline = Instant::now() + timeout;
         let mut progress = AcpPromptProgress::default();
         let mut cancelled = false;
         loop {
@@ -2139,6 +2141,9 @@ impl<T: AcpTransport> AcpClient<T> {
                 if cancel && !cancelled {
                     cancelled = true;
                     self.cancel(session_id)?;
+                    // Bound the foreground wait. A silent peer remains UNKNOWN
+                    // on the original reader, available for reconciliation.
+                    deadline = deadline.min(Instant::now() + Duration::from_secs(2));
                 }
                 Ok(())
             });
@@ -2170,6 +2175,20 @@ impl<T: AcpTransport> AcpClient<T> {
             match frame {
                 PromptFrame::Continue => continue,
                 PromptFrame::Response(response) => {
+                    // Only a well-formed, correlated authentication denial
+                    // before any output or permission activity is unambiguous.
+                    if response["jsonrpc"] == "2.0" && response.get("result").is_none()
+                        && response.get("method").is_none() && response.get("params").is_none()
+                        && response["error"]["code"].as_i64() == Some(-32001)
+                        && response["error"]["message"].is_string()
+                        && !cancelled && progress == AcpPromptProgress::default()
+                    {
+                        let mut refusal = progress.into_outcome(&json!({"stopReason":"refusal"}),
+                            &self.runtime_id, session_id, request_id, rpc_id)?;
+                        refusal.stop_reason = "rpc_error_-32001".into();
+                        self.accept_prompt_outcome(session_id, request_id, rpc_id);
+                        return Ok(refusal);
+                    }
                     match Self::response_result(response) {
                         Ok(result) => match progress.clone().into_outcome(&result, &self.runtime_id, session_id, request_id, rpc_id) {
                             Ok(outcome) => {
@@ -2725,6 +2744,7 @@ pub(crate) mod tests {
     #[test]
     fn prompt_assembles_message_text_and_usage_but_discards_private_thought() {
         let mut client = bound_s1_client(vec![
+            Ok(update("s1", json!({"sessionUpdate":"plan","entries":[{"content":"private plan"}]}))),
             Ok(update("s1", json!({"sessionUpdate":"agent_thought_chunk","messageId":"m1","content":{"type":"text","text":"PRIVATE_THOUGHT_MUST_NOT_LEAK"}}))),
             Ok(update("s1", json!({"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"hel"}}))),
             Ok(update("s1", json!({"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"lo"}}))),

@@ -168,7 +168,7 @@ impl Host {
             return Err(UNAVAILABLE.into());
         }
         let row = session(&inner, project, agent, id).ok_or(UNAVAILABLE)?;
-        if fresh && !row.turns.is_empty() {
+        if (fresh || row.lifecycle().revision > 0) && !row.turns.is_empty() {
             return Err("复核或独立复算须使用本项目中全新的会话。".into());
         }
         if target.catalog_epoch.is_some()

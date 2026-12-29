@@ -76,7 +76,7 @@ impl Core {
 
     fn execute_tracked(&self, req: Request, reserved: &mut bool,
         mut admission: Option<&mut crate::workflow::Admission>) -> Result<()> {
-        if req.prompt.trim().starts_with(crate::workflow::HEADER) != admission.is_some() {
+        if req.prompt.contains(crate::workflow::HEADER) != admission.is_some() {
             return Err(crate::workflow::CHANGED.into());
         }
         let mut registry = self.registry.try_lock().map_err(|_| "Codex 正忙，未排队")?;

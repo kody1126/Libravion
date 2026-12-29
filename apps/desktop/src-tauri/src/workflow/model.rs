@@ -16,6 +16,7 @@ pub(super) enum State {
     Pending,
     Running,
     Waiting,
+    Submitted,
     Done,
     Failed,
     Blocked,
@@ -60,6 +61,7 @@ pub(crate) enum Control {
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Action {
     Complete,
+    Accept,
     Approve,
     Revoke,
     Reject,
@@ -153,6 +155,8 @@ pub(super) struct Snapshot {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Event {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted: Option<bool>,
     pub seq: i64,
     pub time: i64,
     pub node_id: Option<String>,

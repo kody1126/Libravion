@@ -70,7 +70,7 @@ fn material(store: &Store, project: i64, row: &Entry, source: bool) -> Result<Ma
         Origin::Manual => "人工记录",
         Origin::Edited => "人工修订",
         Origin::Markdown { binding, .. } | Origin::Git { binding } => {
-            transfer::check_binding(store, project, binding)?;
+            transfer::check_snapshot(store, project, binding, row)?;
             if matches!(row.origin, Origin::Git { .. }) {
                 "Git 快照"
             } else {

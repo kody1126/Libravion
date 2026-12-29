@@ -212,12 +212,12 @@ mod tests {
         assert!(!evidence.may_release_legacy_job());
         assert_eq!(pipe.close(), Some(evidence));
         let transport = super::super::PreviewTransport::MacPersonal { inner: Box::new(pipe), filtered: true };
-        assert_eq!(transport.mac_personal_exit_confirmed(), Some(false), "root exited but live group must retain personal marker");
+        assert!(!evidence.may_release_personal_marker(), "initial observation included a residual");
         // The finite child exits naturally. Only read-only presence probes
         // can settle that later observation. Never retry a group stop.
         let super::super::PreviewTransport::MacPersonal { inner, .. } = transport else { unreachable!() };
         assert_eq!(inner.running(), Some(false));
-        assert!(!inner.residuals_gone());
+        // The verified group signal may already have taken effect.
         let until = std::time::Instant::now() + Duration::from_secs(5);
         while !inner.residuals_gone() && std::time::Instant::now() < until {
             std::thread::sleep(Duration::from_millis(25));

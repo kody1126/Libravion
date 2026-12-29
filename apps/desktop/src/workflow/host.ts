@@ -13,7 +13,7 @@ const text = (value: unknown) => typeof value === 'string'
 const texts = (value: unknown) => Array.isArray(value) && value.every(text)
 const agent = (value: Agent | null) => value === null || agents.includes(value) || isLegacyGrok(value)
 const runStates = ['draft', 'active', 'paused', 'stopping', 'stopped', 'done', 'failed', 'unknown']
-const nodeStates = ['pending', 'running', 'waiting', 'done', 'failed', 'blocked', 'unknown', 'stopped']
+const nodeStates = ['pending', 'running', 'submitted', 'waiting', 'done', 'failed', 'blocked', 'unknown', 'stopped']
 
 function check(condition: unknown): asserts condition {
   if (!condition) throw new Error('Invalid workflow response')

@@ -368,6 +368,7 @@ fn interrupted_delivery_is_never_replayed_or_reassigned_and_exact_reply_can_reco
     assert_eq!(verified["state"], "paused");
     assert_eq!(verified["nodes"][0]["result"], "交接结果");
     let f = control(&st, &verified, "resume")?;
+    let f = act(&st, &f, "task", "accept", "交接结果")?;
     assert_eq!(act(&st, &f, "review", "approve", "")?["state"], "done");
     Ok(())
 }
@@ -430,6 +431,7 @@ fn parallel_slots_do_not_share_sessions_or_send_indirect_results() -> Result<()>
     )?;
     receipt::startup(&st.0, T + 300)?;
     let r = control(&st, &read(&st, &f)?, "resume")?;
+    let r = act(&st, &r, "task", "accept", "direct deliverable")?;
     let p = preview(&st, &r, "third", "1")?;
     let prompt = p["prompt"].as_str().unwrap();
     assert!(prompt.contains("direct deliverable") && !prompt.contains("unrelated answer"));
@@ -579,6 +581,7 @@ pub(crate) fn exercise_transports(registry: crate::native::Registry, root: &Path
     gate.finish(None, false)?;
     let f = cmd(json!({"op":"read","id":d["id"]}))?;
     assert_eq!(f["nodes"][0]["result"], "合成回复");
+    let f = cmd(json!({"op":"node","flow":key(&f),"nodeId":"task","action":"accept","text":"合成回复","evidence":[],"agent":null}))?;
     assert_eq!(f["usedAgentTurns"], 1);
     assert_eq!(core.db()?.snapshot()?["turns"].as_array().unwrap().len(), 1);
     acp(json!({"op":"connect","agent":"dsh"}))?;
@@ -623,6 +626,8 @@ pub(crate) fn exercise_transports(registry: crate::native::Registry, root: &Path
     assert_eq!(f["nodes"][1]["result"], "Hello world");
     assert_eq!(f["nodes"][1]["requestId"], peer["next"]);
     assert_eq!(f["usedAgentTurns"], 2);
+    assert_eq!(f["nodes"][1]["state"], "submitted");
+    let f = cmd(json!({"op":"node","flow":key(&f),"nodeId":"review","action":"accept","text":"Hello world","evidence":[],"agent":null}))?;
     assert_eq!(f["nodes"][2]["state"], "waiting");
     let book = root.join("acp").join("preview.json");
     let original = std::fs::read(&book)?;

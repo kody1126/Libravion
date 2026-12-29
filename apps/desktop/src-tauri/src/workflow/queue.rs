@@ -11,7 +11,7 @@ fn bucket(s: State) -> usize {
         State::Unknown => 0,
         State::Running => 1,
         State::Failed => 2,
-        State::Waiting => 3,
+        State::Waiting | State::Submitted => 3,
         State::Blocked | State::Pending => 4,
         State::Done | State::Stopped => 5,
     }

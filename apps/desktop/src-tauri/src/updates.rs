@@ -885,6 +885,13 @@ impl Service {
     }
 
     pub fn check_tier1a_interlock(&self) -> Result<(), String> {
+        for item in fs::read_dir(&self.data_root).map_err(|_| "无法核对工作树操作记录")? {
+            let name = item.map_err(|_| "无法核对工作树操作记录")?.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("worktree-") && name.ends_with(".pending") {
+                return Err("工作树操作尚待核对，请先完成恢复再更新。".into());
+            }
+        }
         crate::tier1a_ipc::check_update_interlock(&self.data_root)
     }
 
@@ -2394,6 +2401,11 @@ pub fn persisted_store_tasks(store: &Store) -> Vec<String> {
         Ok(0) => (),
         Ok(count) => tasks.push(format!("工作流有 {count} 个请求未结清，请先在对应任务中核对")),
         Err(_) => tasks.push("工作流请求账本无法核验".into()),
+    }
+    match store.0.query_row("SELECT EXISTS(SELECT 1 FROM attempts WHERE ownership!='RELEASED')", [], |r| r.get::<_, bool>(0)) {
+        Ok(false) => (),
+        Ok(true) => tasks.push("接续任务仍持有执行权，请先核对退出和释放记录".into()),
+        Err(_) => tasks.push("接续任务账本无法核验".into()),
     }
     match crate::engineering::unresolved(store, None) {
         Ok(false) => (),

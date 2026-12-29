@@ -120,9 +120,9 @@ impl Flow {
             Receipt::Completed(text) => {
                 // Only a bounded public answer can be reused by a downstream
                 // preview. Keep restricted or oversized text in its source.
-                if validation::deliverable(&text, 4000).is_ok() {
+                if !self.data.stop_requested && validation::submission(&text, 4000).is_ok() {
                     node.result = text;
-                    (State::Done, "已收到回复，成果仍须人工核对")
+                    (State::Submitted, "已收到回复，待人工验收。验收前不会解锁后续任务。")
                 } else {
                     node.result.clear();
                     (State::Failed, "回复不适合作为交付，未传给后续任务。请核对原会话。")
@@ -136,10 +136,13 @@ impl Flow {
                 (State::Unknown, UNCONFIRMED)
             }
         };
+        // v13 records the provider attempt, not the business decision.
+        // A submitted result releases the session, never the dependency.
+        let outcome = if state == State::Submitted { State::Done } else { state };
         let settled = (!state.unsettled()).then_some(now);
         if db.execute(
             "UPDATE workflow_attempts SET outcome=?,settled=? WHERE request=? AND settled IS NULL",
-            params![json!(state).as_str(), settled, request],
+            params![json!(outcome).as_str(), settled, request],
         )? != 1
         {
             return Err(CHANGED.into());

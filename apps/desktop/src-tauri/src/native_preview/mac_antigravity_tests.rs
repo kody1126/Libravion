@@ -398,6 +398,22 @@ fn account_change_during_idle_does_not_reconnect_or_reuse_old_session() {
 }
 
 #[test]
+fn explicit_auth_error_is_a_terminal_refusal_not_an_unknown_or_retry() {
+    let peer = Peer::connect("mac-agy");
+    let request = peer.send(&peer.ready(2), "rpc-failure");
+    let result = call(&peer.host, request.clone());
+    let status = peer.status();
+    let row = &status["sessions"][0];
+    assert_eq!(row["locked"], false);
+    assert_eq!(row["history"][0]["outcome"]["businessResult"], "refused");
+    assert!(!format!("{result:?}{status}").contains("PRIVATE_LOGIN_URL"));
+    assert!(call(&peer.host, request).is_err());
+    assert_eq!(peer.count(), 1);
+    ok(&peer.host, json!({"op":"disconnect","agent":"antigravity"}));
+    assert!(peer.host.active_tasks().is_empty());
+}
+
+#[test]
 fn faults_after_submission_lock_the_turn_and_never_replay_or_leak() {
     for text in [
         "changed",
@@ -406,7 +422,6 @@ fn faults_after_submission_lock_the_turn_and_never_replay_or_leak() {
         "cross-session",
         "crash",
         "billable",
-        "rpc-failure",
     ] {
         let peer = Peer::connect("mac-agy");
         let request = peer.send(&peer.ready(2), text);

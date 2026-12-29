@@ -1321,3 +1321,23 @@ test('an unavailable handoff is distinct from an empty repository', async t => {
   assert.match(ui.text(), /有 2 张接续卡无法核对/)
   assert.doesNotMatch(ui.text(), /还没有接续卡/)
 })
+
+test('provider submission shows the exact result and requires a scoped Human decision', async t => {
+  const result = 'Error: timeout. Root cause was a missing response.'
+  let flow = single({ state: 'submitted', result, requestId: 'r', sessionId: '1',
+    attempt: 1, allowed: ['accept', 'reject'] })
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return [flow]
+    if (req.op === 'read') return flow
+    if (req.action === 'accept') return (flow = single({ state: 'done', result, allowed: ['revoke'] },
+      { revision: 4, state: 'done', controls: [] }))
+  })
+  await ui.open()
+  assert.match(ui.text(), /待验收/)
+  assert.match(ui.text(), /Root cause/)
+  assert.equal(ui.button('驳回成果').props.disabled, true)
+  await ui.click('验收通过并解锁后续任务')
+  assert.deepEqual(ui.calls.at(-1).request, { op: 'node', action: 'accept',
+    flow: { id: 9, revision: 3 }, nodeId: flow.nodes[0].id, text: result, evidence: [], agent: null })
+  assert.match(ui.text(), /撤销批准/)
+})

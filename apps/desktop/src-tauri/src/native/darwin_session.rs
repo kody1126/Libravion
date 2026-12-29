@@ -412,6 +412,10 @@ pub(crate) fn read_byte_exact(fd: i32) -> io::Result<u8> {
 }
 
 pub(crate) fn read_bsd_info(pid: i32) -> Result<PinnedIdentity> {
+    bsd_identity(pid, false)
+}
+
+fn bsd_identity(pid: i32, include_zombie: bool) -> Result<PinnedIdentity> {
     if pid <= 0 {
         return Err("无效进程号".into());
     }
@@ -422,7 +426,7 @@ pub(crate) fn read_bsd_info(pid: i32) -> Result<PinnedIdentity> {
         proc_pidinfo(
             pid,
             PROC_PIDTBSDINFO,
-            0,
+            u64::from(include_zombie),
             (&mut info as *mut ProcBsdInfo).cast(),
             expected,
         )
@@ -653,7 +657,11 @@ pub(crate) fn reverify_and_kill_root(pinned: &PinnedIdentity) -> Result<(bool, b
 }
 
 pub(crate) fn reverify_and_kill_pgrp(pinned: &PinnedIdentity) -> Result<(bool, bool)> {
-    let current = match read_bsd_info(pinned.pid) {
+    signal_owned_group(pinned, false)
+}
+
+fn signal_owned_group(pinned: &PinnedIdentity, include_zombie: bool) -> Result<(bool, bool)> {
+    let current = match bsd_identity(pinned.pid, include_zombie) {
         Ok(id) => id,
         Err(_) => return Ok((false, false)),
     };
@@ -1149,6 +1157,15 @@ impl ObserveOnlySession {
         let (zombie_pgrp_members, zombie_child_members, root, exit_confirmed, pgrp_empty_after_reap) =
             if zombie_pinned {
                 let (pgrp, children) = zombie_pin_and_scan(&self.pinned, &mut self.telemetry);
+                // A leader can exit first. Keep it unreaped through the
+                // existing identity check; never reconstruct authority from
+                // an exit marker or signal a group after releasing the pin.
+                if !pgrp.is_empty() && !self.forced && self.pinned.pid == self.pinned.pgid {
+                    self.forced = true;
+                    if let Ok((verified, _)) = signal_owned_group(&self.pinned, true) {
+                        self.identity_reverified_before_kill = Some(verified);
+                    }
+                }
                 match wait_for_pid(self.pinned.pid, 0) {
                     Ok(Some(status)) => {
                         self.reaped = true;
@@ -1358,4 +1375,22 @@ mod tests {
             HonestStopVerdict::PgrpConfirmedResidualsUnknown
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn exited_leader_does_not_abandon_its_verified_process_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let (session, stdin, stdout, stderr) = ObserveOnlySession::spawn_interactive(
+        Path::new("/bin/sh"), &["-c", "/bin/sleep 8 & exit 0"], &[], &dir.path().canonicalize().unwrap()
+    ).unwrap();
+    drop((stdin, stdout, stderr));
+    let (report, _) = session.close_retaining_owner(Duration::from_millis(500), Duration::from_secs(1), false);
+    assert!(report.exit_confirmed);
+    assert_eq!(report.identity_reverified_before_kill, Some(true), "{report:?}");
+    let until = Instant::now() + Duration::from_secs(2);
+    while probe_pgrp_empty(report.pinned.pgid) != Some(true) && Instant::now() < until {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(probe_pgrp_empty(report.pinned.pgid), Some(true));
 }

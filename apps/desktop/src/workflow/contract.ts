@@ -9,7 +9,7 @@ export type Route = {
   preferred: boolean; meanMs: number | null; blocked: string | null
 }
 export type NodeKind = 'human' | 'approval' | 'agent' | 'checkpoint'
-export type NodeState = 'pending' | 'running' | 'waiting' | 'done' | 'failed' | 'blocked' | 'unknown' | 'stopped'
+export type NodeState = 'pending' | 'running' | 'submitted' | 'waiting' | 'done' | 'failed' | 'blocked' | 'unknown' | 'stopped'
 export type RunState = 'draft' | 'active' | 'paused' | 'stopping' | 'stopped' | 'done' | 'failed' | 'unknown'
 export type NotePick = { id: string; version: number; stamp: string; mode: 'full' | 'extract' }
 export type NoteOption = Omit<NotePick, 'mode'> & {
@@ -41,7 +41,7 @@ export type Policy = {
   delegation?: boolean
 }
 export type Definition = { name: string; goal: string; nodes: NodeSpec[]; policy: Policy }
-export type Action = 'complete' | 'approve' | 'revoke' | 'reject' | 'retry' | 'rework' | 'assign' | 'correct' | 'dispatch' | 'reconcile' | 'stop'
+export type Action = 'complete' | 'accept' | 'approve' | 'revoke' | 'reject' | 'retry' | 'rework' | 'assign' | 'correct' | 'dispatch' | 'reconcile' | 'stop'
 export type NodeRun = {
   id: string
   state: NodeState

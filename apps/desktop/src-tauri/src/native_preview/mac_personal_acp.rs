@@ -82,15 +82,17 @@ fn opt_in_path(data_root: &Path) -> PathBuf {
 
 fn read_opt_in(data_root: &Path) -> OptInLedger {
     let path = opt_in_path(data_root);
-    let Ok(mut file) = OpenOptions::new()
+    let mut file = match OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK)
         .open(&path)
-    else {
-        return OptInLedger {
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return OptInLedger {
             schema: 1,
             agents: BTreeMap::new(),
-        };
+        },
+        Err(_) => return OptInLedger::default(),
     };
     let Ok(meta) = file.metadata() else {
         return OptInLedger::default();
@@ -111,8 +113,7 @@ fn write_opt_in(data_root: &Path, ledger: &OptInLedger) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(ledger)?;
     let mut file = OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW_ANY)
         .open(&tmp)?;
@@ -1448,4 +1449,23 @@ pub(crate) fn relay_test_host(root: &Path) -> Result<super::Host> {
     );
     write_opt_in(root, &ledger)?;
     Ok(super::Host::new(root.join("native-preview")).with_mac_opt_in_root(root.to_owned()))
+}
+
+#[cfg(test)]
+#[test]
+fn unreadable_authorization_is_not_a_missing_ledger() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let path = opt_in_path(dir.path());
+    let target = dir.path().join("original");
+    fs::write(&target, b"fixture").unwrap();
+    symlink(&target, &path).unwrap();
+    assert_eq!(read_opt_in(dir.path()).schema, 0);
+    let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let path = opt_in_path(dir.path());
+    fs::write(&path, b"fixture").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0)).unwrap();
+    let schema = read_opt_in(dir.path()).schema;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(schema, 0);
 }

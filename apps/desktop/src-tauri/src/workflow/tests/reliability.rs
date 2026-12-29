@@ -232,3 +232,124 @@ fn damaged_request_identity_never_prevents_a_global_halt_or_frees_a_reservation(
     .is_err());
     Ok(())
 }
+
+#[test]
+fn delivery_requires_explicit_acceptance_even_when_provider_finished() -> Result<()> {
+    let mut unsafe_replies = Vec::new();
+    for answer in ["抱歉，我不能完成这项任务。", "Sorry, I cannot complete this task.", "暂未完成，等待补充数据。", "I will get back to you tomorrow.", "测量值为 42。"] {
+        let st = fixture()?;
+        let f = start(&st, vec![spec("task", "agent", &[]), spec("peer", "agent", &["task"])])?;
+        let p = dispatch_first(&st, &f)?;
+        inject(&st, 1, REQUEST, p["prompt"].as_str().unwrap(), Some(answer))?;
+        let mut loaded = Flow::load(&st.0, 1, 1)?;
+        loaded.settle(&st.0, None, 0, T + 300, false)?;
+        loaded.advance(&st.0)?;
+        loaded.save(&st.0, T + 300)?;
+        let f = read(&st, &f)?;
+        let unlocked = preview(&st, &f, "peer", "2").is_ok();
+        if f["nodes"][0]["state"] != "submitted" || unlocked {
+            unsafe_replies.push((answer, f["nodes"][0]["state"].clone(), unlocked));
+        }
+        assert!(crate::updates::persisted_store_tasks(&st).is_empty());
+    }
+    assert!(unsafe_replies.is_empty(), "reply, state, downstream preview: {unsafe_replies:?}");
+    Ok(())
+}
+
+fn submitted(answer: &str) -> Result<(Store, Value)> {
+    let st = fixture()?;
+    let mut d = graph(vec![spec("task", "agent", &[]), spec("peer", "agent", &["task"])]);
+    d["goal"] = json!("严禁修改数据库");
+    let f = control(&st, &save(&st, d)?, "start")?;
+    let p = dispatch_first(&st, &f)?;
+    let prompt = p["prompt"].as_str().unwrap();
+    assert!(prompt.contains("严禁修改数据库"));
+    inject(&st, 1, REQUEST, prompt, Some(answer))?;
+    receipt::startup(&st.0, T + 300)?;
+    let paused = read(&st, &f)?;
+    assert!(act(&st, &paused, "task", "accept", answer).is_err());
+    let active = control(&st, &paused, "resume")?;
+    Ok((st, active))
+}
+
+#[test]
+fn agent_acceptance_binds_result_revision_criteria_and_native_source() -> Result<()> {
+    for answer in ["失败原因是采样不足，应重新取样。", "Error: timeout. Root cause was a missing response.", "已测得 42 个样本。"] {
+        let (st, f) = submitted(answer)?;
+        assert_eq!(f["nodes"][0]["allowed"], json!(["accept","reject"]));
+        for op in ["approve", "complete", "dispatch", "retry", "correct"] {
+            assert!(act(&st, &f, "task", op, "").is_err());
+        }
+        assert!(act(&st, &f, "task", "accept", "replacement").is_err());
+        let accepted = act(&st, &f, "task", "accept", answer)?;
+        assert_eq!(accepted["nodes"][0]["attempt"], 1);
+        assert_eq!(accepted["usedAgentTurns"], 1);
+        assert!(act(&st, &f, "task", "accept", answer).is_err());
+        let p = preview(&st, &accepted, "peer", "2")?;
+        assert_eq!(p["reviewInputs"], true);
+        let revoked = act(&st, &accepted, "task", "revoke", "证据变化")?;
+        assert_eq!(revoked["state"], "stopped");
+        assert!(preview(&st, &revoked, "peer", "2").is_err());
+    }
+    for damage in [
+        "UPDATE turns SET reply='changed'",
+        "UPDATE workflows SET snapshot=json_set(snapshot,'$.definition.nodes[0].acceptance','changed')",
+        "UPDATE sessions SET project=2 WHERE id=1",
+        "UPDATE workflow_interlock SET closed=1",
+    ] {
+        let (st, f) = submitted("report")?;
+        st.0.execute_batch(damage)?;
+        assert!(act(&st, &f, "task", "accept", "report").is_err(), "{damage}");
+    }
+    Ok(())
+}
+
+#[test]
+fn refusal_can_be_rejected_without_spending_or_replaying_and_legacy_done_is_inert() -> Result<()> {
+    let (st, f) = submitted("暂未完成，等待补充数据。")?;
+    let rejected = act(&st, &f, "task", "reject", "缺少数据")?;
+    assert_eq!(rejected["state"], "failed");
+    assert_eq!(rejected["usedAgentTurns"], 1);
+    assert!(preview(&st, &rejected, "peer", "2").is_err());
+    let (st, f) = submitted("report")?;
+    let accepted = act(&st, &f, "task", "accept", "report")?;
+    st.0.execute_batch("UPDATE workflow_events SET event=json_remove(event,'$.accepted')")?;
+    assert!(preview(&st, &accepted, "peer", "2").is_err());
+    let old = read(&st, &accepted)?;
+    assert_eq!(old["state"], "stopped");
+    assert_eq!(old["nodes"][0]["result"], "report");
+    assert_eq!(read(&st, &old)?["revision"],old["revision"]);
+    Ok(())
+}
+
+#[test]
+fn local_stop_targets_only_registered_owner_and_late_reply_cannot_be_delivered() -> Result<()> {
+    let st = fixture()?;
+    let f = start(&st, vec![spec("task", "agent", &[])])?;
+    let p = dispatch_first(&st, &f)?;
+    inject(&st, 1, REQUEST, p["prompt"].as_str().unwrap(), Some("late result"))?;
+    let ctrl = crate::stop::Control::default();
+    ctrl.reserve_workflow("run", 1, REQUEST, "thread-1", || Ok(()))?;
+    let host = Host::new(crate::app_data::fixture_dir("stop-scoped"));
+    let stopped = control(&st, &read(&st, &f)?, "stop")?;
+    assert_eq!(interlock::cancel_stopped(&ctrl, &host, &stopped),1);
+    assert!(ctrl.requested()?);
+    receipt::startup(&st.0, T + 300)?;
+    let f = read(&st, &stopped)?;
+    assert_eq!(f["state"], "stopped");
+    assert_eq!(f["nodes"][0]["result"], "");
+    Ok(())
+}
+
+#[test]
+fn moved_history_and_null_commits_cannot_supply_workflow_evidence() -> Result<()> {
+    let st = fixture()?;
+    let f = start(&st, vec![spec("task", "agent", &[])])?;
+    st.0.execute_batch("UPDATE sessions SET thread='foreign' WHERE id=1;
+        INSERT INTO session_lifecycle(session, archived, revision) VALUES (1,0,1)")?;
+    assert!(preview(&st, &f, "task", "1").is_err());
+    assert!(preview(&st, &f, "task", "2").is_ok());
+    assert!(!validation::valid_link(&"0".repeat(40)));
+    assert!(!validation::valid_link(&format!("https://github.com/example/repo/commit/{}", "0".repeat(40))));
+    Ok(())
+}

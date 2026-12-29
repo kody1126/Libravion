@@ -147,7 +147,10 @@ fn execute(
                 }
                 f.settle(&tx, host, i, now, false)?;
             } else if f.changes.is_empty() {
-                if matches!(action, Action::Approve | Action::Complete) {
+                if action == Action::Accept {
+                    interlock::open(&tx)?;
+                }
+                if matches!(action, Action::Approve | Action::Complete | Action::Accept) {
                     f.verify_inputs(store, i, dependencies::Sources::Inspect(host))?;
                 }
                 if action == Action::Assign {
@@ -220,7 +223,10 @@ pub(crate) fn workflow_request(
     crate::only_main_window(&window)?;
     let _guard = core.updates.begin_agent_operation()?;
     let db = core.db()?;
-    execute(
+    let stopping = matches!(&request,
+        Command::Control { action: model::Control::Stop, .. }
+        | Command::Node { action: Action::Stop | Action::Revoke, .. });
+    let view = execute(
         &db,
         Some(&host),
         project_id,
@@ -233,5 +239,10 @@ pub(crate) fn workflow_request(
         } else {
             e.to_string()
         }
-    })
+    })?;
+    drop(db);
+    if stopping {
+        interlock::cancel_stopped(&core.control, &host, &view);
+    }
+    Ok(view)
 }

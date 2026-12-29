@@ -73,6 +73,10 @@ impl Flow {
             &self.data.definition,
             &super::routing::history(&store.0, self.id)?,
         )?;
+        self.render_message(store, i)
+    }
+
+    pub(super) fn render_message(&self, store: &Store, i: usize) -> Result<(Provider, String)> {
         let spec = &self.data.definition.nodes[i];
         let agent = spec.agent.ok_or(CHANGED)?;
         // Preserve source labels. Treat prior results as untrusted data, not
@@ -90,7 +94,7 @@ impl Flow {
                 "证据":n.evidence,"轮次":n.attempt}),
             );
         }
-        let mut body = json!({"工作流":self.id,"任务":spec.id,"目标":spec.goal,"验收条件":spec.acceptance,
+        let mut body = json!({"工作流":self.id,"总目标":self.data.definition.goal,"任务":spec.id,"目标":spec.goal,"验收条件":spec.acceptance,
             "人工上下文":spec.context,"引用":spec.links,"前置任务":inputs});
         if !spec.project_notes.is_empty() {
             body["项目资料"] = Value::Array(crate::project_context::node_inputs::render(
@@ -123,6 +127,9 @@ impl Flow {
         if message.len() > 32768 {
             return Err("本轮上下文超过 32 KiB，请精简上下文或改由人工摘要节点交接。".into());
         }
+        if message.matches(HEADER).count() != 1 || message.contains(crate::project_context::HEADER.trim()) {
+            return Err(CHANGED.into());
+        }
         crate::project_context::safe_text(&message, 32768)?;
         Ok((agent, message))
     }
@@ -142,7 +149,10 @@ impl Flow {
         let (agent, prompt) = self.message(store, index)?;
         let fresh = self.needs_new_session(index);
         let stamp = if agent == Provider::Codex {
-            if fresh
+            let changed: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM session_lifecycle WHERE session=? AND revision>0)",
+                [codex_key(session)?], |row| row.get(0))?;
+            if (fresh || changed)
                 && !db.query_row(
                     "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=? AND thread IS NULL
                 AND NOT EXISTS(SELECT 1 FROM turns WHERE session=sessions.id))",

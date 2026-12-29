@@ -61,6 +61,7 @@ impl Flow {
     pub(super) fn record(&mut self, index: Option<usize>, title: &str) {
         let node = index.map(|i| &self.data.nodes[i]);
         self.changes.push(Event {
+            accepted: None,
             seq: 0,
             time: 0,
             node_id: node.map(|n| n.id.clone()),
@@ -74,7 +75,7 @@ impl Flow {
             session_id: node.and_then(|n| n.session_id.clone()),
             request_id: node.and_then(|n| n.request_id.clone()),
             result: node
-                .filter(|n| matches!(n.state, State::Done | State::Failed))
+                .filter(|n| matches!(n.state, State::Submitted | State::Done | State::Failed))
                 .map(|n| n.result.clone())
                 .unwrap_or_default(),
         });
@@ -100,7 +101,7 @@ impl Flow {
             .zip(&self.data.nodes)
             .filter(|(spec, n)| {
                 spec.kind == Kind::Agent
-                    && !matches!(n.state, State::Done | State::Running | State::Unknown)
+                    && !matches!(n.state, State::Done | State::Submitted | State::Running | State::Unknown)
             })
             .count();
         usize::from(self.data.used_agent_turns) + outstanding
@@ -118,7 +119,7 @@ impl Flow {
         use Action::*;
         let node = &self.data.nodes[index];
         let spec = &self.data.definition.nodes[index];
-        if spec.kind == Kind::Approval && node.state == State::Done && !self.data.stop_requested {
+        if matches!(spec.kind, Kind::Approval | Kind::Agent) && node.state == State::Done && !self.data.stop_requested {
             return vec![Revoke];
         }
         if node.state == State::Unknown {
@@ -135,6 +136,13 @@ impl Flow {
             || matches!(node.state, State::Stopped | State::Done)
         {
             return vec![];
+        }
+        if node.state == State::Submitted {
+            return if self.state == Status::Active && self.parents_ready(index) {
+                vec![Accept, Reject]
+            } else {
+                vec![]
+            };
         }
         let mut actions = vec![];
         if !super::routing::paired(&self.data.definition, &spec.id) {
@@ -209,13 +217,17 @@ impl Flow {
         self.record(None, message);
         Ok(())
     }
-    fn halt(&mut self, reason: &str) {
+    pub(super) fn halt(&mut self, reason: &str) {
         self.data.stop_requested = true;
         self.state = Status::Stopping;
         self.record(None, reason);
         for i in 0..self.data.nodes.len() {
             let node = &mut self.data.nodes[i];
-            if matches!(node.state, State::Pending | State::Blocked | State::Waiting) {
+            if node.state == State::Submitted {
+                node.state = State::Stopped;
+                node.detail = "工作流已停止，回复未验收".into();
+                self.record(Some(i), "停止验收");
+            } else if matches!(node.state, State::Pending | State::Blocked | State::Waiting) {
                 node.state = State::Stopped;
                 node.detail = "未派发，工作流已停止".into();
                 self.record(Some(i), "停止未执行的任务");
@@ -248,7 +260,7 @@ impl Flow {
         use Action::*;
         if (action == Assign) != agent.is_some()
             || !matches!(action, Complete | Approve | Reject) && !evidence.is_empty()
-            || !matches!(action, Complete | Approve | Reject | Revoke | Correct) && !value.is_empty()
+            || !matches!(action, Accept | Complete | Approve | Reject | Revoke | Correct) && !value.is_empty()
         {
             return Err("请仅提交本次操作需要的内容。".into());
         }
@@ -267,6 +279,20 @@ impl Flow {
                 self.record(Some(i), "人工撤销批准");
                 self.halt("已撤销批准，停止新任务。在途请求仍需逐一核对");
                 return Ok(());
+            }
+            Accept => {
+                // The exact text reviewed in this revision, never a replacement.
+                if value != node.result { return Err(DENIED.into()); }
+                node.state = State::Done;
+                node.detail = super::dependencies::ACCEPTED.into();
+                super::dependencies::ACCEPTED
+            }
+            Reject if node.state == State::Submitted => {
+                text(&value, 512, false)?;
+                node.result.clear();
+                node.detail = value;
+                node.state = State::Failed;
+                "人工驳回 Agent 成果"
             }
             Complete | Approve | Reject => {
                 if action == Reject {
@@ -329,6 +355,9 @@ impl Flow {
             Dispatch | Reconcile | Rework => return Err(DENIED.into()),
         };
         self.record(Some(i), message);
+        if action == Accept {
+            self.changes.last_mut().ok_or(DENIED)?.accepted = Some(true);
+        }
         Ok(())
     }
 

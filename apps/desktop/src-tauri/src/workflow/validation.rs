@@ -17,11 +17,21 @@ pub(super) fn text(value: &str, max: usize, optional: bool) -> Ipc<()> {
 // and known placeholders here, without treating arbitrary prose as proof that
 // an assignment was carried out. The reviewer must examine the actual result.
 pub(crate) fn deliverable(value: &str, max: usize) -> Ipc<()> {
+    if value.trim().to_ascii_lowercase().starts_with("error:") || value.trim().to_ascii_lowercase().starts_with("failed:") {
+        return Err("请提供可复核的交付说明。".into());
+    }
+    submission(value, max)
+}
+
+// A diagnostic report can itself be the requested work. This only
+// determines eligibility for manual review, never acceptance.
+pub(super) fn submission(value: &str, max: usize) -> Ipc<()> {
     text(value, max, false)?;
     let normalized = value.to_lowercase();
     let compact: String = normalized.chars().filter(|v| v.is_alphanumeric()).collect();
     let words = normalized.trim_start_matches(|v: char| !v.is_alphanumeric());
-    if compact.is_empty()
+    if value.contains(super::HEADER) || value.contains(crate::project_context::HEADER.trim())
+        || compact.is_empty()
         || [
             "tbd todo na none null unknown pending placeholder wip failed failure error cancelled canceled",
             "refused rejected denied notcompleted unavailable noresult nooutput incomplete notdone",
@@ -33,7 +43,7 @@ pub(crate) fn deliverable(value: &str, max: usize) -> Ipc<()> {
             "任务已取消","任务已失败","本轮没有可用回复"].iter().any(|prefix|compact.starts_with(prefix))
         || ["i can't help","i can’t help","i cannot help","i cannot comply","i can't comply",
             "i cannot complete","i can't complete","i'm sorry, but i can't","sorry, i can't",
-            "i am unable to comply","request refused","task failed:", "failed:", "error:"]
+            "i am unable to comply","request refused","task failed:"]
             .iter().any(|prefix|words.starts_with(prefix))
     {
         return Err("请提供可复核的实际结果。占位、拒绝、失败和取消不能作为交付。".into());
@@ -51,7 +61,7 @@ fn slug(value: &str, max: usize, dot: bool) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-') || dot && b == b'.')
 }
 fn sha(value: &str) -> bool {
-    value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit())
+    value.len() == 40 && value.bytes().any(|b| b != b'0') && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn positive_number(id: &str) -> bool {

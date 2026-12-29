@@ -335,6 +335,8 @@ fn real_offline_git_reference_rechecks_snapshot_before_saving_and_never_sends_pa
     let send = f.approve(&json!([item]), "codex")?;
     let message = send["preview"].as_str().unwrap();
     assert!(message.contains("README.md") && !message.contains("合成改动"));
+    fs::write(repo.join("README.md"), "unreviewed change")?;
+    assert!(f.approve(&json!([item]), "codex").is_err());
     f.close()
 }
 
@@ -403,6 +405,7 @@ fn git_excerpt_requires_the_same_result_binding_and_single_use_review() -> Resul
     let stale = f.transfer(preview())?;
     // Even a change outside the excerpt invalidates the reviewed snapshot.
     fs::write(&file, text.replace("outside", "replacement"))?;
+    assert!(f.approve(&items, "codex").is_err(), "saved excerpt has drifted");
     assert!(f.transfer(confirm(&stale)).is_err());
     assert!(f.transfer(preview()).is_err());
     fs::write(&file, text)?;

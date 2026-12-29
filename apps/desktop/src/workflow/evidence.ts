@@ -9,6 +9,7 @@ export function githubKind(url: string): string | null {
   const parts = repoPath.exec(url.slice(root.length))
   if (!parts || parts[2] === '.' || parts[2] === '..') return null
   const path = parts[3]!
+  if (/^commit\/0{40}$/.test(path)) return null
   if (/^commit\/[a-fA-F\d]{40}$/.test(path)) return '提交'
   const run = /^(issues|pull|actions\/runs)\/(\d+)$/.exec(path)
   if (run && positive(run[2]!)) return run[1] === 'issues' ? 'Issue' : run[1] === 'pull' ? 'PR' : 'Actions 运行'

@@ -17,7 +17,11 @@ fn finish(st: &Store, flow: &Value, answer: Option<&str>) -> Result<Value> {
     f.settle(&st.0, None, 0, T + 300, answer.is_none())?;
     f.advance(&st.0)?;
     f.save(&st.0, T + 300)?;
-    f.view(&st.0)
+    let view = f.view(&st.0)?;
+    if let Some(text) = answer {
+        return act(st, &view, "task", "accept", text);
+    }
+    Ok(view)
 }
 
 #[test]
@@ -242,6 +246,12 @@ fn ordered_lists_use_explicit_dependencies_and_parallelism_is_only_a_draft() -> 
     for (prefix, parallel) in [
         ("研究，分别并行", true),
         ("禁止并行处理", false),
+        ("不能并行处理", false),
+        ("不要使用并行处理", false),
+        ("别并行处理", false),
+        ("切勿并行处理", false),
+        ("do not run in parallel", false),
+        ("never run in parallel", false),
         ("并行处理，修复代码", false),
         ("并行处理，登录", false),
     ] {
@@ -361,7 +371,7 @@ fn invalid_legacy_backup_does_not_hide_approvals_stop_or_reconciliation() -> Res
     f.settle(&st.0, None, 0, T + 300, false)?;
     f.advance(&st.0)?;
     f.save(&st.0, T + 300)?;
-    let done = read(&st, &run)?;
+    let done = act(&st, &read(&st, &run)?, "task", "accept", "完成的资料核对")?;
     assert_eq!(done["nodes"][0]["state"], "done");
     assert_eq!(done["usedAgentTurns"], 1);
     assert!(preview(&st, &done, "left", "2").is_err());

@@ -3638,7 +3638,7 @@ impl Host {
                 return Err("隔离连接不能使用个人账户额度，已阻止发送。".into());
             }
         }
-        if text.trim().starts_with(crate::workflow::HEADER) != admission.is_some() {
+        if text.contains(crate::workflow::HEADER) != admission.is_some() {
             return Err(crate::workflow::CHANGED.into());
         }
         let handoff = self.check_context_dispatch(
@@ -3956,6 +3956,12 @@ impl Host {
                     return Err(format!("{WRITE} · {UNKNOWN} · {error}"));
                 }
                 inner.book = next;
+                if outcome.stop_reason == "rpc_error_-32001" {
+                    if let Some(conn) = inner.connections.get_mut(&key) {
+                        conn.blocked = true;
+                        conn.block_reason = Some("ACP 已拒绝请求，请断开并核对登录。".into());
+                    }
+                }
                 event(emit, "terminal", json!(outcome.stop_reason), outcome.message_id.as_deref());
                 event(emit, "committed", json!(outcome.business_result), outcome.message_id.as_deref());
                 Ok(())

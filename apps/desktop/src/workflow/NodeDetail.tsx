@@ -79,7 +79,7 @@ function Actions({ flow, node, run, disabled, pending, sessions, send, change }:
     <button tabIndex={0} type="button" disabled={disabled || !allowed('reconcile')} onClick={() => act('reconcile')}>核对请求结果</button>
     <Isolation key={run.requestId} flow={flow} run={run} disabled={disabled || !allowed('reconcile')} change={change} />
   </div>
-  if (node.kind === 'approval' && run.state === 'done' && allowed('revoke')) {
+  if (run.state === 'done' && allowed('revoke')) {
     if (!stop) return <button tabIndex={0} type="button" disabled={disabled} onClick={() => setStop(true)}>撤销批准</button>
     return <div className="wf-note wf-stack">
       <p>撤销将停止整个流程的后续派发，原决定保留。已发送的任务仍须到关联会话核对和停止。</p>
@@ -96,6 +96,17 @@ function Actions({ flow, node, run, disabled, pending, sessions, send, change }:
   if (flow.state === 'draft' || flow.state === 'done' || flow.state === 'stopped') return null
 
   return <div className="wf-stack">
+    {run.state === 'submitted' && node.kind === 'agent' && <div className="wf-note wf-stack">
+      <p>请对照目标和验收标准核对本轮原文。拒答、占位或未完成的回复应驳回。验收通过后，后续任务可使用这份结果。</p>
+      <TextField label="驳回原因（驳回时必填）" rows={2} value={note} limit={512} onChange={setNote} disabled={disabled} />
+      <div className="lr-toolbar">
+        <button type="button" disabled={disabled || !allowed('accept') || !!note.trim()}
+          onClick={() => act('accept', run.result)}>验收通过并解锁后续任务</button>
+        <button type="button" disabled={disabled || !allowed('reject') || !note.trim() || lengthOf(note) > 512}
+          onClick={() => act('reject', note.trim())}>驳回成果</button>
+      </div>
+      {flow.state === 'paused' && <small>请先继续工作流，再验收成果。</small>}
+    </div>}
     {allowed('assign') && <RouteOptions run={run} sessions={sessions} select={setAgent} disabled={disabled} />}
     {allowed('assign') && node.kind === 'agent' && <div className="wf-fields">
       <AgentSelect value={agent} onChange={setAgent} disabled={disabled} blocked={blocked} />
@@ -192,7 +203,7 @@ export function NodeDetail(props: Args) {
           <button tabIndex={0} type="button" className="lr-row" onClick={() => choose(id)}>
             <span>{dep.title} · {executor(dep)}</span><Status state={status.state} approval={dep.kind === 'approval'} />
           </button>
-          {status.result && <p className="wf-text">{conversationText(status.result)}</p>}
+          {status.state === 'done' && status.result && <p className="wf-text">{conversationText(status.result)}</p>}
           {status.evidence.length > 0 && <Evidence items={status.evidence} />}
         </div>
       })}
@@ -208,6 +219,6 @@ export function NodeDetail(props: Args) {
       <button tabIndex={0} type="button" disabled={!linked} onClick={() => linked && onOpenSession(linked.agent, linked.id)}>打开会话</button>
     </div>}
     <Replanning {...props} key={flow.revision + ':' + node.id} />
-    <Actions {...props} key={JSON.stringify([flow.id, node.id, node.agent, run.state, run.attempt, node.kind === 'approval' ? flow.revision : null])} />
+    <Actions {...props} key={JSON.stringify([flow.id, node.id, node.agent, run.state, run.attempt, node.kind === 'approval' || run.state === 'submitted' ? flow.revision : null])} />
   </section>
 }

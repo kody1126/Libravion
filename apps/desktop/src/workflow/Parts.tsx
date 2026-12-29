@@ -5,7 +5,7 @@ import { agentName, executor, layers, lengthOf, routable } from './model'
 const states: Record<RunState | NodeState, [string, string]> = {
   draft: ['草稿', 'neutral'], pending: ['未开始', 'neutral'],
   active: ['已启动', 'running'], running: ['运行中', 'running'],
-  paused: ['已暂停', 'waiting'], waiting: ['等待中', 'waiting'],
+  submitted: ['待验收', 'governance'], paused: ['已暂停', 'waiting'], waiting: ['等待中', 'waiting'],
   stopping: ['停止中', 'waiting'], stopped: ['已停止', 'neutral'],
   failed: ['失败', 'danger'], done: ['已完成', 'ready'],
   blocked: ['等待上游', 'waiting'], unknown: ['状态未知', 'unknown'],

@@ -377,3 +377,15 @@ fn updater_cannot_clean_a_staging_name_it_failed_to_create() {
     assert_eq!(fs::read(existing.unwrap()).unwrap(), b"other writer");
     assert_eq!(fs::read(path).unwrap(), b"prior");
 }
+
+#[test]
+fn pending_worktree_vetoes_update_without_removing_the_journal() {
+    let root = temp_root("pending-worktree");
+    let (data, _, _) = seed_install(&root);
+    let service = Service::load(&data, "2.0.0").unwrap();
+    service.check_tier1a_interlock().unwrap();
+    let journal = data.data_root.join("worktree-fixture-1.pending");
+    fs::write(&journal, b"fixture").unwrap();
+    assert!(service.check_tier1a_interlock().is_err());
+    assert_eq!(fs::read(journal).unwrap(), b"fixture");
+}

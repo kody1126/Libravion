@@ -193,7 +193,7 @@ fn check(root: &Path, name: &str, expected: &str) -> Result<()> {
         assert_eq!(reconcile(&st, &h, &r)?["revision"], r["revision"]);
     } else {
         assert!(reconcile(&st, &h, &f).is_err());
-        if expected == "done" {
+        if expected == "submitted" {
             assert_eq!(n["result"], "Hello world")
         } else {
             assert!(n["detail"].as_str().unwrap().contains("未送出"))
@@ -225,7 +225,7 @@ fn prequeue_and_postqueue_cuts_reopen_without_release_or_replay_by_absence() -> 
         check(&root, name, "unknown")?
     }
     for name in ["terminal", "committed"] {
-        check(&root, name, "done")?
+        check(&root, name, "submitted")?
     }
     fs::remove_dir_all(root)?;
     Ok(())
@@ -429,7 +429,7 @@ fn write_and_directory_sync_errors_do_not_unilaterally_settle_or_resend() -> Res
                 f
             };
             let state = match (phase, after_rename) {
-                ("completed", true) => "done",
+                ("completed", true) => "submitted",
                 ("completed", false) => "unknown",
                 _ => "failed",
             };
@@ -519,7 +519,7 @@ fn quarantine_is_audited_and_blocks_ordinary_use_until_matching_evidence() -> Re
 fn legacy_terminals_still_reconcile_but_preflight_requires_a_new_proof() -> Result<()> {
     let root = temp_root("workflow-acp-legacy");
     frames(&root)?;
-    for (cut, expected) in [("reserved", "unknown"), ("terminal", "done")] {
+    for (cut, expected) in [("reserved", "unknown"), ("terminal", "submitted")] {
         let dir = root.join(cut);
         let path = dir.join("workspace.db");
         {

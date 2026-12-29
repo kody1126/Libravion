@@ -5,6 +5,7 @@ use super::{model::*, routing, validation::deliverable, Receipt, Target};
 use crate::{native_preview::Host, provider_driver::Provider, Result, Store};
 use rusqlite::{params, Connection, OptionalExtension};
 
+pub(super) const ACCEPTED: &str = "人工验收 Agent 成果";
 const INVALID: &str = "前置结果与原始记录不一致。请保留记录，核对来源后重新安排。";
 
 impl Flow {
@@ -22,10 +23,11 @@ impl Flow {
         !spec.depends_on.is_empty() || routing::paired(&self.data.definition, &spec.id)
     }
 
-    pub(super) fn verify_history(&self, db: &Connection) -> Result<()> {
+    pub(super) fn verify_history(&mut self, db: &Connection) -> Result<()> {
         if self.state == Status::Done && self.data.nodes.iter().any(|n| n.state != State::Done) {
             return Err(INVALID.into());
         }
+        let mut legacy = Vec::new();
         let mut log = db.prepare(
             "SELECT seq,revision,event FROM workflow_events
             WHERE flow=? AND json_extract(event,'$.nodeId')=? ORDER BY seq DESC LIMIT 1",
@@ -35,13 +37,13 @@ impl Flow {
             if !self.data.stop_requested
                 && matches!(
                     n.state,
-                    State::Running | State::Waiting | State::Unknown | State::Done
+                    State::Running | State::Waiting | State::Unknown | State::Submitted | State::Done
                 )
                 && !self.parents_ready(i)
             {
                 return Err(INVALID.into());
             }
-            if n.state != State::Done {
+            if !matches!(n.state, State::Submitted | State::Done) {
                 continue;
             }
             let (seq, revision, raw): (i64, i64, String) = log
@@ -55,7 +57,8 @@ impl Flow {
                 || e.seq != seq
                 || revision > self.revision
                 || e.time > self.updated
-                || e.state != "done"
+                || e.state != if n.state == State::Submitted { "submitted" } else { "done" }
+                || (n.state == State::Submitted && spec.kind != Kind::Agent)
                 || e.attempt != n.attempt
                 || e.agent != spec.agent
                 || e.session_id != n.session_id
@@ -67,12 +70,41 @@ impl Flow {
             {
                 return Err(INVALID.into());
             }
-            if spec.kind != Kind::Approval || !n.result.is_empty() {
+            if spec.kind == Kind::Agent {
+                super::validation::submission(&n.result, 4000)?;
+            } else if spec.kind != Kind::Approval || !n.result.is_empty() {
                 deliverable(&n.result, 4000)?;
             }
             if spec.kind == Kind::Agent {
                 self.completed_attempt(db, i)?;
+                if n.state == State::Done {
+                    // Delegation may have appended a later node event. Look
+                    // up the decision for this exact submission separately.
+                    let accepted: bool = db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM workflow_events a JOIN workflow_events s
+                         ON s.flow=a.flow AND s.seq<a.seq AND s.revision<a.revision
+                         WHERE a.flow=?1 AND a.revision<=?2 AND json_extract(a.event,'$.accepted')=1
+                         AND json_extract(a.event,'$.state')='done' AND json_extract(s.event,'$.state')='submitted'
+                         AND json_extract(a.event,'$.nodeId')=?3 AND json_extract(s.event,'$.nodeId')=?3
+                         AND json_extract(a.event,'$.attempt')=?4 AND json_extract(s.event,'$.attempt')=?4
+                         AND json_extract(a.event,'$.requestId')=?5 AND json_extract(s.event,'$.requestId')=?5
+                         AND json_extract(a.event,'$.sessionId')=?6 AND json_extract(s.event,'$.sessionId')=?6
+                         AND json_extract(a.event,'$.result')=?7 AND json_extract(s.event,'$.result')=?7
+                         AND json_extract(a.event,'$.agent')=?8 AND json_extract(s.event,'$.agent')=?8)",
+                        params![self.id, self.revision, n.id, n.attempt, n.request_id, n.session_id,
+                            n.result, serde_json::to_value(spec.agent)?.as_str()], |r| r.get(0))?;
+                    if !accepted { legacy.push(i); }
+                }
             }
+        }
+        if !legacy.is_empty() {
+            for i in legacy {
+                let node = &mut self.data.nodes[i];
+                node.state = State::Stopped;
+                node.detail = "旧版回执未经验收，已保留原文。请核对后复制为草稿。".into();
+                self.record(Some(i), "旧版回复未验收");
+            }
+            self.halt("旧版回执没有验收记录，停止后续派发");
         }
         Ok(())
     }
@@ -102,7 +134,10 @@ impl Flow {
 
     pub(super) fn verify_inputs(&self, store: &Store, i: usize, source: Sources<'_>) -> Result<()> {
         let d = &self.data.definition;
-        let upstream = routing::upstream(d, &d.nodes[i].id);
+        let mut upstream = routing::upstream(d, &d.nodes[i].id);
+        if self.data.nodes[i].state == State::Submitted {
+            upstream.insert(&d.nodes[i].id);
+        }
         for (j, spec) in d
             .nodes
             .iter()
@@ -110,7 +145,7 @@ impl Flow {
             .filter(|(_, s)| upstream.contains(s.id.as_str()))
         {
             let node = &self.data.nodes[j];
-            if node.state != State::Done {
+            if node.state != State::Done && !(j == i && node.state == State::Submitted) {
                 return Err(INVALID.into());
             }
             if !spec.project_notes.is_empty() {
@@ -125,6 +160,11 @@ impl Flow {
             }
             let agent = spec.agent.ok_or(INVALID)?;
             let (proof, started) = self.completed_attempt(&store.0, j)?;
+            // Rebuild the approved payload to catch drift of the goal,
+            // criteria, selected records and upstream evidence.
+            if super::hash(self.render_message(store, j)?.1)? != proof {
+                return Err(INVALID.into());
+            }
             let target = Target {
                 project: self.project,
                 flow: self.id,

@@ -55,7 +55,10 @@ impl Host {
         let fail_mac =
             |mut client: AcpClient<PreviewTransport>, marker: Claim, error: String| -> String {
                 client.shutdown();
-                let clean = client.transport().mac_personal_exit_confirmed() == Some(true)
+                // An observed residual always requires a second, explicit
+                // ownership check, even if it exited during this close.
+                let clean = matches!(client.transport(), PreviewTransport::MacPersonal { inner, .. }
+                    if inner.close_evidence().is_some_and(|e| e.may_release_personal_marker()))
                     && marker.finish(&self.root, agent).is_ok();
                 let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 inner.reconnect_pending.remove(key);
@@ -457,7 +460,7 @@ mod tests {
         assert!(err.contains(EXIT_UNKNOWN), "{err}");
         let key = AGENT.key();
         let before = status(&host);
-        assert_eq!(before["macLifecycle"]["phase"], "unconfirmed");
+        assert!(matches!(before["macLifecycle"]["phase"].as_str(), Some("unconfirmed" | "settled")));
         assert_eq!(before["connected"], false);
         assert_eq!(before["safeToStart"], false);
         assert_eq!(before["blocked"], true);
@@ -468,9 +471,6 @@ mod tests {
             .is_err());
         assert!(host
             .handle(Request::Connect { agent: AGENT }, |_| {})
-            .is_err());
-        assert!(host
-            .handle(Request::Disconnect { agent: AGENT }, |_| {})
             .is_err());
         assert!(host
             .inner

@@ -135,7 +135,7 @@ fn changed_native_reply_or_moved_session_cannot_be_approved_or_reused() -> Resul
         loaded.settle(&st.0, None, 0, T + 300, false)?;
         loaded.advance(&st.0)?;
         loaded.save(&st.0, T + 300)?;
-        let done = read(&st, &f)?;
+        let done = act(&st, &read(&st, &f)?, "task", "accept", "measured result")?;
         let p = preview(&st, &done, "follow", "2")?;
         let mut b = binding(&done, "follow", &p)?;
         if p["reviewInputs"] == true {

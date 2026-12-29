@@ -258,7 +258,7 @@ impl Host {
         effort: Option<&str>,
         text: &str,
     ) -> Result<Option<String>, String> {
-        if !text.trim().starts_with(HEADER) {
+        if !text.contains(HEADER.trim()) {
             return Ok(None);
         }
         let mut slot = self.context_grant.lock().map_err(|_| HANDOFF_INVALID)?;

@@ -80,9 +80,21 @@ pub(super) fn handle(_: &mut Store, _: &Host, _: i64, _: i64, _: Action) -> Resu
     Err("此系统暂不支持项目 Markdown 和 Git 引用。".into())
 }
 
+pub(super) fn check_snapshot(db: &Store, project: i64, binding: &str, entry: &Entry) -> Result<()> {
+    check_binding(db, project, binding)?;
+    if matches!(entry.origin, Origin::Git { .. }) {
+        let current = crate::project_git::context_reference(db, project)?;
+        let stamp = current.lines().find_map(|s| s.strip_prefix("差异引用 "));
+        let excerpt = entry.body.lines().nth(1).and_then(|s| s.strip_prefix("快照 "));
+        if current != entry.body && !(entry.body.starts_with("工作树摘录 · ")
+            && stamp.is_some_and(|s| s.len() == 64 && Some(s) == excerpt)) {
+            return Err("Git 工作树与保存的快照不一致，请重新预览。".into());
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn check_binding(db: &Store, project: i64, expected: &str) -> Result<()> {
-    // Saved records are historical snapshots. Recheck where they came from,
-    // without silently reading another file or invoking Git on every send.
     #[cfg(target_os = "macos")]
     if document::Root::open(db, project, None)?.binding == expected {
         return Ok(());

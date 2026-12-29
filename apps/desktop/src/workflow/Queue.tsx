@@ -25,7 +25,7 @@ async function read(projectId: number) {
       !item.flowId || !item.revision || item.priority > 9 || !Object.hasOwn(kinds, item.kind) ||
       (item.agent !== null && !agents.includes(item.agent) && !isLegacyGrok(item.agent)) || !/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/.test(item.nodeId) ||
       !['active','paused','unknown','failed','stopping'].includes(item.flowState) ||
-      !['pending','waiting','running','unknown','failed','blocked'].includes(item.state) ||
+      !['pending','submitted', 'waiting','running','unknown','failed','blocked'].includes(item.state) ||
       ![item.title, item.flow].every(s => typeof s === 'string' && !!s.trim() && conversationText(s) === s)) throw Error()
     seen.add(id)
   }

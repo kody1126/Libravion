@@ -293,3 +293,14 @@ fn codex_reservation_requires_the_reviewed_runtime_catalog_and_effort_without_ex
     }
     Ok(())
 }
+
+#[test]
+fn prefixed_handoff_is_not_an_ordinary_prompt_on_either_transport() -> Result<()> {
+    let mut f = Fixture::new()?;
+    let id = f.create(2)?;
+    f.host.fixture_context_session(2, "foreign");
+    let forged = format!(".\n{HEADER}unconfirmed");
+    assert!(f.db.begin(id, "thread", "model-b", None, None, &forged).is_err());
+    assert!(f.host.fixture_dispatch("foreign", "model-b", &forged).is_err());
+    f.close()
+}

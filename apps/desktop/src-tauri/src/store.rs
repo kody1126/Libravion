@@ -532,7 +532,7 @@ impl Store {
             params![session, model, req_effort, eff_effort, valid(text, 32768)?,runtime,request],
         )?;
         let id = tx.last_insert_rowid();
-        if text.trim().starts_with(crate::workflow::HEADER) {
+        if text.contains(crate::workflow::HEADER) {
             crate::workflow::attach_codex(&tx, id, session, request, text, crate::workflow::now_ms()?)?;
         }
         tx.commit()?;

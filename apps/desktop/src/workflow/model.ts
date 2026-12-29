@@ -71,6 +71,7 @@ export function linkProblem(raw: string[]): string {
   if (refs.length > limits.links) return '最多可添加 8 条引用。'
   if (new Set(refs).size !== refs.length) return '请去掉重复引用。'
   if (refs.some(ref => {
+    if (/^0{40}$/.test(ref)) return true
     if (/^[a-f\d]{40}$/i.test(ref) || /^worktree:[\w-]{1,64}$/.test(ref)) return false
     return !githubKind(ref)
   })) {

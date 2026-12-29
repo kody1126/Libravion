@@ -108,7 +108,7 @@ function History({ flow, selected, sessions, onOpenSession }: HistoryProps) {
 
 function initialSelection(flow: Flow) {
   return flow.nodes.find(n => n.state === 'unknown') ?? flow.nodes.find(n => n.state === 'failed') ??
-    flow.nodes.find(n => n.state === 'waiting' || n.state === 'running') ?? flow.nodes[0]!
+    flow.nodes.find(n => n.state === 'submitted' || n.state === 'waiting' || n.state === 'running') ?? flow.nodes[0]!
 }
 
 export function Run(props: RunProps & Edit & { selectedNode?: string | undefined }) {
