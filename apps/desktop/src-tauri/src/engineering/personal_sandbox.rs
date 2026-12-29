@@ -19,10 +19,32 @@ pub(crate) const MAX_PATCH_DIFF_BYTES: usize = 32 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct FilePreimage {
+    pub existed: bool,
+    pub sha256: Option<String>,
+    pub size_bytes: Option<u64>,
+    pub device_id: Option<u64>,
+    pub inode: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct PatchReceipt {
     pub relative_path: String,
     pub diff_sha256: String,
     pub diff_bytes: usize,
+    pub preimage: FilePreimage,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PatchApproval {
+    pub worktree_root: String,
+    pub base_sha: String,
+    pub relative_path: String,
+    pub preimage: FilePreimage,
+    pub diff_sha256: String,
+    pub target_sha256: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +54,8 @@ pub(crate) struct SnapshotEntry {
     pub existed: bool,
     pub sha256: Option<String>,
     pub backup_file: Option<String>,
+    #[serde(default)]
+    pub post_sha256: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +159,94 @@ fn ensure_no_symlink_escape(root: &Path, relative: &Path) -> Result<PathBuf> {
 }
 
 #[allow(dead_code)]
+fn ensure_safe_regular_meta(meta: &fs::Metadata) -> Result<()> {
+    if meta.file_type().is_symlink() {
+        return Err("工程路径包含符号链接，已拒绝".into());
+    }
+    if !meta.is_file() {
+        return Err("工程目标不是普通文件，已拒绝".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() > 1 {
+            return Err("工程目标包含硬链接，已拒绝".into());
+        }
+    }
+    Ok(())
+}
+
+#[allow(dead_code)]
+fn read_preimage(path: &Path) -> Result<FilePreimage> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            ensure_safe_regular_meta(&meta)?;
+            let mut bytes = Vec::new();
+            File::open(path)?.read_to_end(&mut bytes)?;
+            #[cfg(unix)]
+            let (device_id, inode) = {
+                use std::os::unix::fs::MetadataExt;
+                (Some(meta.dev()), Some(meta.ino()))
+            };
+            #[cfg(not(unix))]
+            let (device_id, inode) = (None, None);
+            Ok(FilePreimage {
+                existed: true,
+                sha256: Some(sha256_hex(&bytes)),
+                size_bytes: Some(bytes.len() as u64),
+                device_id,
+                inode,
+            })
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(FilePreimage {
+            existed: false,
+            sha256: None,
+            size_bytes: None,
+            device_id: None,
+            inode: None,
+        }),
+        Err(err) => Err(err.into()),
+    }
+}
+
+#[allow(dead_code)]
+fn ensure_snapshot_dir_isolated(worktree_root: &Path, snapshot_dir: &Path) -> Result<()> {
+    let mut probe = snapshot_dir.to_path_buf();
+    while !probe.as_os_str().is_empty() {
+        if let Ok(meta) = fs::symlink_metadata(&probe) {
+            if meta.file_type().is_symlink() {
+                return Err("快照目录路径包含符号链接，已拒绝".into());
+            }
+        }
+        if !probe.pop() {
+            break;
+        }
+    }
+    let existing = {
+        let mut cursor = snapshot_dir.to_path_buf();
+        let mut tail = Vec::new();
+        while !cursor.exists() {
+            let Some(name) = cursor.file_name().map(|s| s.to_os_string()) else {
+                break;
+            };
+            tail.push(name);
+            if !cursor.pop() {
+                break;
+            }
+        }
+        let mut resolved = cursor.canonicalize()?;
+        for part in tail.into_iter().rev() {
+            resolved.push(part);
+        }
+        resolved
+    };
+    if existing.starts_with(worktree_root) || worktree_root.starts_with(&existing) {
+        return Err("恢复快照目录必须与测试工作树完全隔离".into());
+    }
+    Ok(())
+}
+
+#[allow(dead_code)]
 pub(crate) fn validate_patch_target(
     worktree_root: &Path,
     relative_path: &Path,
@@ -151,12 +263,53 @@ pub(crate) fn validate_patch_target(
         return Err("测试工作树根目录无效".into());
     }
     let (normalized, display) = normalize_relative(relative_path)?;
-    let _ = ensure_no_symlink_escape(&canon_root, &normalized)?;
+    let full = ensure_no_symlink_escape(&canon_root, &normalized)?;
+    let preimage = read_preimage(&full)?;
     Ok(PatchReceipt {
         relative_path: display,
         diff_sha256: sha256_hex(diff_bytes),
         diff_bytes: diff_bytes.len(),
+        preimage,
     })
+}
+
+#[allow(dead_code)]
+pub(crate) fn verify_preimage_matches(
+    worktree_root: &Path,
+    receipt: &PatchReceipt,
+) -> Result<()> {
+    let canon_root = worktree_root.canonicalize()?;
+    let (normalized, _) = normalize_relative(Path::new(&receipt.relative_path))?;
+    let full = ensure_no_symlink_escape(&canon_root, &normalized)?;
+    let current = read_preimage(&full)?;
+    if current != receipt.preimage {
+        return Err("目标文件在预览后发生变化，已拒绝应用补丁".into());
+    }
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub(crate) fn verify_approval_matches(
+    worktree_root: &Path,
+    base_sha: &str,
+    receipt: &PatchReceipt,
+    approval: &PatchApproval,
+    target_bytes: Option<&[u8]>,
+) -> Result<()> {
+    let canon_root = worktree_root.canonicalize()?;
+    if approval.worktree_root != canon_root.display().to_string()
+        || approval.base_sha != base_sha
+        || approval.relative_path != receipt.relative_path
+        || approval.preimage != receipt.preimage
+        || approval.diff_sha256 != receipt.diff_sha256
+    {
+        return Err("审批记录与实际补丁目标或摘要不匹配，已拒绝".into());
+    }
+    let actual_target = target_bytes.map(sha256_hex);
+    if approval.target_sha256 != actual_target {
+        return Err("审批的目标文件内容摘要不一致，已拒绝".into());
+    }
+    verify_preimage_matches(&canon_root, receipt)
 }
 
 #[allow(dead_code)]
@@ -181,6 +334,7 @@ pub(crate) fn capture_recovery_snapshot(
     snapshot_dir: &Path,
 ) -> Result<RecoverySnapshot> {
     let canon_root = worktree_root.canonicalize()?;
+    ensure_snapshot_dir_isolated(&canon_root, snapshot_dir)?;
     fs::create_dir_all(snapshot_dir)?;
     #[cfg(unix)]
     {
@@ -193,9 +347,7 @@ pub(crate) fn capture_recovery_snapshot(
         let full = ensure_no_symlink_escape(&canon_root, &normalized)?;
         match fs::symlink_metadata(&full) {
             Ok(meta) => {
-                if !meta.is_file() {
-                    return Err("仅允许为普通文件创建恢复快照".into());
-                }
+                ensure_safe_regular_meta(&meta)?;
                 let mut bytes = Vec::new();
                 File::open(&full)?.read_to_end(&mut bytes)?;
                 let digest = sha256_hex(&bytes);
@@ -206,6 +358,7 @@ pub(crate) fn capture_recovery_snapshot(
                     existed: true,
                     sha256: Some(digest),
                     backup_file: Some(backup_name),
+                    post_sha256: None,
                 });
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -214,6 +367,7 @@ pub(crate) fn capture_recovery_snapshot(
                     existed: false,
                     sha256: None,
                     backup_file: None,
+                    post_sha256: None,
                 });
             }
             Err(err) => return Err(err.into()),
@@ -234,28 +388,82 @@ pub(crate) fn restore_recovery_snapshot(
     snapshot: &RecoverySnapshot,
 ) -> Result<()> {
     let canon_root = worktree_root.canonicalize()?;
+    ensure_snapshot_dir_isolated(&canon_root, &snapshot.snapshot_dir)?;
+
+    // Phase A: verify every entry, backup digest, link posture and optional
+    // post-task digest before performing any write or delete.
+    enum Plan {
+        Restore {
+            full: PathBuf,
+            bytes: Vec<u8>,
+            expected: String,
+        },
+        Remove {
+            full: PathBuf,
+        },
+    }
+    let mut plan = Vec::with_capacity(snapshot.entries.len());
     for entry in &snapshot.entries {
         let (normalized, _) = normalize_relative(Path::new(&entry.relative_path))?;
         let full = ensure_no_symlink_escape(&canon_root, &normalized)?;
+        match fs::symlink_metadata(&full) {
+            Ok(meta) => {
+                ensure_safe_regular_meta(&meta)?;
+                if let Some(expected_post) = entry.post_sha256.as_deref() {
+                    let mut current = Vec::new();
+                    File::open(&full)?.read_to_end(&mut current)?;
+                    if sha256_hex(&current) != expected_post {
+                        return Err("目标文件在任务后已被修改，已拒绝覆盖用户新内容".into());
+                    }
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.into()),
+        }
         if entry.existed {
             let backup_name = entry.backup_file.as_deref().ok_or("快照备份文件名缺失")?;
             let expected = entry.sha256.as_deref().ok_or("快照摘要缺失")?;
+            let backup_path = snapshot.snapshot_dir.join(backup_name);
+            let backup_meta = fs::symlink_metadata(&backup_path)?;
+            ensure_safe_regular_meta(&backup_meta)?;
             let mut bytes = Vec::new();
-            File::open(snapshot.snapshot_dir.join(backup_name))?.read_to_end(&mut bytes)?;
+            File::open(&backup_path)?.read_to_end(&mut bytes)?;
             if sha256_hex(&bytes) != expected {
                 return Err("快照备份文件摘要不匹配，已停止恢复".into());
             }
-            if let Some(parent) = full.parent() {
-                fs::create_dir_all(parent)?;
+            plan.push(Plan::Restore {
+                full,
+                bytes,
+                expected: expected.to_owned(),
+            });
+        } else {
+            plan.push(Plan::Remove { full });
+        }
+    }
+
+    // Phase B: apply verified recovery plan.
+    for action in plan {
+        match action {
+            Plan::Restore {
+                full,
+                bytes,
+                expected,
+            } => {
+                if let Some(parent) = full.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                write_private_file(&full, &bytes)?;
+                let mut check = Vec::new();
+                File::open(&full)?.read_to_end(&mut check)?;
+                if sha256_hex(&check) != expected {
+                    return Err("恢复后文件摘要核验失败".into());
+                }
             }
-            write_private_file(&full, &bytes)?;
-            let mut check = Vec::new();
-            File::open(&full)?.read_to_end(&mut check)?;
-            if sha256_hex(&check) != expected {
-                return Err("恢复后文件摘要核验失败".into());
+            Plan::Remove { full } => {
+                if full.exists() {
+                    fs::remove_file(&full)?;
+                }
             }
-        } else if full.exists() {
-            fs::remove_file(&full)?;
         }
     }
     Ok(())
@@ -298,7 +506,7 @@ mod tests {
     impl TestDir {
         fn new(label: &str) -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(1);
-            let path = std::env::temp_dir().join(format!(
+            let path = std::env::temp_dir().canonicalize().unwrap().join(format!(
                 "lv-personal-sandbox-{}-{label}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
@@ -407,5 +615,80 @@ mod tests {
         let raw = fs::read_to_string(&audit_path).unwrap();
         let parsed: AuditRecord = serde_json::from_str(raw.trim()).unwrap();
         assert!(parsed.rolled_back && parsed.exit_confirmed);
+    }
+
+    #[test]
+    fn hardlink_snapshot_isolation_preimage_approval_and_two_phase_rollback() {
+        let dir = TestDir::new("hardening");
+        let root = dir.path().join("worktree");
+        let outside = dir.path().join("outside");
+        let snap_dir = dir.path().join("snapshot");
+        fs::create_dir_all(root.join("sandbox")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+
+        let file_a = root.join("sandbox/a.txt");
+        let file_b = root.join("sandbox/b.txt");
+        fs::write(&file_a, b"a-orig\n").unwrap();
+        fs::write(&file_b, b"b-orig\n").unwrap();
+
+        // Snapshot inside or containing worktree must be rejected.
+        assert!(capture_recovery_snapshot(&root, &[PathBuf::from("sandbox/a.txt")], &root.join("snap")).is_err());
+        assert!(capture_recovery_snapshot(&root, &[PathBuf::from("sandbox/a.txt")], dir.path()).is_err());
+
+        // Hard link must be rejected on Unix.
+        #[cfg(unix)]
+        {
+            let target = outside.join("real.txt");
+            fs::write(&target, b"secret\n").unwrap();
+            let linked = root.join("sandbox/hardlink.txt");
+            fs::hard_link(&target, &linked).unwrap();
+            assert!(validate_patch_target(&root, Path::new("sandbox/hardlink.txt"), b"+x\n").is_err());
+            assert!(capture_recovery_snapshot(&root, &[PathBuf::from("sandbox/hardlink.txt")], &snap_dir).is_err());
+        }
+
+        // Pre-image drift & approval binding checks.
+        let receipt = validate_patch_target(&root, Path::new("sandbox/a.txt"), b"+a-new\n").unwrap();
+        let base_sha = "1".repeat(40);
+        let approval = PatchApproval {
+            worktree_root: root.canonicalize().unwrap().display().to_string(),
+            base_sha: base_sha.clone(),
+            relative_path: receipt.relative_path.clone(),
+            preimage: receipt.preimage.clone(),
+            diff_sha256: receipt.diff_sha256.clone(),
+            target_sha256: Some(sha256_hex(b"a-new\n")),
+        };
+        assert!(verify_approval_matches(&root, &base_sha, &receipt, &approval, Some(b"a-new\n")).is_ok());
+        assert!(verify_approval_matches(&root, &base_sha, &receipt, &approval, Some(b"tampered\n")).is_err());
+        fs::write(&file_a, b"concurrent-edit\n").unwrap();
+        assert!(verify_preimage_matches(&root, &receipt).is_err());
+        fs::write(&file_a, b"a-orig\n").unwrap();
+
+        // Two-phase rollback aborts before mutating entry 0 when entry 1 backup is corrupt.
+        let mut snap = capture_recovery_snapshot(
+            &root,
+            &[PathBuf::from("sandbox/a.txt"), PathBuf::from("sandbox/b.txt")],
+            &snap_dir,
+        )
+        .unwrap();
+        fs::write(&file_a, b"a-patched\n").unwrap();
+        fs::write(&file_b, b"b-patched\n").unwrap();
+        fs::write(snap_dir.join("entry-1.bak"), b"corrupted\n").unwrap();
+        assert!(restore_recovery_snapshot(&root, &snap).is_err());
+        assert_eq!(fs::read(&file_a).unwrap(), b"a-patched\n", "phase A must abort before modifying entry 0");
+
+        // Post-task user edit refuses overwrite when post_sha256 differs.
+        fs::write(snap_dir.join("entry-1.bak"), b"b-orig\n").unwrap();
+        snap.entries[0].post_sha256 = Some(sha256_hex(b"a-patched\n"));
+        snap.entries[1].post_sha256 = Some(sha256_hex(b"b-patched\n"));
+        fs::write(&file_b, b"user-new-edit\n").unwrap();
+        assert!(restore_recovery_snapshot(&root, &snap).is_err());
+        assert_eq!(fs::read(&file_a).unwrap(), b"a-patched\n");
+        assert_eq!(fs::read(&file_b).unwrap(), b"user-new-edit\n");
+
+        // When post_sha256 matches, rollback restores both cleanly.
+        fs::write(&file_b, b"b-patched\n").unwrap();
+        restore_recovery_snapshot(&root, &snap).unwrap();
+        assert_eq!(fs::read(&file_a).unwrap(), b"a-orig\n");
+        assert_eq!(fs::read(&file_b).unwrap(), b"b-orig\n");
     }
 }
