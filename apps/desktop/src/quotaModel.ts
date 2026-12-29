@@ -14,8 +14,7 @@ export const QUOTA_AGENTS = [
   { id: 'antigravity', name: 'Antigravity', badge: 'AG' },
   { id: 'deepseek-harness', name: 'DeepSeek Harness', badge: 'DS' },
   { id: 'minimax-code', name: 'MiniMax Code', badge: 'MM' },
-  { id: 'cursor-agent', name: 'Cursor', badge: 'CU' },
-  { id: 'grok-build', name: 'Grok Build', badge: 'GB' },
+  { id: 'cursor-agent', name: 'Grok Build', badge: 'GB' },
 ] as const
 export type QuotaAgent = typeof QUOTA_AGENTS[number]['id']
 export type QuotaHost = AccountHost & { manifests: readonly AgentCapabilityManifest[] }
@@ -44,7 +43,7 @@ export type QuotaView = {
 }
 
 export function quotaAgent(id: unknown) {
-  return QUOTA_AGENTS.find(agent => agent.id === id)
+  return QUOTA_AGENTS.find(agent => agent.id === (id === 'grok-build' ? 'cursor-agent' : id))
 }
 
 function loginActive(auth: Auth) {
@@ -132,13 +131,11 @@ export function previewQuota(id: Exclude<QuotaAgent, 'codex'>, host: QuotaHost, 
   const pending = host.noProviderMode == null
   // The old preview slot did not bind the launched product to its receipt.
   // Neither a historical Cursor/Grok login nor IDE detection identifies it.
-  if (id === 'cursor-agent' || id === 'grok-build') {
-    const cursor = id === 'cursor-agent'
-    const state = cursor ? preview?.agents?.['cursor-agent'] : undefined
-    const verifiedProduct = cursor && (state?.install as { verifiedProduct?: string } | undefined)?.verifiedProduct === 'cursor-agent'
-    view.source = cursor ? 'Cursor 个人用量页' : 'Grok Build 个人用量页'
-    view.hint = cursor ? '请在 Cursor 账户的用量页核对套餐与按量用量。' :
-      '请在 Grok Build 的用量页核对套餐与按量用量。'
+  if (id === 'cursor-agent') {
+    const state = preview?.agents?.['cursor-agent']
+    const verifiedProduct = (state?.install as { verifiedProduct?: string } | undefined)?.verifiedProduct === 'cursor-agent'
+    view.source = 'Cursor 个人用量页'
+    view.hint = '请在 Cursor 账户的用量页核对套餐与按量用量。'
     view.connection = pending ? '连接待确认' : offline ? '离线'
       : verifiedProduct && state?.connected === true && state.blocked === false ? '已连接'
       : '未确认独立连接'

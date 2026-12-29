@@ -218,7 +218,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
       : report.antigravity === 'changed'
       ? '原程序已变更或无法核验。请重新选择官方版本，连接仍受限。'
       : '可核验官方 ARM64 版 1.6.2 至 1.6.4 的 ~/.local/bin/agy。仅保存选择，不会登录或连接。'
-    : row.id === 'cursor' ? '核对 Cursor Agent 的登录状态。编辑器登录与命令行授权可能不同。'
+    : row.id === 'cursor' ? 'Grok Build 接入仅使用通过核验的 Cursor Agent CLI；登录与计费仍由实际 Cursor 账户负责。'
     : row.id === 'deepseek-harness' ? '在离线临时目录验证新建、关闭和恢复会话，不会使用个人项目。'
     : row.id === 'minimax-code' ? '核对 MiniMax Code 的会话协议。不会迁移个人配置或访问自定义服务。'
     : row.id === 'grok-build' ? '未核验独立的 Grok 运行时。不会将编辑器或 Cursor 的账号当作 Grok 授权。'

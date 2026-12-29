@@ -8,7 +8,7 @@ export const kinds: Record<NodeKind, string> = {
   human: '人工交付', approval: '人工审批', agent: 'Agent 任务', checkpoint: '本地快照',
 }
 export const agentName = (id: Agent | null) =>
-  id ? ACCOUNT_AGENT_FACTS.find(item => item.id === id)?.displayName ?? id : '待指派'
+  id ? ACCOUNT_AGENT_FACTS.find(item => item.id === (id === 'grok-build' ? 'cursor' : id))?.displayName ?? id : '待指派'
 export const executor = (node: NodeSpec) => node.kind === 'agent' ? agentName(node.agent) : kinds[node.kind]
 export const reference = ({ id, revision }: Flow): Ref => ({ id, revision })
 

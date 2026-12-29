@@ -60,7 +60,8 @@ export function describeConnection(row: AccountRow, host: AccountHost, auth: Age
   const discovered = observedLabel(available, '可发现', '未发现')
   const connected = codex ? runtime?.connected : state?.connected
   const cursor = key === 'cursor-agent'
-  const connection = state?.connecting ? '正在连接' : cursor && connected ? '产品未知'
+  const verifiedCursor = cursor && install?.verifiedProduct === 'cursor-agent'
+  const connection = state?.connecting ? '正在连接' : cursor && connected && !verifiedCursor ? '产品未知'
     : observedLabel(connected, '已连接', '未连接')
   const readiness = agentReadiness(row.id, runtime, snapshot, auth, preview, nowMs)
   const entry = auth?.agents[authAgentKeyFor(row.id)]
@@ -102,7 +103,7 @@ export function describeConnection(row: AccountRow, host: AccountHost, auth: Age
     : missing ? '入口尚未确认，请重新核对。'
     : pending ? '有未结束或结果未知的会话，请先核对结果。'
     : cliMismatch ? '命令行工具与上次授权记录不一致，请刷新状态。'
-    : cursor && connected && !hostBlocked ? CURSOR_IDENTITY_UNKNOWN
+    : cursor && connected && !hostBlocked && !verifiedCursor ? CURSOR_IDENTITY_UNKNOWN
     : busy ? '正在处理任务，请稍后再操作。'
     : verifyLogin ? '登录流程已结束。请手动重新连接，核对授权和可用模型。'
     : manifest?.blockReasonUserCopy ?? (state?.lastError && !connected ? '上次连接未成功，请重新核对登录和连接状态。'

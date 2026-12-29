@@ -71,7 +71,7 @@ export const AGENT_BADGE_CODES: Record<AgentId, string> = {
   'deepseek-harness': 'DS',
   antigravity: 'AG',
   'minimax-code': 'MM',
-  'cursor-agent': 'CU',
+  'cursor-agent': 'GB',
   'grok-build': 'GB',
 }
 

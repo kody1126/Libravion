@@ -181,33 +181,16 @@ export const ACCOUNT_AGENT_FACTS: readonly AgentAccountFacts[] = [
   },
   {
     id: 'cursor',
-    displayName: 'Cursor',
-    badge: 'CR',
+    displayName: 'Grok Build',
+    badge: 'GB',
     integrated: false,
     loginCommand: 'cursor-agent login',
     loginNote:
-      '只识别 Cursor 独立命令行工具。安装编辑器不能证明已登录。',
+      'Grok Build 接入仅使用通过核验的的 Cursor Agent CLI；登录及计费仍归实际 Cursor 账户，安装编辑器不能证明已登录。',
     billingOptions: [
       { source: 'unknown', note: '请在 Cursor 中核对账户和计费方式' },
     ],
     quotaNote: '当前连接未提供可核实的个人额度，请在 Cursor 中查看。',
-  },
-  {
-    id: 'grok-build',
-    displayName: 'Grok Build',
-    badge: 'GB',
-    integrated: false,
-    loginCommand: null,
-    loginNote: '可检查本机的 Grok Build 安装。独立连接尚未开放，未读取其他应用的授权。',
-    billingOptions: [
-      { source: 'subscription', note: 'X Subscription / 套餐含额度用量池' },
-      {
-        source: 'payg_api',
-        note: '预付 credits / 按需用量与自带 API Key；个人套餐按需用量需手动开启',
-      },
-    ],
-    quotaNote:
-      '当前未接入个人额度查询，请在 Grok 账户内查看。',
   },
 ]
 

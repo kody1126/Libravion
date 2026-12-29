@@ -120,19 +120,19 @@ afterEach(async () => {
 })
 after(closeComponentServer)
 
-test('plain event opens one native dialog and exposes six separate sources without a single implicit read', async () => {
+test('plain event opens one native dialog and exposes five separate sources without a single implicit read', async () => {
   assert.equal(root().findAllByType('dialog').length, 0)
   await open()
   assert.equal(opened, 1)
   assert.equal(dialog().props['aria-modal'], true)
-  assert.equal(buttons().filter(item => item.props['aria-controls'] === 'quota-details').length, 6)
+  assert.equal(buttons().filter(item => item.props['aria-controls'] === 'quota-details').length, 5)
   assert.match(copy(), /未读取/)
   assert.match(copy(), /未查询按量付费账户/)
   assert.equal(root().findAllByType('meter').length, 0)
   assert.equal(root().findAllByType('input').length, 0)
   for (const [id, name] of [
     ['antigravity', 'Antigravity'], ['minimax-code', 'MiniMax Code'], ['deepseek-harness', 'DeepSeek Harness'],
-    ['cursor-agent', 'Cursor'], ['grok-build', 'Grok Build'],
+    ['cursor-agent', 'Grok Build'],
   ]) {
     await click(select(id))
     assert.equal(select(id).props['aria-pressed'], true)
@@ -145,7 +145,7 @@ test('plain event opens one native dialog and exposes six separate sources witho
   let destination
   window.addEventListener('libravion:open-agent-settings', event => { destination = event.detail }, { once: true })
   await click(button('管理 Agent'))
-  assert.equal(destination, 'grok-build')
+  assert.equal(destination, 'cursor-agent')
   assert.equal(closed, 1)
   await open()
   await act(async () => { dialog().props.onCancel({ preventDefault() {} }) })
@@ -200,7 +200,7 @@ test('both model pickers expose the same shortcut and arrow navigation skips com
   await move('ArrowUp', true)
   assert.equal(select('codex').props['aria-pressed'], true)
   await move('ArrowUp')
-  assert.equal(select('grok-build').props['aria-pressed'], true)
+  assert.equal(select('cursor-agent').props['aria-pressed'], true)
   await move('Home')
   assert.equal(select('codex').props['aria-pressed'], true)
   await move('ArrowRight')

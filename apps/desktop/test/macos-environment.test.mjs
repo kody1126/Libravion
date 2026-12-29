@@ -71,7 +71,7 @@ test('Finder inventory is metadata only, no inherited login or Windows commands'
     '系统网页代理已配置', 'Skill 3', 'MCP 配置文件，未载入', 'Cursor', 'Grok Build', '核对登录状态'])
     assert.ok(copy.includes(label), label)
   assert.doesNotMatch(copy, /PowerShell|已授权|可运行|已连接到|Google 登录|菜单栏|重开|重启/)
-  assert.equal(root().findAllByType('article').length, 6)
+  assert.equal(root().findAllByType('article').length, 5)
   await act(async () => buttonByText(root(), '更多操作').props.onClick())
   assert.match(textOf(root()), /独立版 0.179.0/)
   assert.equal(root().findAllByProps({ id: 'agent-account-read-codex' }).length, 0)

@@ -49,7 +49,7 @@ test('MiniMax and Cursor manifests reflect install, auth and connection state ho
     catalog: null,
   })
   assert.equal(cursorIdeOnly.availability, 'blocked_by_gate')
-  assert.equal(cursorIdeOnly.displayName, 'Cursor')
+  assert.equal(cursorIdeOnly.displayName, 'Grok Build')
   assert.match(cursorIdeOnly.blockReasonUserCopy, /Cursor 编辑器/)
   assert.match(cursorIdeOnly.blockReasonUserCopy, /Agent 与账户/)
   const grok = buildGrokManifest()

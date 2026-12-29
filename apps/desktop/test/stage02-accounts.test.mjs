@@ -112,7 +112,7 @@ test('DSH installation, discovery and billing are distinct and missing catalog g
   ]) assert.equal(dshBillingView({ sessions }).state, 'unknown')
 })
 
-test('Cursor and Grok Build keep independent installation evidence without inheriting a legacy connection', () => {
+test('Unified product keeps legacy runtime evidence distinct from authorization', () => {
   const cursor = (install, accountLabel) => status('cursor',
     host({ 'cursor-agent': nativeAgent({ install, authState: 'verified' }) }),
     credential('cursor-agent', { accountLabel }))
@@ -122,14 +122,6 @@ test('Cursor and Grok Build keep independent installation evidence without inher
   assert.equal(ide.authorization, '未知')
   const grok = { available: true, cliKind: 'grok' }
   assert.doesNotMatch(cursor(grok, 'Grok Build CLI').cursor, /Grok Build/)
-  const grokCard = status('grok-build', host({ 'cursor-agent': nativeAgent({ install: grok }) }),
-    credential('cursor-agent', { accountLabel: 'Grok Build CLI' }))
-  assert.match(grokCard.cursor, /已发现 Grok Build/)
-  assert.equal(grokCard.lockAuth, true)
-  assert.equal(grokCard.lockConnection, true)
-  assert.equal(grokCard.connection, '未知')
-  assert.deepEqual(grokCard.models, [])
-  assert.equal(grokCard.authorization, '未知')
   assert.equal(cursor(grok, 'Grok Build CLI').run, '未知')
   assert.equal(cursor(grok, 'Cursor Agent CLI').authorization, '未知')
   assert.equal(cursor({ available: true, cliKind: 'cursor-agent' }, 'Cursor Agent CLI').run, '未知')
@@ -204,7 +196,7 @@ afterEach(async () => {
 })
 after(closeComponentServer)
 
-test('Desktop → profile → settings reaches one Google identity and six native cards without account or provider starts', async () => {
+test('Desktop → profile → settings reaches one Google identity and five native cards without account or provider starts', async () => {
   reply = command => {
     switch (command) {
       case 'workspace': return { projects: [], sessions: [], resources: [], project: null, session: null, turns: [] }
@@ -225,9 +217,9 @@ test('Desktop → profile → settings reaches one Google identity and six nativ
   await click(buttonByText(root().findByProps({ className: 'alpha2-settings-nav' }), 'Agent 与账户'))
   const panel = root().findByProps({ 'aria-label': '账号、计费来源与额度' })
   const copy = textOf(panel)
-  assert.equal(panel.findAllByType('article').length, 6)
+  assert.equal(panel.findAllByType('article').length, 5)
   assert.equal(copy.match(/Libravion 主账户（Google）/g)?.length, 1)
-  for (const label of ['Codex', 'DeepSeek Harness', 'Antigravity', 'MiniMax Code', 'Cursor', 'Grok Build',
+  for (const label of ['Codex', 'DeepSeek Harness', 'Antigravity', 'MiniMax Code', 'Grok Build',
     '离线验收模式已禁用登录', '入口可发现', '已暂停登录']) assert.ok(copy.includes(label), label)
   assert.equal(find('agent-account-reconnect-codex').props.disabled, true)
   assert.equal(calls.some(([cmd, op]) => ['connect', 'send_text', 'disconnect', 'agent_account_request',
@@ -572,11 +564,9 @@ test('real Desktop callback awaits both host phases, handles refusal and skips a
   await click(find('agent-dock-profile'))
   await click(buttonByText(find('agent-dock-profile-panel'), '设置'))
   await click(buttonByText(root().findByProps({ className: 'alpha2-settings-nav' }), 'Agent 与账户'))
-  const card = root().findByProps({ 'aria-label': 'Cursor 账号、计费来源与额度' })
-  const grok = root().findByProps({ 'aria-label': 'Grok Build 账号、计费来源与额度' })
-  assert.doesNotMatch(textOf(card), /Grok Build/)
-  assert.match(textOf(grok), /已发现 Grok Build/)
-  assert.doesNotMatch(textOf(card) + textOf(grok), /已登录|已授权|可运行|订阅套餐|unbound-model/)
+  const card = root().findByProps({ 'aria-label': 'Grok Build 账号、计费来源与额度' })
+  assert.equal(root().findAllByProps({ 'aria-label': 'Cursor 账号、计费来源与额度' }).length, 0)
+  assert.doesNotMatch(textOf(card), /已登录|已授权|可运行|订阅套餐|unbound-model/)
   await click(root().findByProps({ 'aria-label': '更多操作（MiniMax Code）' }))
   const button = () => find('agent-account-reconnect-minimax-code')
   await click(button())

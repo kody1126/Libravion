@@ -108,7 +108,6 @@ import {
   buildAgyManifest,
   buildCodexManifest,
   buildCursorManifest,
-  buildGrokManifest,
   isPreviewHostAgent,
   buildDshManifest,
   buildMinimaxManifest,
@@ -160,7 +159,7 @@ function previewAgentLabel(agent: PreviewAgent): string {
   switch (agent) {
     case 'antigravity': return 'Antigravity'
     case 'minimax-code': return 'MiniMax Code'
-    case 'cursor-agent': return '旧版命令行会话'
+    case 'cursor-agent': return 'Grok Build'
     default: return 'DeepSeek Harness'
   }
 }
@@ -1304,7 +1303,7 @@ export function Desktop() {
     catalog: cursorCatalog,
     authStatus: agentAuth?.agents?.['cursor-agent']?.auth.status ?? null,
   })
-  const previews = [dshManifest, agyManifest, minimaxManifest, cursorManifest, buildGrokManifest()]
+  const previews = [dshManifest, agyManifest, minimaxManifest, cursorManifest]
   if (adapter?.macHost) {
     if (adapter.blocked) codexManifest.blockReasonUserCopy = adapter.warning || '请在「Agent 与账户」核对 Codex 连接。'
     for (const manifest of previews) {

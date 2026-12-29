@@ -27,7 +27,7 @@ const otherViews = ['open-agent-settings', 'open-settings', 'open-search', 'open
   'open-resources', 'open-updates', 'open-identity', 'new-session']
 
 /** The picker and the conversation share this read-only shortcut. */
-export function QuotaButton({ agentId, modelId }: { agentId: QuotaAgent; modelId?: string }) {
+export function QuotaButton({ agentId, modelId }: { agentId: QuotaAgent | 'grok-build'; modelId?: string }) {
   const codex = useContext(QuotaContext)
   if (!codex) return null
   const name = quotaAgent(agentId)?.name

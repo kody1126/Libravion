@@ -41,7 +41,7 @@ const view = (snapshot, extra = {}) => codexQuota({
 
 test('six independent sources reject invented balances, IDE identity, and mixed-product credentials', () => {
   assert.deepEqual(QUOTA_AGENTS.map(item => item.name),
-    ['Codex', 'Antigravity', 'DeepSeek Harness', 'MiniMax Code', 'Cursor', 'Grok Build'])
+    ['Codex', 'Antigravity', 'DeepSeek Harness', 'MiniMax Code', 'Grok Build'])
   const state = {
     connected: true, safeToStart: true, blocked: false, authState: 'verified',
     install: { available: true, cliKind: 'grok', ideDetected: true },

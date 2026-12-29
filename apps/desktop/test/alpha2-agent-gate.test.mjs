@@ -154,7 +154,7 @@ test('the Alpha.2 agent picker keeps Antigravity visible but locked and offers n
   await act(async () => {
     r = TestRenderer.create(
       React.createElement(AgentPicker, {
-        manifests: [dsh, agy, ...buildPendingAcpManifests(), buildGrokManifest()],
+        manifests: [dsh, agy, ...buildPendingAcpManifests()],
         agentId: 'deepseek-harness',
         modelId: 'gemini-4-neon',
         thinking: 'high',
@@ -174,7 +174,7 @@ test('the Alpha.2 agent picker keeps Antigravity visible but locked and offers n
   assert.match(text, /暂不可用/)
   assert.match(text, /Antigravity/)
   assert.match(text, /MiniMax Code/)
-  assert.match(text, /Cursor/)
+  assert.doesNotMatch(text, /Cursor \/ Grok Build/)
   assert.match(text, /Grok Build/)
   assert.doesNotMatch(text, /Cursor \/ Grok Build/)
   assert.match(text, /独立目录隔离尚未通过安全验证/)

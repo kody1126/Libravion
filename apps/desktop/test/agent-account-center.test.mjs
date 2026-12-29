@@ -176,8 +176,8 @@ test('opening the Agent & Account tab reads nothing and claims nothing', async (
   const root = await mount({ previewSnapshot: null, noProviderMode: false })
   assert.equal(calls.length, 0, 'no host call without an explicit click')
   const text = textOf(root.root)
-  assert.equal(root.root.findAll(node => node.type === 'article').length, 6)
-  for (const name of ['Codex', 'DeepSeek Harness', 'Antigravity', 'MiniMax Code', 'Cursor', 'Grok Build']) {
+  assert.equal(root.root.findAll(node => node.type === 'article').length, 5)
+  for (const name of ['Codex', 'DeepSeek Harness', 'Antigravity', 'MiniMax Code', 'Grok Build']) {
     assert.ok(text.includes(name), name)
   }
   assert.match(text, /未确认登录/)
@@ -277,7 +277,7 @@ test('DeepSeek Harness billing follows the preview snapshot without any host cal
 
 test('the copy button offers the official login command and never signs in', async () => {
   const root = await mount({ previewSnapshot: null, noProviderMode: false })
-  for (const displayName of ['Codex', 'Antigravity', 'MiniMax Code', 'Cursor']) {
+  for (const displayName of ['Codex', 'Antigravity', 'MiniMax Code', 'Grok Build']) {
     await expandMore(root.root, displayName)
   }
   const buttons = copyButtons(root.root)
@@ -297,7 +297,7 @@ test('the copy button offers the official login command and never signs in', asy
   assert.match(diagnosticText, /在 DeepSeek Harness 应用内登录 DeepSeek 账号/)
   assert.match(diagnosticText, /mcode login/)
   assert.match(diagnosticText, /cursor-agent login/)
-  assert.match(diagnosticText, /Grok Build 安装/)
+  assert.match(diagnosticText, /Grok Build 接入仅使用通过核验的/)
   await act(async () => diagnostics.unmount())
 })
 
@@ -383,11 +383,11 @@ test('explicit probe, browser login, cancel and reconnect invoke the matching ho
   // 4. Cursor IDE-only exposes install command copy, no login or reconnect button
   assert.equal(btnByLabel('使用官方账号登录（Cursor）'), undefined)
   assert.equal(btnByLabel('重新连接运行时（Cursor）'), undefined)
-  await expandMore(root.root, 'Cursor')
-  assert.ok(btnByLabel('复制 CLI 安装命令（Cursor）'))
+  await expandMore(root.root, 'Grok Build')
+  assert.ok(btnByLabel('复制 CLI 安装命令（Grok Build）'))
   assert.equal(btnByLabel('使用官方账号登录（Grok Build）'), undefined)
   assert.equal(btnByLabel('重新连接运行时（Grok Build）'), undefined)
-  assert.equal(btnByLabel('复制 CLI 安装命令（Grok Build）'), undefined)
+  assert.equal(btnByLabel('复制 CLI 安装命令（Cursor）'), undefined)
 
   // 5. No forbidden engineering tokens in default UI copy
   const text = textOf(root.root)

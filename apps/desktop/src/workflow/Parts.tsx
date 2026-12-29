@@ -34,7 +34,8 @@ export function AgentSelect({ value, onChange, disabled = false, label = '执行
   return <label>{label}
     <select value={value ?? ''} disabled={disabled} onChange={e => onChange((e.target.value || null) as Agent | null)}>
       <option value="">待指派</option>
-      {agents.map(id => <option key={id} value={id} disabled={!routable(id) || blocked.includes(id)}>
+      {value === 'grok-build' && <option value="grok-build" disabled>Grok Build（历史未核验记录）</option>}
+      {agents.filter(id => id !== 'grok-build').map(id => <option key={id} value={id} disabled={!routable(id) || blocked.includes(id)}>
         {agentName(id)}{!routable(id) ? '（暂不可用）' : blocked.includes(id) ? '（不可选）' : ''}
       </option>)}
     </select>
