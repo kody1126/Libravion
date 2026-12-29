@@ -2157,6 +2157,22 @@ impl Host {
     }
 
     pub fn close(&self) -> bool {
+        // A Mac status render can briefly hold the ledger on Cmd-Q. Recheck
+        // the original owner under its lock, without waiting on a full handshake
+        // or bypassing the in-flight and unconfirmed-exit checks below.
+        #[cfg(target_os = "macos")]
+        let mut inner = {
+            let deadline = Instant::now() + Duration::from_millis(80);
+            loop {
+                match self.inner.try_lock() {
+                    Ok(inner) => break inner,
+                    Err(std::sync::TryLockError::WouldBlock) if Instant::now() < deadline =>
+                        std::thread::sleep(Duration::from_millis(4)),
+                    Err(_) => return false,
+                }
+            }
+        };
+        #[cfg(not(target_os = "macos"))]
         let Ok(mut inner) = self.inner.try_lock() else {
             return false;
         };

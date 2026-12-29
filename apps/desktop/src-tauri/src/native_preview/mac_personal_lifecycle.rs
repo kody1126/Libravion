@@ -616,4 +616,35 @@ mod tests {
         assert!(mac_antigravity::exit_marker_exists(&host.root));
         assert!(mac_antigravity::clear_exit_marker(&host.root, &legacy));
     }
+
+    #[test]
+    fn short_mac_status_poll_does_not_veto_quit_but_busy_or_connecting_must() {
+        for (hold, connecting, accepted) in [(12, false, true), (12, true, false)] {
+            let (_data, host) = isolated();
+            let (started, ready) = std::sync::mpsc::sync_channel(0);
+            let observed = std::thread::scope(|threads| {
+                threads.spawn(|| {
+                    let mut state = host.inner.lock().unwrap();
+                    if connecting {
+                        state.connecting.insert(AGENT.key().into());
+                    }
+                    // Same current host lock as the read-only lifecycle poll.
+                    let _ = host.mac_lifecycle(&state, AGENT);
+                    started.send(()).unwrap();
+                    std::thread::sleep(Duration::from_millis(hold));
+                    drop(state);
+                });
+                ready.recv().unwrap();
+                host.close()
+            });
+            assert_eq!(observed, accepted, "hold={hold} connecting={connecting}");
+            assert_eq!(host.inner.lock().unwrap().closed, accepted);
+        }
+        let (_data, host) = isolated();
+        let busy = host.inner.lock().unwrap();
+        assert!(!host.close());
+        assert!(!busy.closed);
+        drop(busy);
+        assert!(host.close());
+    }
 }

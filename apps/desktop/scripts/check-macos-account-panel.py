@@ -96,6 +96,14 @@ if __name__ == "__main__":
                         }
                     }
                     ''' + finish)
+        # Distinguish stalled WebKit timers from a refused shutdown without
+        # printing arbitrary native errors or bypassing the quit interlocks.
+        for name, predicate in (("Inspection", "!inspections.begin_close()"),
+                                ("Terminal", "!terminal.begin_close(&core)"),
+                                ("Dsh", "!close_dsh()"), ("Preview", "!close_preview()"),
+                                ("Registry", "!close_registry()"), ("Auth", "!auth_host.close()")):
+            guard = "if " + predicate + " {"
+            source = replace(source, guard, guard + f' println!("S02_STEP=closeBusy{name}");')
         entry.write_text(replace(source, "safe && zero && provider_stats::no_provider_mode()",
                                  "safe && zero && !native::personal_mac_b1_chat_enabled()"))
         stats = crate / "src/provider_stats.rs"
@@ -153,8 +161,9 @@ if __name__ == "__main__":
             try:
                 result = subprocess.run([binary], cwd=root, env=run_env, timeout=170, text=True, capture_output=True)
             except subprocess.TimeoutExpired as error:
-                steps = [line for line in (error.stdout or b"").splitlines() if line.startswith(b"S02_STEP=")]
-                raise RuntimeError(f"Window {width} timed out at {steps[-1:]}") from None
+                steps = [line for line in (error.stdout or b"").splitlines()
+                         if line.startswith((b"S02_STEP=", b"S02_RESULT="))]
+                raise RuntimeError(f"Window {width} timed out at {steps[-4:]}") from None
             reports = [line for line in result.stdout.splitlines() if line.startswith("S02_RESULT=")]
             starts = [json.loads(line.split("=", 1)[1]) for line in result.stdout.splitlines()
                       if line.startswith("S02_STARTS=")]

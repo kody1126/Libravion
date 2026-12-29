@@ -172,5 +172,6 @@
     await click('projectContext', () => one('.pc-open'))
     await until('emptyProject', () => !!one('.pc-empty') && popup(dialog()))
     await click('closeProject', () => label('关闭项目上下文'))
+    await until('projectClosed', () => !dialog() && !!one('.pc-open'))
     return 'OK-' + innerWidth + '-settings4-window2-deniedIPC-theme-accounts5-quota5-identity-resources-shortcuts-popups-project'
   }
