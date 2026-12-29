@@ -111,11 +111,11 @@ export function ProjectGithubNote({ binding, disabled, match }: {
         <pre aria-label="项目记录预览">{review.confirmation.preview}</pre>
         <small>请核对库名、编号和内容。保存后需要重新预览此前准备的项目交接。</small>
         <div className="alpha2-activity-actions">
-          <button type="button" className="control-chip" disabled={locked} onClick={() => setReview(null)}>返回编辑</button>
-          <button type="button" className="control-chip" disabled={locked} onClick={() => void submit()}>确认保存到项目</button>
+          <button tabIndex={0} type="button" className="control-chip" disabled={locked} onClick={() => setReview(null)}>返回编辑</button>
+          <button tabIndex={0} type="button" className="control-chip" disabled={locked} onClick={() => void submit()}>确认保存到项目</button>
         </div>
       </> : <>
-        {match && <button type="button" className="control-chip" disabled={locked} onClick={() => {
+        {match && <button tabIndex={0} type="button" className="control-chip" disabled={locked} onClick={() => {
           if (match.resource === 'issues') edit({ issue: String(match.id) })
           else if (match.resource === 'pullRequests') edit({ pull: String(match.id) })
           else edit({ commit: match.id })
@@ -142,9 +142,9 @@ export function ProjectGithubNote({ binding, disabled, match }: {
           onChange={e => edit({ text: e.target.value })} /></label>
         {typeof note === 'string' && !status && <small>{note}</small>}
         {uncertain
-          ? <button type="button" className="control-chip" disabled={disabled}
+          ? <button tabIndex={0} type="button" className="control-chip" disabled={disabled}
               onClick={() => { setUncertain(false); setStatus(''); setDraft(empty) }}>已核对项目记录，清空草稿</button>
-          : <button type="button" className="control-chip" disabled={locked || typeof note === 'string'}
+          : <button tabIndex={0} type="button" className="control-chip" disabled={locked || typeof note === 'string'}
               onClick={() => void submit()}>预览项目记录</button>}
       </>}
       {status && <small role="status">{status}</small>}

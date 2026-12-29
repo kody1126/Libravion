@@ -135,8 +135,8 @@ export function SessionSearchDialog({ sessions, projects, onSelectSession, onSel
         </button>
       </div>
       {onSelectProject && <div className="session-search-scope" role="group" aria-label="查找范围">
-        <button type="button" aria-pressed={!projectMode} onClick={() => switchMode(false)}>会话</button>
-        <button type="button" aria-pressed={projectMode} onClick={() => switchMode(true)}>项目</button>
+        <button tabIndex={0} type="button" aria-pressed={!projectMode} onClick={() => switchMode(false)}>会话</button>
+        <button tabIndex={0} type="button" aria-pressed={projectMode} onClick={() => switchMode(true)}>项目</button>
       </div>}
       <div id={listId + '-summary'} className="session-search-summary" role="status">
         <span>
