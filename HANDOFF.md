@@ -1,6 +1,6 @@
 # Personal Stable 01 接续
 
-　　当前任务分支为 `codex/personal-engineering-49`，从 #62 的 Build 429 `6da0dc18d746017f81e204cd9ddd737d3c139118` 接续。复核本分支的 PR 和[最新矩阵](docs/delivery/PRODUCT-READINESS.md)。下列 Kody 和 AGY 记录只用于追溯，保留原分支。
+　　当前任务分支为 `codex/personal-engineering-49`（Draft [PR #63](https://github.com/waynewayne893/Libravion/pull/63) → `integration/personal-mvp-s01-s02`），从 #62 的 Build 429 `6da0dc18d746017f81e204cd9ddd737d3c139118` 接续，正在收口 `0.2.0-preview.11` 唯一签名候选工件。复核本分支的 PR 和[最新矩阵](docs/delivery/PRODUCT-READINESS.md)。下列 Kody 和 AGY 记录只用于追溯，保留原分支。
 
 执行入口为 [#49](https://github.com/waynewayne893/Libravion/issues/49)。阅读[目标](docs/GOAL.md)、[架构](docs/architecture/personal-stable.md)与[协作边界](AGENTS.md)。Kody 负责候选开发。以最新 PR 的 head 和实际检查结果为准。
 

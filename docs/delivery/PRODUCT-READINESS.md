@@ -11,7 +11,8 @@
 | Cursor 与 Grok Build | [√] 驱动与界面范围对齐 | macOS 支持授权后的 Cursor 握手，未核验计费时不宣称可对话。Grok Build 仍无独立核准运行时 |
 | Codex、DSH、MiniMax | [ ] 候选真实验收 | 继承原接入，不从安装或连接推定可发送 |
 | 工作流、工程、工具、终端 | [ ] 实际交付 | 原门禁保留，未执行真实写入、付费调用或外部工具 |
-| 回归 | [√] 本地定向 | macOS 前端 671 项、桌面配置 3 项、原生驱动与个人 ACP 11 项通过。完整回归与跨平台 CI 见候选 PR |
+| 回归 | [√] 本机全量 + CI 核验 | `f36a56e5` 本机 macOS 前端 672/672、桌面配置 3/3、原生 Rust `838 passed; 0 failed; 10 ignored`（`648.01s`）、Release 与 `check-release-boundary.py` 通过；PR #63 双平台 CI 运行结果见 PR 页与最终回执 |
+| 主工作台桥接与沙箱加固 | [√] 隔离与定向验证 | `098fe273` 对齐 macOS 个人 Antigravity `Connect`、`send_workflow` 门禁/严格 `notSent` 判定与 `quotaReporting: 'known'`；`f36a56e5` 加固 `engineering/personal_sandbox.rs`（硬链接拒绝、快照隔离、预映像/审批绑定、两阶段保护用户编辑回滚），保持 `AUTH-B4-T1A HOLD` |
 
 ### 真实双 Provider 工作流原生验证（2026-12-28，脱敏摘要）
 
