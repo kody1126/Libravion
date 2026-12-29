@@ -8,6 +8,7 @@
 //! admission/update gate, pre-update data snapshots, rollback eligibility,
 //! startup recovery and bounded cleanup.
 
+mod closing;
 mod ownership;
 pub(crate) use ownership::WorkspaceOwner;
 use crate::app_data::AppData;
@@ -656,6 +657,9 @@ struct Candidate {
 enum Phase {
     Idle,
     Updating,
+    Restarting,
+    Closing,
+    Closed,
 }
 
 struct Inner {
@@ -949,7 +953,7 @@ impl Service {
             last_outcome: inner.state.last_outcome.clone(),
             current_version_recorded,
             pending_restart,
-            updating: inner.phase != Phase::Idle,
+            updating: matches!(inner.phase, Phase::Updating | Phase::Restarting),
             warning: inner.warning.clone(),
         }
     }
@@ -996,7 +1000,10 @@ impl Service {
         self.check_workspace()?;
         let mut inner = self.inner.lock().map_err(|_| "更新状态已锁定".to_owned())?;
         if inner.phase != Phase::Idle {
-            return Err("Libravion 正在下载或安装更新，请稍后再启动或继续 Agent 任务".into());
+            return Err("Libravion 正在退出或更新，请稍后再启动或继续 Agent 任务".into());
+        }
+        if inner.state.pending.is_some() {
+            return Err(PENDING_RESTART.into());
         }
         inner.active_operations += 1;
         drop(inner);

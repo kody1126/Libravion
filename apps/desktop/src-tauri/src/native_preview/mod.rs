@@ -2156,6 +2156,19 @@ impl Host {
         }
     }
 
+    /// A different host refused the same serialized window-close attempt.
+    /// Disconnected agents stay disconnected. Only explicit user actions
+    /// may reconnect them, and no interrupted request is replayed.
+    pub(crate) fn resume_after_refused_close(&self) {
+        if let Ok(mut inner) = self.inner.lock() {
+            if inner.closed {
+                inner.closed = false;
+                inner.auto_start_done = true;
+                inner.reconnect_pending.clear();
+            }
+        }
+    }
+
     pub fn close(&self) -> bool {
         // A Mac status render can briefly hold the ledger on Cmd-Q. Recheck
         // the original owner under its lock, without waiting on a full handshake
