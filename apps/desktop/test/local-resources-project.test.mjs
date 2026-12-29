@@ -38,7 +38,12 @@ globalThis.__TAURI_INTERNALS__ = {
     if (op === 'preview') return id === skill.id ? publicSkill : publicMcp
     const selected = selections.get(projectId) ?? []
     if (op === 'select') selected.push(item)
-    else if (op === 'remove') {
+    else if (op === 'update') {
+      const index = selected.findIndex(row => row.id === item.id && row.revision === args.request.expectedRevision &&
+        row.serverId === item.serverId)
+      assert.notEqual(index, -1)
+      selected[index] = item
+    } else if (op === 'remove') {
       const index = selected.findIndex(row => row.id === item.id && row.revision === item.revision && row.serverId === item.serverId)
       assert.notEqual(index, -1)
       selected.splice(index, 1)
@@ -164,6 +169,45 @@ test('only a named eligible MCP server can be selected and a different project h
   await click(byLabel('移出项目 Grok Build（旧版） · mcp.json · notes'))
   assert.deepEqual(selections.get(7), [])
   assert.equal(calls.some(([command]) => command.includes('github')), false)
+})
+
+test('only a fresh preview can replace an exact Skill or MCP revision and never mutates another project', async () => {
+  const oldSkill = { ...skillChoice, revision: '7'.repeat(64) }
+  const oldServer = { ...serverChoice, revision: '8'.repeat(64) }
+  selections.set(7, [oldSkill, oldServer])
+  selections.set(9, [oldSkill])
+  await mount()
+  const skillLabel = '共享目录 · docs'
+  const mcpLabel = 'Grok Build（旧版） · mcp.json'
+  assert.equal(labelled('更新项目版本 ' + skillLabel).length, 0)
+  await click(byLabel('预览公开说明 ' + skillLabel))
+  assert.equal(requests().some(row => row.op === 'update'), false)
+  await click(byLabel('更新项目版本 ' + skillLabel))
+  assert.deepEqual(requests().at(-1), { op: 'update', projectId: 7, item: skillChoice, expectedRevision: oldSkill.revision })
+  assert.match(text(), /本项目已选 1 项 · 1 项已变更/)
+  await click(byLabel('查看服务器与工具 ' + mcpLabel))
+  assert.equal(labelled('更新项目版本 ' + mcpLabel + ' · inactive').length, 0)
+  await click(byLabel('更新项目版本 ' + mcpLabel + ' · notes'))
+  assert.deepEqual(requests().at(-1), { op: 'update', projectId: 7, item: serverChoice, expectedRevision: oldServer.revision })
+  assert.deepEqual(selections.get(7), [skillChoice, serverChoice])
+  assert.deepEqual(selections.get(9), [oldSkill])
+  assert.equal(requests().some(row => ['remove', 'select'].includes(row.op)), false)
+  assert.match(text(), /本项目已选 2 项/)
+})
+
+test('a stale update acknowledgement never confirms the new revision or retries the write', async () => {
+  const oldSkill = { ...skillChoice, revision: 'a'.repeat(64) }
+  selections.set(7, [oldSkill])
+  intercept = (_, args) => args?.request?.op === 'update' ? { projectId: 7, items: [oldSkill] } : undefined
+  await mount()
+  await click(byLabel('预览公开说明 共享目录 · docs'))
+  await click(byLabel('更新项目版本 共享目录 · docs'))
+  assert.match(text(), /未能确认项目选择/)
+  assert.equal(labelled('更新项目版本 共享目录 · docs').length, 0)
+  await click(buttonByText(root(), '重新读取'))
+  assert.deepEqual(requests().at(-1), { op: 'list', projectId: 7 })
+  assert.equal(requests().filter(row => row.op === 'update').length, 1)
+  assert.deepEqual(selections.get(7), [oldSkill])
 })
 
 test('rescan clears previews, identifies changed or missing entries and permits exact removal', async () => {

@@ -51,7 +51,7 @@ export async function withDetails(catalog: Catalog, file: LocalResource): Promis
     if (!preview) throw new Error()
     return { ...catalog, rows: catalog.rows.map(row => row.file === file ? { ...row, preview } : row) }
   } catch {
-    throw '无法核对这项资源的公开信息。请从“本地资源”移除旧版本后重新选择。'
+    throw '无法核对这项资源的公开信息。请在“本地资源”中预览并更新项目版本。'
   }
 }
 
@@ -77,7 +77,7 @@ export function ProjectSessionResources({ catalog, selected, busy, onLoad, onDet
     {catalog && <>
       <small>仅附加到新会话的首条消息。最多选 4 项，合计 24 KiB。先核对来源，预览后再确认。不会安装 Skill 或启动 MCP。</small>
       {!catalog.rows.length && <p>暂无可选资源。请在设置的“本地资源”中预览并选入这个项目。</p>}
-      {!!catalog.stale && <small>{catalog.stale} 项版本变化或无法读取，请在“本地资源”中重新选择。</small>}
+      {!!catalog.stale && <small>{catalog.stale} 项版本变化或无法读取，请在“本地资源”中核对并更新。</small>}
       {!!catalog.hidden && <small>已略过 {catalog.hidden} 项隐藏资源。</small>}
       {catalog.partial && <small>仅显示这次扫描能核对的项目资源。</small>}
       {catalog.rows.map(({ file, saved, preview }) => {
