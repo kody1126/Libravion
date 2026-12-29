@@ -2,6 +2,9 @@
 //! retired on explicit request, after read-only exit evidence or a new boot.
 //! No resource name, file path, tool data or arguments go into the record.
 use super::{Check, ACTIVE};
+use crate::native::darwin_identity::{
+    absent, directory, identity, stamp, FileId, Process, Stamp, LIMIT,
+};
 use crate::native::darwin_session::{
     boot_session_uuid, probe_pgrp_empty, read_bsd_info, valid_boot_uuid, PinnedIdentity,
 };
@@ -10,102 +13,17 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     ffi::CString,
-    fs::{self, File, Metadata, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::{self, Write},
     os::unix::{
         ffi::OsStrExt,
-        fs::{FileExt, MetadataExt, OpenOptionsExt},
+        fs::{FileExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
 };
 
 const UNKNOWN: &str = "unsettled";
-const LIMIT: u64 = 2048;
 const LEGACY: &str = ".mcp-inspection-reboot-witness";
-
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FileId {
-    dev: u64,
-    ino: u64,
-    created: u128,
-}
-
-fn identity(meta: &Metadata) -> Check<FileId> {
-    let created = meta
-        .created()
-        .map_err(|_| UNKNOWN)?
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| UNKNOWN)?
-        .as_nanos();
-    if meta.ino() == 0 || created == 0 || meta.uid() != unsafe { libc::geteuid() } {
-        return Err(UNKNOWN);
-    }
-    Ok(FileId {
-        dev: meta.dev(),
-        ino: meta.ino(),
-        created,
-    })
-}
-
-fn directory(root: &Path) -> Check<FileId> {
-    let meta = root.symlink_metadata().map_err(|_| UNKNOWN)?;
-    if !meta.is_dir()
-        || meta.mode() & 0o022 != 0
-        || root.canonicalize().map_err(|_| UNKNOWN)? != root
-    {
-        return Err(UNKNOWN);
-    }
-    identity(&meta)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Stamp {
-    file: FileId,
-    size: u64,
-    changed: (i64, i64),
-    modified: (i64, i64),
-}
-
-fn stamp(meta: &Metadata) -> Check<Stamp> {
-    if !meta.is_file() || meta.nlink() != 1 || meta.mode() & 0o7777 != 0o600 || meta.len() > LIMIT {
-        return Err(UNKNOWN);
-    }
-    Ok(Stamp {
-        file: identity(meta)?,
-        size: meta.len(),
-        changed: (meta.ctime(), meta.ctime_nsec()),
-        modified: (meta.mtime(), meta.mtime_nsec()),
-    })
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Process {
-    pid: i32,
-    start: (u64, u64),
-}
-
-impl Process {
-    fn from(pinned: PinnedIdentity) -> Check<Self> {
-        let p = Self {
-            pid: pinned.pid,
-            start: pinned.start,
-        };
-        if pinned.uid != unsafe { libc::geteuid() } || !p.valid() {
-            return Err(UNKNOWN);
-        }
-        Ok(p)
-    }
-    fn current() -> Check<Self> {
-        Self::from(read_bsd_info(std::process::id() as i32).map_err(|_| UNKNOWN)?)
-    }
-    fn valid(self) -> bool {
-        self.pid > 1 && self.start.0 > 0 && self.start.1 < 1_000_000
-    }
-}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -281,14 +199,6 @@ impl Marker {
         }
         sync_parent_dir(&retired).map_err(|_| UNKNOWN)
     }
-}
-
-// ESRCH is the only affirmative evidence. A reused pid, EPERM or a failed
-// group probe stays blocked. Signal zero cannot terminate any process.
-fn absent(pid: i32) -> bool {
-    pid > 1
-        && unsafe { libc::kill(pid, 0) } == -1
-        && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

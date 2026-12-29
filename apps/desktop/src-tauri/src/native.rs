@@ -4,6 +4,8 @@ pub(crate) mod chat;
 #[cfg(target_os = "macos")]
 #[cfg_attr(not(any(test, b4_tier1a_probe)), allow(dead_code))]
 pub(crate) mod darwin_session;
+#[cfg(target_os = "macos")]
+pub(crate) mod darwin_identity;
 #[cfg(all(target_os = "macos", any(test, b4_tier1a_probe)))]
 pub(crate) mod tier1a_runtime;
 #[cfg(all(target_os = "macos", test))]

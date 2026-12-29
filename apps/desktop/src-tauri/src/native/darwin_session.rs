@@ -1071,13 +1071,45 @@ impl ObserveOnlySession {
         Ok(signaled)
     }
 
+    /// A pinned child is live only if the kernel still identifies it as ours
+    /// and a non-consuming wait reports no pending exit. Never signal or reap.
+    pub(crate) fn running(&self) -> Option<bool> {
+        if self.reaped {
+            return Some(false);
+        }
+        let mut si = SigInfo::default();
+        // SAFETY: valid local siginfo storage and WNOWAIT, scoped to this child.
+        let rc = unsafe {
+            waitid(P_PID, self.pinned.pid as u32, &mut si, WEXITED | WNOHANG | WNOWAIT)
+        };
+        if rc != 0 {
+            return None;
+        }
+        if si.si_pid == self.pinned.pid && si.si_code != 0 {
+            return Some(false);
+        }
+        let current = read_bsd_info(self.pinned.pid).ok()?;
+        verify_identity_match(&self.pinned, &current).ok()?.then_some(true)
+    }
+
     /// Explicit shutdown, zombie-pinned residual inspection, and honest verdict.
     pub(crate) fn close_and_observe(
-        mut self,
+        self,
         graceful: Duration,
         kill_timeout: Duration,
         external_pipes_drained: bool,
     ) -> ObserveOnlyReport {
+        self.close_retaining_owner(graceful, kill_timeout, external_pipes_drained).0
+    }
+
+    /// Only return the original kernel owner for an unreaped child. A caller
+    /// can never reconstruct this authority from a PID or a persisted record.
+    pub(crate) fn close_retaining_owner(
+        mut self,
+        graceful: Duration,
+        kill_timeout: Duration,
+        external_pipes_drained: bool,
+    ) -> (ObserveOnlyReport, Option<Self>) {
         self.captured_stdin.take();
         let total = graceful.saturating_add(kill_timeout);
         let start = Instant::now();
@@ -1167,7 +1199,7 @@ impl ObserveOnlySession {
             pgrp_empty_after_reap,
         );
 
-        ObserveOnlyReport {
+        let report = ObserveOnlyReport {
             pinned: self.pinned,
             identity_reverified_before_kill: self.identity_reverified_before_kill,
             forced: self.forced,
@@ -1184,7 +1216,8 @@ impl ObserveOnlySession {
             verdict,
             stdout_lines,
             stderr_lines,
-        }
+        };
+        (report, (!self.reaped).then_some(self))
     }
 }
 
