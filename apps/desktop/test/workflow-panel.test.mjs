@@ -1225,3 +1225,35 @@ test('legacy delivery can only record a supplement, never silently release an un
   assert.match(ui.text(),/宿主退出回执/)
   assert.doesNotMatch(ui.text(),/停止待核对，保留占用/)
 })
+
+test('a damaged record displays a warning without becoming an actionable or empty queue', async t => {
+  const healthy = single()
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return [healthy, { ...healthy, id: 10, name: 'untrusted title', unavailable: true, state: 'unknown' }]
+    if (req.op === 'queue') return { projectId: 7, at: time, unavailable: 1, paused: false, items: [] }
+    if (req.op === 'read' && req.id === 9) return healthy
+    assert.fail('unexpected action ' + req.op)
+  })
+  await ui.click(/^工作流/)
+  assert.match(ui.text(), /工作流 #10 暂不可用/)
+  assert.doesNotMatch(ui.text(), /untrusted title/)
+  assert.ok(!ui.all('button').some(button => textOf(button).includes('#10')))
+  await ui.click('本项目任务队列')
+  assert.match(ui.text(), /另有 1 条工作流无法核对/)
+  assert.doesNotMatch(ui.text(), /没有未结清的节点/)
+  await ui.click(/^单节点计划#9/)
+  assert.deepEqual(ui.calls.map(c => c.request.op), ['list', 'queue', 'read'])
+})
+
+test('an unavailable handoff is distinct from an empty repository', async t => {
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return []
+    if (req.op === 'relay' && req.request.op === 'list')
+      return { repository: 'example/demo', binding: 'b'.repeat(64), paused: false, items: [], unavailable: 2 }
+    assert.fail('unexpected action ' + req.op)
+  })
+  await ui.click(/^工作流/)
+  await ui.click('任务接续卡')
+  assert.match(ui.text(), /有 2 张接续卡无法核对/)
+  assert.doesNotMatch(ui.text(), /还没有接续卡/)
+})

@@ -419,7 +419,10 @@ fn bounded_returns_cannot_reset_deadline_and_history_corruption_never_silently_h
         a.0.execute("DELETE FROM workflow_relay_history WHERE revision=5", [])?;
     assert_eq!(affected, 1);
     assert!(get(&a, &received, T).is_err());
-    assert!(relay(&a, json!({"op":"list"}), T).is_err());
+    let list = relay(&a, json!({"op":"list"}), T)?;
+    assert_eq!(list["unavailable"], 1);
+    assert_eq!(list["items"], json!([]));
+    assert!(get(&a, &received, T).is_err());
     Ok(())
 }
 
@@ -660,5 +663,33 @@ fn typed_stop_evidence_is_specific_to_the_claim_and_distinct_from_acceptance() -
     )
     .is_err());
     assert_eq!(count(&a, "workflow_attempts")?, 0);
+    Ok(())
+}
+
+#[test]
+fn broken_history_cannot_hide_a_different_handoff_or_authorize_an_edit() -> Result<()> {
+    let a = desk()?;
+    let bad = offer(&a, topic())?;
+    let mut details = topic();
+    details["title"] = json!("另一个研究项目");
+    let healthy = offer(&a, details)?;
+    a.0.execute(
+        "DELETE FROM workflow_relay_history WHERE uid=?",
+        [bad["card"]["uid"].as_str()],
+    )?;
+    let rows = relay(&a, json!({"op":"list"}), T)?;
+    assert_eq!(rows["unavailable"], 1);
+    assert_eq!(rows["items"].as_array().unwrap().len(), 1);
+    assert_eq!(rows["items"][0]["uid"], healthy["card"]["uid"]);
+    assert!(!rows
+        .to_string()
+        .contains(bad["card"]["uid"].as_str().unwrap()));
+    assert!(get(&a, &bad, T).is_err());
+    assert!(get(&a, &healthy, T).is_ok());
+    assert_eq!(
+        a.0.query_row("SELECT count(*) FROM workflow_relay", [], |r| r
+            .get::<_, i64>(0))?,
+        2
+    );
     Ok(())
 }

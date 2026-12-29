@@ -844,6 +844,7 @@ fn invalid_snapshot_cannot_defeat_the_workspace_stop() -> Result<()> {
 }
 
 mod governance;
+mod reliability;
 
 // Exercise the normal workflow parser and transaction from the synthetic ACP
 // crash matrix without adding any IPC endpoint or production fault switch.

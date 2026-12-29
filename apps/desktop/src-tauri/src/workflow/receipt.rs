@@ -153,7 +153,11 @@ pub(super) fn startup(db: &Connection, now: i64) -> Result<()> {
         .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (project, id) in ids {
-        let mut f = Flow::load(db, project, id)?;
+        // Skip only invalid records before making any changes to their
+        // attempts. They keep their session locks and update vetoes.
+        let Some(mut f) = super::ledger::readable(Flow::load(db, project, id))? else {
+            continue;
+        };
         // The ACP book belongs to another host. At database open it is
         // unavailable. Reconciliation remains explicit after that host loads.
         for i in 0..f.data.nodes.len() {

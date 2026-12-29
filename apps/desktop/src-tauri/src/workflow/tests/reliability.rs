@@ -1,0 +1,71 @@
+use super::*;
+
+#[test]
+fn invalid_workflow_is_retained_without_losing_healthy_projects_or_locks() -> Result<()> {
+    let dir = crate::app_data::fixture_dir("local-damage");
+    let path = dir.join("workspace.sqlite3");
+    let st = Store::open(&path)?;
+    st.0.execute_batch(
+        "INSERT INTO projects VALUES(1,'Cedar'),(2,'Birch');
+        INSERT INTO sessions VALUES(1,1,'One',NULL),(2,2,'Two',NULL);
+        UPDATE selection SET project=1,session=1 WHERE id=1;",
+    )?;
+    let bad = start(&st, vec![spec("task", "agent", &[])])?;
+    dispatch_first(&st, &bad)?;
+    let ok = start(&st, vec![spec("keep", "human", &[])])?;
+    st.0.execute("UPDATE workflows SET snapshot='{}' WHERE id=1", [])?;
+    drop(st);
+    let st = Store::open(&path)?;
+    let rows = send(&st, json!({"op":"list"}), T + 300)?;
+    assert_eq!(rows.as_array().unwrap().len(), 2);
+    assert!(rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["id"] == 1 && v["unavailable"] == true));
+    assert!(read(&st, &bad).is_err());
+    assert!(control(&st, &bad, "resume").is_err());
+    assert!(ledger::session_clear(&st.0, "codex", "1").is_err());
+    assert_eq!(
+        st.0.query_row("SELECT snapshot FROM workflows WHERE id=1", [], |r| r
+            .get::<_, String>(0))?,
+        "{}"
+    );
+    assert_eq!(
+        st.0.query_row(
+            "SELECT count(*) FROM workflow_attempts WHERE settled IS NULL",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        1
+    );
+    // The fixture's absolute deadline may already be past. Retain the
+    // unaffected project and prove that new work can still be started.
+    assert_eq!(read(&st, &ok)?["id"], ok["id"]);
+    let other = start(&st, vec![spec("next", "human", &[])])?;
+    let q = send(&st, json!({"op":"queue"}), T + 300)?;
+    assert_eq!(q["unavailable"], 1);
+    assert!(q["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["flowId"] == other["id"]));
+    st.0.execute_batch("UPDATE selection SET project=2,session=2 WHERE id=1")?;
+    let q = execute(&st, None, 2, Command::Queue {}, T + 300)?;
+    assert_eq!(q["unavailable"], 0);
+    assert!(q["items"].as_array().unwrap().is_empty());
+    assert!(ledger::session_clear(&st.0, "codex", "2").is_ok());
+    drop(st);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+fn missing_table_is_not_treated_as_a_single_bad_workflow() -> Result<()> {
+    let st = fixture()?;
+    start(&st, vec![spec("task", "agent", &[])])?;
+    st.0.execute_batch("DROP TABLE workflow_attempts")?;
+    assert!(receipt::startup(&st.0, T + 300).is_err());
+    assert!(queue::read(&st.0, 1, T + 300).is_err());
+    Ok(())
+}

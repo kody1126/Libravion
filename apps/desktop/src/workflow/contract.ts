@@ -62,6 +62,7 @@ export type WorkflowEvent = {
   attempt: number; agent: Agent | null; evidence: string[]; requestId?: string | null; sessionId?: string | null; result?: string
 }
 export type Summary = {
+  unavailable?: true
   id: number; projectId: number; revision: number; name: string; state: RunState; updatedAt: number
 }
 export type Flow = Summary & {

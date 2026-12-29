@@ -114,13 +114,17 @@ impl Desk<'_> {
                 |r| r.get::<_, String>(0),
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut unavailable = 0usize;
         for uid in ids {
-            let l = self.local(&uid)?.ok_or(CONFLICT)?;
+            let Some(Some(l)) = super::ledger::readable(self.local(&uid))? else {
+                unavailable += 1;
+                continue;
+            };
             let s = l.card.replay(&self.repo)?;
             self.observe_expiry(&l, &s)?;
             out.push(self.describe(&l, &s));
         }
-        Ok(json!({"repository":self.repo,"binding":self.binding,"paused":!self.open,"items":out}))
+        Ok(json!({"repository":self.repo,"binding":self.binding,"paused":!self.open,"items":out,"unavailable":unavailable}))
     }
 
     // Export an already-held revision to repair a missed delivery. There is

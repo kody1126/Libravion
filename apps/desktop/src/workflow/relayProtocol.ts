@@ -27,7 +27,7 @@ export type Summary = {
   issuer: boolean; expired: boolean
   status: { state: Phase; receiver: string; attempt: number; until: number; confirmed: boolean; uncertain: boolean; complete: boolean }
 }
-export type List = { repository: string | null; binding: string | null; paused: boolean; items: Summary[] }
+export type List = { repository: string | null; binding: string | null; paused: boolean; unavailable?: number; items: Summary[] }
 type Overview = { info: Summary; card: Card; digest: string }
 export type Preview = Overview & { new: boolean; inspected: number; review: string }
 export type RecordView = Overview & { allowed: Operation[]; version: string; first: number; packet: string }
@@ -134,7 +134,8 @@ export async function list(projectId: number) {
   const result = await call<List>(projectId, { op: 'list' })
   valid(Array.isArray(result.items) && typeof result.paused === 'boolean')
   const repo = result.repository
-  if (repo === null) valid(result.binding === null && result.items.length === 0)
+  valid(result.unavailable === undefined || result.unavailable === 0 || positive(result.unavailable))
+  if (repo === null) valid(result.binding === null && result.items.length === 0 && !result.unavailable)
   else {
     valid(plain(repo) && /^[a-z0-9-]+\/[a-z0-9._-]+$/.test(repo) && exact(result.binding ?? ''))
     result.items.forEach(i => summary(i, repo))
