@@ -3,6 +3,7 @@
 Requires the pinned, preinstalled dependency and a built frontend. Uses a
 hidden copy with no opt-in. Abort on every attempted agent/auth launch.
 """
+import argparse
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,6 @@ import tempfile
 
 smoke = runpy.run_path(str(Path(__file__).with_name("stage02-macos-smoke.py")))
 replace = smoke["replace_once"]
-run_js = Path(__file__).with_name("macos-settings-ui.js").read_text()
 
 def hide_preferences(crate):
     # Keep the real settings webview, its origin, IPC policy and callbacks.
@@ -52,6 +52,12 @@ def hide_preferences(crate):
 if __name__ == "__main__":
     if not __debug__ or (platform.system(), platform.machine()) != ("Darwin", "arm64"):
         raise RuntimeError("Use Python with assertions on macOS arm64")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--acp-exit", action="store_true",
+                        help="Exercise recovery with local shell peers in the disposable test copy")
+    exit_cases = parser.parse_args().acp_exit
+    script = "macos-acp-exit-ui.js" if exit_cases else "macos-settings-ui.js"
+    run_js = Path(__file__).with_name(script).read_text()
     with tempfile.TemporaryDirectory(prefix="mac-initial-", dir="/private/tmp") as temp:
         root = Path(temp).resolve()
         (root / "tmp").mkdir(mode=0o700)
@@ -86,6 +92,17 @@ if __name__ == "__main__":
         source = replace(source, ".inner_size(if narrow { 800.0 } else { 1280.0 }, "
                          "if narrow { 560.0 } else { 800.0 })",
                          ".inner_size(width as f64, if width == 800 { 560.0 } else { 720.0 })")
+        if exit_cases:
+            # Leave production registration, window ACLs, auth aborts and the
+            # status/disconnect handlers intact. Only the disposable crate
+            # receives a local peer, before the WebView exists.
+            owner = crate / "src/native_preview/mac_personal_lifecycle.rs"
+            peer = Path(__file__).with_name("macos-acp-exit-fixture.rs").read_text()
+            owner.write_text(owner.read_text() + "\n" + peer)
+            registration = 'app.manage(native_preview::Host::new(base.join("native-preview")).with_auth_host(auth_for_preview));'
+            source = replace(source, registration, registration +
+                             '\n            app.state::<native_preview::Host>()'
+                             '.seed_synthetic_acp_exit_check(width, mac_desktop::root().unwrap());')
         # Hidden WebKit windows can coalesce timers aggressively. Report
         # progress to the native event loop, including the last safe step on
         # timeout. Only the final result and zero-start receipt can pass.
@@ -141,7 +158,7 @@ if __name__ == "__main__":
         binary.parent.mkdir(parents=True)
         shutil.copyfile(build / "debug/Stage02OfflineSmoke", binary)
         binary.chmod(0o700)
-        for width in (800, 1024, 1280):
+        for width in ((1024, 1280) if exit_cases else (800, 1024, 1280)):
             # Each width must start empty. Chat restoration has its own
             # three-launch test in stage02-macos-smoke.py.
             home = root / f"home-{width}"
@@ -188,8 +205,9 @@ if __name__ == "__main__":
             db = profile / "workspace-v1/workspace.sqlite3"
             with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as conn:
                 assert conn.execute("PRAGMA quick_check").fetchall() == [("ok",)]
-                assert conn.execute("SELECT name FROM projects").fetchall() == [(f"中文工作台 {width}",)]
+                expected = [] if exit_cases else [(f"中文工作台 {width}",)]
+                assert conn.execute("SELECT name FROM projects").fetchall() == expected
                 assert conn.execute("SELECT count(*) FROM turns").fetchone() == (0,)
                 assert conn.execute("SELECT count(*) FROM google_desktop_client").fetchone() == (0,)
             conn.close()
-            print("isolated profile, one local project, zero messages, no consent or provider directory")
+            print(f"isolated profile, {len(expected)} local projects, zero messages, no consent or provider directory")
