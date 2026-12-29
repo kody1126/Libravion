@@ -608,6 +608,7 @@ async fn updater_install(
     app: tauri::AppHandle,
     channel: String,
     version: String,
+    expected: updates::ExpectedPackage,
     events: Channel<Value>,
 ) -> Ipc<Value> {
     #[cfg(target_os = "macos")]
@@ -624,7 +625,7 @@ async fn updater_install(
         drop(hold);
         return Ok(blocked_update(active));
     }
-    let (update, info) = match service.candidate_for(channel, &version) {
+    let (update, info) = match service.candidate_for(channel, &version, &expected) {
         Ok(candidate) => candidate,
         Err(error) => {
             drop(hold);

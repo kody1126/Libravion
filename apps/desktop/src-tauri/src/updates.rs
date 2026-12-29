@@ -332,6 +332,8 @@ pub struct StatusView {
     pub signing_configured: bool,
     pub rollback: RollbackView,
     pub last_outcome: Option<Outcome>,
+    pub current_version_recorded: Option<bool>,
+    pub pending_restart: bool,
     pub updating: bool,
     pub warning: Option<String>,
 }
@@ -656,10 +658,53 @@ enum Phase {
 struct Inner {
     phase: Phase,
     active_operations: usize,
+    check_epoch: u64,
     candidate: Option<Candidate>,
     settings: Settings,
     state: State,
     warning: Option<String>,
+}
+
+const PENDING_RESTART: &str = "另一次更新等待重启核对，已保留更新前快照。";
+const CHECK_CHANGED: &str = "更新通道或候选包已变，请重新检查更新。";
+
+impl Inner {
+    fn begin_check(&mut self, channel: Channel) -> Result<u64, String> {
+        if self.phase != Phase::Idle || self.settings.channel != channel {
+            return Err(CHECK_CHANGED.into());
+        }
+        if self.state.pending.is_some() {
+            return Err(PENDING_RESTART.into());
+        }
+        self.invalidate_checks();
+        Ok(self.check_epoch)
+    }
+
+    fn invalidate_checks(&mut self) {
+        self.check_epoch = self.check_epoch.wrapping_add(1);
+        self.candidate = None;
+    }
+
+    fn may_publish(&self, channel: Channel, epoch: u64) -> bool {
+        self.phase == Phase::Idle
+            && self.settings.channel == channel
+            && self.state.pending.is_none()
+            && self.check_epoch == epoch
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ExpectedPackage {
+    commit: String,
+    sha256: String,
+}
+
+impl ExpectedPackage {
+    fn matches(&self, info: &UpdateInfo, channel: Channel, version: &str) -> bool {
+        info.channel == channel && info.version == version
+            && self.commit == info.commit && self.sha256 == info.sha256
+    }
 }
 
 pub struct Service {
@@ -864,6 +909,7 @@ impl Service {
             inner: Mutex::new(Inner {
                 phase: Phase::Idle,
                 active_operations: 0,
+                check_epoch: 0,
                 candidate: None,
                 settings,
                 state,
@@ -886,11 +932,15 @@ impl Service {
 
     pub fn status(&self) -> StatusView {
         let inner = self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let target = inner
-            .state
-            .previous_good_version
-            .clone()
-            .filter(|version| version != &self.current_label);
+        // A manual installation can leave a valid record for an older
+        // binary. Do not erase it, present it as current, or inherit its
+        // rollback target. A plain check never settles an installation.
+        let current_version_recorded = inner.state.last_good_version.as_deref()
+            .map(|v| v == self.current_label);
+        let pending_restart = inner.state.pending.is_some();
+        let target = inner.state.previous_good_version.clone()
+            .filter(|v| !pending_restart && current_version_recorded == Some(true)
+                && v != &self.current_label && Version::parse(v).is_ok());
         StatusView {
             schema_version: STATE_SCHEMA,
             current_version: self.current_label.clone(),
@@ -902,6 +952,8 @@ impl Service {
                 target_version: target,
             },
             last_outcome: inner.state.last_outcome.clone(),
+            current_version_recorded,
+            pending_restart,
             updating: inner.phase != Phase::Idle,
             warning: inner.warning.clone(),
         }
@@ -925,7 +977,7 @@ impl Service {
         match writer(&settings_path(&self.updater_dir), &next_settings) {
             Ok(()) => {
                 inner.settings = next_settings;
-                inner.candidate = None;
+                inner.invalidate_checks();
                 drop(inner);
                 Ok(self.status())
             }
@@ -934,7 +986,7 @@ impl Service {
                 // Disk already holds `next_settings`; adopt in memory so state
                 // matches disk and surface an explicit durability warning.
                 inner.settings = next_settings;
-                inner.candidate = None;
+                inner.invalidate_checks();
                 let message = format!("更新通道设置已写入但目录同步未确认：{error}");
                 inner.warning = Some(message.clone());
                 Err(message)
@@ -970,6 +1022,12 @@ impl Service {
         if inner.active_operations > 0 {
             return Err("仍有 Agent 请求正在处理，请稍候再更新".into());
         }
+        if inner.state.pending.is_some() {
+            return Err(PENDING_RESTART.into());
+        }
+        // Retain the selected candidate until its identity has been checked
+        // under this hold. A previous in-flight probe must never replace it.
+        inner.check_epoch = inner.check_epoch.wrapping_add(1);
         inner.phase = Phase::Updating;
         drop(inner);
         Ok(UpdateHold {
@@ -1011,17 +1069,17 @@ impl Service {
         }
     }
 
-    fn clear_candidate(&self) {
-        if let Ok(mut inner) = self.inner.lock() {
-            inner.candidate = None;
-        }
-    }
-
     pub async fn check_update(self: &Arc<Self>, app: &AppHandle, channel: Channel) -> CheckResult {
         if let Err(message) = self.check_preflight() {
             return self.check_result(channel, "blocked", None, None, Some(message));
         }
-        self.clear_candidate();
+        let epoch = match self.inner.lock()
+            .map_err(|_| "更新状态已锁定".to_owned())
+            .and_then(|mut inner| inner.begin_check(channel))
+        {
+            Ok(epoch) => epoch,
+            Err(message) => return self.check_result(channel, "blocked", None, None, Some(message)),
+        };
         let fetched = tauri::async_runtime::spawn_blocking(move || fetch_releases(RELEASE_REPO)).await;
         let releases = match fetched {
             Ok(Ok(releases)) => releases,
@@ -1118,13 +1176,13 @@ impl Service {
         }
         {
             let mut inner = self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            if inner.phase != Phase::Idle {
+            if !inner.may_publish(channel, epoch) {
                 return self.check_result(
                     channel,
                     "blocked",
                     latest,
                     None,
-                    Some("已有更新操作正在进行".into()),
+                    Some(CHECK_CHANGED.into()),
                 );
             }
             inner.candidate = Some(Candidate {
@@ -1136,20 +1194,24 @@ impl Service {
         self.check_result(channel, "available", latest, Some(info), None)
     }
 
-    pub fn candidate_for(
+    pub(crate) fn candidate_for(
         &self,
         channel: Channel,
         version: &str,
+        expected: &ExpectedPackage,
     ) -> Result<(Update, UpdateInfo), String> {
-        let inner = self.inner.lock().map_err(|_| "更新状态已锁定".to_owned())?;
-        let candidate = inner
-            .candidate
-            .as_ref()
-            .ok_or_else(|| "请先检查更新并等待签名校验完成".to_owned())?;
-        if candidate.channel != channel || candidate.info.version != version {
-            return Err("待安装版本与最近一次检查结果不一致，请重新检查更新".into());
+        let mut inner = self.inner.lock().map_err(|_| "更新状态已锁定".to_owned())?;
+        if inner.phase != Phase::Updating || inner.settings.channel != channel
+            || inner.state.pending.is_some()
+            || !inner.candidate.as_ref().is_some_and(|candidate| candidate.channel == channel
+                && expected.matches(&candidate.info, channel, version))
+        {
+            return Err(CHECK_CHANGED.into());
         }
-        Ok((candidate.update.clone(), candidate.info.clone()))
+        // Consume this exact approval. Never substitute a same-version
+        // rebuild, or retry a failed download with an old prompt.
+        let candidate = inner.candidate.take().ok_or(CHECK_CHANGED)?;
+        Ok((candidate.update, candidate.info))
     }
 
     pub async fn rollback_candidate(
@@ -1313,6 +1375,9 @@ impl Service {
         self.check_workspace()?;
         self.check_tier1a_interlock()?;
         let mut inner = self.inner.lock().map_err(|_| "更新状态已锁定".to_owned())?;
+        if inner.state.pending.is_some() {
+            return Err(PENDING_RESTART.into());
+        }
         let mut next = inner.state.clone();
         next.pending = Some(Pending {
             kind: kind.to_owned(),
@@ -1842,6 +1907,13 @@ impl Service {
             return Ok(None);
         };
 
+        if !matches!(pending.kind.as_str(), "install" | "rollback")
+            || pending.from_version == pending.to_version
+            || Version::parse(&pending.from_version).is_err()
+            || Version::parse(&pending.to_version).is_err()
+        {
+            return Err("待处理更新的版本或操作无效，已保留记录与快照。".into());
+        }
         let target_matches = pending.to_version == current;
         self.check_tier1a_interlock()?;
         let mut recovered_marker = None;
@@ -1924,8 +1996,12 @@ impl Service {
         if matches!(kind, "updated" | "rolled_back" | "startup_recovered") {
             next.previous_good_version =
                 Some(pending.from_version.clone()).filter(|version| version != &current);
+            next.last_good_version = Some(current);
+        } else if kind == "indeterminate" {
+            // Running a third binary is not evidence that either side of the
+            // interrupted update was installed. Retain the last known version.
+            next.previous_good_version = None;
         }
-        next.last_good_version = Some(current);
         next.last_db_user_version = Some(db_user_version);
         next.last_outcome = Some(outcome.clone());
         next.last_recovery_archive = recovered_marker.as_ref().map(|marker| marker.archive_dir.clone());
@@ -3589,6 +3665,89 @@ mod tests {
     }
 
     #[test]
+    fn check_epoch_and_package_identity_bind_install_to_the_reviewed_bytes() {
+        let service = test_service();
+        let start = || service.inner.lock().unwrap().begin_check(Channel::Stable).unwrap();
+        let valid = |epoch| service.inner.lock().unwrap().may_publish(Channel::Stable, epoch);
+        let early = start();
+        let late = start();
+        assert!(!valid(early) && valid(late));
+        service.set_channel(Channel::Preview).unwrap();
+        assert!(service.inner.lock().unwrap().begin_check(Channel::Stable).is_err());
+        service.set_channel(Channel::Stable).unwrap();
+        assert!(!valid(late));
+        let epoch = start();
+        drop(service.acquire_update_hold().unwrap());
+        assert!(!valid(epoch));
+
+        let info = UpdateInfo {
+            version: "2.0.0".into(), channel: Channel::Stable, notes: String::new(),
+            commit: "a".repeat(40), sha256: "c".repeat(64), published_at: None,
+            schema_version: 14, persistence_version: PERSISTENCE_FORMAT_VERSION,
+        };
+        let mut expected = ExpectedPackage { commit: info.commit.clone(), sha256: info.sha256.clone() };
+        assert!(expected.matches(&info, Channel::Stable, "2.0.0"));
+        assert!(!expected.matches(&info, Channel::Preview, "2.0.0"));
+        assert!(!expected.matches(&info, Channel::Stable, "2.0.1"));
+        expected.sha256 = "d".repeat(64);
+        assert!(!expected.matches(&info, Channel::Stable, "2.0.0"));
+        expected.sha256 = info.sha256.clone();
+        expected.commit = "b".repeat(40);
+        assert!(!expected.matches(&info, Channel::Stable, "2.0.0"));
+    }
+
+    #[test]
+    fn manual_install_keeps_old_evidence_until_a_real_pending_transition_is_settled() {
+        let root = temp_root("manual-then-update");
+        let (data, _, _) = seed_install(&root);
+        let db_path = data.workspace_dir.join("workspace.sqlite3");
+        let two = Service::load(&data, "2.0.0").unwrap();
+        let (store, result) = open_workspace_with_recovery(&two, &db_path).unwrap();
+        assert_eq!(result.unwrap().kind, "updated");
+        assert!(two.status().rollback.available);
+        drop(store);
+
+        let manual = Service::load(&data, "2.1.0").unwrap();
+        let (store, outcome) = open_workspace_with_recovery(&manual, &db_path).unwrap();
+        assert!(outcome.is_none());
+        assert_eq!(manual.status().current_version_recorded, Some(false));
+        assert!(!manual.status().rollback.available);
+        assert_eq!(manual.status().last_outcome.unwrap().to_version.as_deref(), Some("2.0.0"));
+        let state = state_path(&manual.updater_dir);
+        let before = fs::read(&state).unwrap();
+        let epoch = manual.inner.lock().unwrap().begin_check(Channel::Stable).unwrap();
+        assert!(manual.inner.lock().unwrap().may_publish(Channel::Stable, epoch));
+        assert_eq!(fs::read(&state).unwrap(), before);
+
+        let db = Mutex::new(store);
+        let snapshot = manual.create_snapshot("install", "2.1.0", "2.2.0", &db).unwrap();
+        manual.mark_pending("install", "2.1.0", "2.2.0", &snapshot).unwrap();
+        drop(db);
+        let pending = fs::read(&state).unwrap();
+        assert!(manual.status().pending_restart);
+        assert!(manual.mark_pending("install", "2.1.0", "2.3.0", &snapshot).is_err());
+        assert!(manual.acquire_update_hold().is_err());
+        assert!(manual.inner.lock().unwrap().begin_check(Channel::Stable).is_err());
+        assert_eq!(fs::read(&state).unwrap(), pending);
+
+        for (from, to, kind) in [("2.1.0", "2.2.0", "updated"), ("2.2.0", "2.1.0", "rolled_back")] {
+            let service = Service::load(&data, to).unwrap();
+            let (store, outcome) = open_workspace_with_recovery(&service, &db_path).unwrap();
+            assert_seeded(&store);
+            assert_eq!(fs::read(data.workspace_dir.join("native-preview/preview.json")).unwrap(), PREVIEW_FIXTURE);
+            assert_eq!(outcome.unwrap().kind, kind);
+            let status = service.status();
+            assert_eq!(status.current_version_recorded, Some(true));
+            assert_eq!(status.rollback.target_version.as_deref(), Some(from));
+            assert!(!status.pending_restart);
+            if kind == "updated" {
+                let snap = service.create_snapshot("rollback", to, from, &Mutex::new(store)).unwrap();
+                service.mark_pending("rollback", to, from, &snap).unwrap();
+            }
+        }
+    }
+
+    #[test]
     fn pending_state_classifies_success_and_unapplied_install() {
         let root = temp_root("pending");
         let data = app_data(&root);
@@ -3765,9 +3924,10 @@ mod tests {
     fn ws03a_r3b_clear_pending_distinguishes_pre_and_post_rename_failures() {
         use crate::native_preview::PersistError;
         let root = temp_root("ws03a-r3b-clear-pending");
-        let (data, _, _) = seed_install(&root);
+        let (data, original, _) = seed_install(&root);
         let service = Service::load(&data, "1.0.0").unwrap();
-        service.mark_pending("install", "1.0.0", "2.0.0", "snap-r3b").unwrap();
+        assert!(service.mark_pending("install", "1.0.0", "2.0.0", "snap-r3b").is_err());
+        assert_eq!(service.inner.lock().unwrap().state.pending.as_ref().unwrap().snapshot, original);
         let state_file = state_path(&service.updater_dir);
         let pending_bytes = fs::read(&state_file).unwrap();
         assert!(
@@ -3839,9 +3999,10 @@ mod tests {
     #[test]
     fn ws03a_r3b_clear_pending_success_clears_memory_and_disk_together() {
         let root = temp_root("ws03a-r3b-clear-pending-ok");
-        let (data, _, _) = seed_install(&root);
+        let (data, original, _) = seed_install(&root);
         let service = Service::load(&data, "1.0.0").unwrap();
-        service.mark_pending("install", "1.0.0", "2.0.0", "snap-r3b-ok").unwrap();
+        assert!(service.mark_pending("install", "1.0.0", "2.0.0", "snap-r3b-ok").is_err());
+        assert_eq!(service.inner.lock().unwrap().state.pending.as_ref().unwrap().snapshot, original);
         let state_file = state_path(&service.updater_dir);
         let pending_bytes = fs::read(&state_file).unwrap();
         service.clear_pending().unwrap();
@@ -4119,6 +4280,11 @@ mod tests {
                 |service, db| {
                     let store = Mutex::new(Store::open(db).unwrap());
                     let snapshot = service.create_snapshot("rollback", "3.0.0", "2.0.0", &store).unwrap();
+                    // The shared fixture already staged an install. Settle it
+                    // before preparing a distinct pending rollback for F02.
+                    assert!(service.mark_pending("rollback", "3.0.0", "2.0.0", &snapshot).is_err());
+                    let schema = store.lock().unwrap().schema_version();
+                    assert_eq!(service.finalize_startup(schema, false).unwrap().unwrap().kind, "updated");
                     service.mark_pending("rollback", "3.0.0", "2.0.0", &snapshot).unwrap();
                     store.lock().unwrap().begin(1, "thread-1", "model", None, None, "prompt").unwrap();
                 },
