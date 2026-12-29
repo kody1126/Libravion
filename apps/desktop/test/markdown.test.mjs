@@ -212,7 +212,8 @@ test('KaTeX rendering options enforce trust false, maxSize 10, maxExpand 1000, a
   assert.match(bombHtml, /katex-error/, 'macro expansion bomb must stop at maxExpand and fall back safely')
 
   const ruleHtml = katex.renderToString('\\rule{999em}{999em}', options)
-  assert.equal(/999em/.test(ruleHtml), false, 'maxSize must clamp oversized rules')
+  assert.match(ruleHtml, /width="10em" height="10em"/, 'maxSize must clamp MathML rule dimensions to 10em')
+  assert.match(ruleHtml, /border-right-width:10em;border-top-width:10em/, 'maxSize must clamp HTML rule dimensions to 10em')
 
   const badHtml = katex.renderToString('\\frac{1}{', options)
   assert.match(badHtml, /katex-error/, 'malformed TeX must render safe fallback without throwing')
