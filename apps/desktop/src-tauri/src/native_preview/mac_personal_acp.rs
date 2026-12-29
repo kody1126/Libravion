@@ -124,12 +124,17 @@ fn write_opt_in(data_root: &Path, ledger: &OptInLedger) -> Result<()> {
     Ok(())
 }
 
+impl OptInLedger {
+    fn enabled_entry(&self, agent: PreviewAgent) -> Option<&OptInEntry> {
+        if self.schema != 1 { return None; }
+        self.agents.get(agent.key()).filter(|entry| {
+            entry.enabled && matches!(entry.mode.as_str(), "personal" | "isolated")
+        })
+    }
+}
+
 pub(super) fn opted_in_entry(data_root: &Path, agent: PreviewAgent) -> Option<OptInEntry> {
-    let mut ledger = read_opt_in(data_root);
-    if ledger.schema != 1 { return None; }
-    ledger.agents.remove(agent.key()).filter(|entry| {
-        entry.enabled && matches!(entry.mode.as_str(), "personal" | "isolated")
-    })
+    read_opt_in(data_root).enabled_entry(agent).cloned()
 }
 
 fn marker_path(root: &Path, agent: PreviewAgent) -> PathBuf {
@@ -505,13 +510,13 @@ impl MacPersonalAcpHost {
         let mut agents = serde_json::Map::new();
         for agent in super::ALL_PREVIEW_AGENTS {
             let key = agent.key();
-            let opt = ledger.agents.get(key);
+            let opt = ledger.enabled_entry(agent);
             let conn = conns.as_ref().and_then(|m| m.get(key));
             let unconfirmed = conn.is_none() && marker_exists(acp_root, agent);
             agents.insert(
                 key.into(),
                 json!({
-                    "enabled": opt.is_some_and(|e| e.enabled),
+                    "enabled": opt.is_some(),
                     "mode": opt.map(|e| e.mode.as_str()).unwrap_or("isolated"),
                     "authorizedAt": opt.map(|e| e.authorized_at),
                     "connected": conn.is_some(),
@@ -1021,6 +1026,35 @@ mod tests {
         write_opt_in(dir.path(), &next).unwrap();
         let reloaded = read_opt_in(dir.path());
         assert_eq!(reloaded.agents.get("antigravity").unwrap().mode, "personal");
+    }
+
+    #[test]
+    fn runtime_status_uses_the_same_valid_preference_as_admission() {
+        let data = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let host = MacPersonalAcpHost::new();
+        let agent = PreviewAgent::Antigravity;
+        for (schema, mode, enabled, accepted) in [
+            (1, "personal", true, true),
+            (1, "isolated", true, true),
+            (1, "personal", false, false),
+            (1, "unknown", true, false),
+            (2, "personal", true, false),
+        ] {
+            let entry = OptInEntry {
+                enabled,
+                mode: mode.into(),
+                pinned_fingerprint: "synthetic".into(),
+                authorized_at: 17,
+            };
+            let agents = BTreeMap::from([(agent.key().to_owned(), entry)]);
+            write_opt_in(data.path(), &OptInLedger { schema, agents }).unwrap();
+            let status = host.status(data.path(), &data.path().join("mac-personal-acp"));
+            let row = &status["agents"][agent.key()];
+            assert_eq!(opted_in_entry(data.path(), agent).is_some(), accepted);
+            assert_eq!(row["enabled"], accepted);
+            assert_eq!(row["authorizedAt"].is_u64(), accepted);
+            assert_eq!(row["connected"], false);
+        }
     }
 
     #[test]

@@ -5,6 +5,23 @@
     await until('local', () => button('暂时跳过'))
     await click('skip', () => button('暂时跳过'))
     const waiting = innerWidth === 1024
+    // Read the real compatibility and update IPCs. No update check, download
+    // or install is requested. Both peers have no current authorization.
+    async function checkStatus(where, phase, blocked) {
+      step = where
+      const invoke = window.__TAURI_INTERNALS__.invoke
+      const runtime = (await invoke('mac_agent_runtime_status')).agents.antigravity
+      const update = await invoke('updater_status')
+      expect(where + 'auth', runtime.enabled === false && runtime.connected === false &&
+        runtime.exitUnconfirmed === blocked && runtime.authorizedAt == null && !runtime.macLifecycle?.authorized)
+      expect(where + 'phase', (runtime.macLifecycle?.phase ?? 'absent') === phase)
+      expect(where + 'private', ['runtimeId', 'version', 'sessionId', 'model', 'effort',
+        'supportsResume', 'supportsClose'].every(field => runtime[field] == null) &&
+        !/RAW_SHOULD|local-peer|ticket|synthetic/.test(JSON.stringify(runtime)))
+      expect(where + 'update', Array.isArray(update.activeTasks) && update.activeTasks.some(
+        task => typeof task === 'string' && (task.includes('ACP') || task.includes('断开本机 Agent'))
+      ) === blocked)
+    }
     const state = waiting ? '退出待核对' : '进程仍在运行'
     const chip = await until('chip', () => one('#agent-dock-antigravity')?.title.includes(state) &&
       one('#agent-dock-antigravity'))
@@ -19,16 +36,20 @@
     await until('receipt', () => seen().includes(waiting ? '退出待核对' : '进程仍在运行'))
     expect('unsettled', !privateUi.test(seen()) && !!button('断开并核对',card))
     if (waiting) expect('handshake', seen().includes('ACP 初始化失败'))
+    await checkStatus('open', waiting ? 'unconfirmed' : 'owned', true)
     await click('poll', () => button('刷新连接状态',card))
     if (waiting) {
       await click('earlyStop', () => button('断开并核对',card))
       await until('denied', () => button('刷新连接状态',card) && !button('刷新连接状态',card).disabled)
       expect('kept', !privateUi.test(seen()) && seen().includes('退出待核对'))
+      await checkStatus('refused', 'unconfirmed', true)
       await until('late', () => button('确认断开',card))
     }
+    await checkStatus('before', waiting ? 'settled' : 'owned', true)
     expect('unchanged', !privateUi.test(seen()) && card.scrollWidth <= card.clientWidth+1)
     await click('release', () => button(waiting ? '确认断开' : '断开并核对',card))
     await until('released', () => !button('刷新连接状态',card) && seen().includes(waiting ? '连接失败' : '对话未启用'))
+    await checkStatus('after', waiting ? 'failed' : 'absent', false)
     expect('noretry', !seen().includes('RAW_SHOULD') && !button('连接运行时',card))
-    return 'OK-' + innerWidth + (waiting ? '-synthetic-handshake-fail-kept-group-early-refused-late-confirm' : '-synthetic-live-peer-no-consent-stop')
+    return 'OK-' + innerWidth + '-runtime-and-update-status' + (waiting ? '-synthetic-handshake-fail-kept-group-early-refused-late-confirm' : '-synthetic-live-peer-no-consent-stop')
   }

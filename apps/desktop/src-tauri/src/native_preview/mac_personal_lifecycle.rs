@@ -199,8 +199,33 @@ impl Host {
         Ok(())
     }
 
+    // A replacement preference must not transfer a running session, or even
+    // select a different program to verify while recovering the original owner.
+    pub(super) fn mac_owner_grant(
+        &self,
+        inner: &Inner,
+        agent: PreviewAgent,
+    ) -> Option<mac_personal_acp::OptInEntry> {
+        let opt = self.mac_personal_opt_in(agent)?;
+        let key = agent.key();
+        let original = inner
+            .connections
+            .get(key)
+            .map(|c| &c.job)
+            .or_else(|| inner.unconfirmed_exits.get(key).map(|exit| &exit.job));
+        match original {
+            Some(OwnedProcess::MacObserved { consent, .. }) if consent != &opt => None,
+            _ => Some(opt),
+        }
+    }
+
     // Never call connect, disconnect, quit, auth, or quota discovery from this projection.
-    pub(super) fn mac_lifecycle(&self, inner: &Inner, agent: PreviewAgent) -> Option<Value> {
+    pub(super) fn mac_lifecycle(
+        &self,
+        inner: &Inner,
+        agent: PreviewAgent,
+        installed: impl FnOnce(&mac_personal_acp::OptInEntry) -> bool,
+    ) -> Option<Value> {
         let key = agent.key();
         let owned = inner
             .unconfirmed_exits
@@ -214,14 +239,25 @@ impl Host {
             .get(key)
             .filter(|c| matches!(c.job, OwnedProcess::MacObserved { .. }));
         let failure = inner.mac_failure.get(key);
-        let authorized = self.is_mac_personal(agent);
+        let opt = self.mac_owner_grant(inner, agent);
+        let mut authorized = opt.is_some();
         let mut view = if inner.connecting.contains(key)
             && (authorized || owned.is_some() || mac_personal_acp::marker_exists(&self.root, agent))
         {
             json!({"phase":"connecting"})
         } else if let Some(client) = owned.or_else(|| current.map(|c| &c.client)) {
             let transport = client.transport();
-            let phase = if current.is_some_and(|c| !c.blocked) && transport.mac_personal_is_open() {
+            let eligible = current.is_some_and(|c| !c.blocked)
+                && authorized
+                && !self.exit_unconfirmed(inner, key)
+                && transport.mac_personal_is_open();
+            let verified = eligible && opt.as_ref().is_some_and(installed);
+            // A program check can outlive both the consent and the process.
+            // Re-read the grant before exporting any negotiated fields.
+            if eligible {
+                authorized = self.mac_personal_opt_in(agent) == opt;
+            }
+            let phase = if verified && authorized && transport.mac_personal_is_open() {
                 "connected"
             } else if transport.mac_personal_exit_confirmed() == Some(true) {
                 "settled"
@@ -250,26 +286,47 @@ impl Host {
         Some(view)
     }
 
-    // The historical status IPC reports the same owner facts as the
-    // registered host, even when the legacy registry has no connections.
-    pub(super) fn project_personal_status(&self, mut status: Value) -> crate::Ipc<Value> {
+    // The compatibility IPC must not mistake a live process for an authorized
+    // session. Only a matching live grant needs an installed-program check.
+    pub(super) fn project_personal_status(&self, status: Value) -> crate::Ipc<Value> {
+        self.project_personal_status_with(status, |agent, grant| {
+            mac_personal_acp::verify_runtime(agent)
+                .is_ok_and(|(digest, _)| digest == grant.pinned_fingerprint)
+        })
+    }
+
+    fn project_personal_status_with(
+        &self,
+        mut status: Value,
+        installed: impl Fn(PreviewAgent, &mac_personal_acp::OptInEntry) -> bool,
+    ) -> crate::Ipc<Value> {
         let inner = self.inner.try_lock().map_err(|_| "正在核对本机进程。")?;
         for agent in ALL_PREVIEW_AGENTS {
-            let Some(view) = self.mac_lifecycle(&inner, agent) else {
+            let Some(view) = self.mac_lifecycle(&inner, agent, |opt| installed(agent, opt)) else {
                 continue;
             };
             let row = &mut status["agents"][agent.key()];
-            row["connected"] = json!(view["phase"] == "connected");
+            let connected = view["phase"] == "connected";
+            row["connected"] = json!(connected);
             row["exitUnconfirmed"] = json!(!matches!(
                 view["phase"].as_str(),
                 Some("idle" | "failed" | "connected" | "connecting")
             ));
             row["macLifecycle"] = view;
-            if let Some(c) = inner
-                .connections
-                .get(agent.key())
-                .filter(|c| !c.blocked && c.client.transport().mac_personal_is_open())
-            {
+            // The old IPC owner cannot supply session or model evidence for
+            // this host. Only return negotiated fields for a current connection.
+            for field in [
+                "runtimeId",
+                "version",
+                "sessionId",
+                "model",
+                "effort",
+                "supportsResume",
+                "supportsClose",
+            ] {
+                row[field] = Value::Null;
+            }
+            if let Some(c) = inner.connections.get(agent.key()).filter(|_| connected) {
                 row["runtimeId"] = json!(c.runtime_id);
                 row["version"] = json!(c.hello.agent_version);
                 row["supportsResume"] = json!(c.hello.session_resume);
@@ -537,11 +594,135 @@ mod tests {
         }
     }
 
+    fn write_consent(data: &Path, consent: &mac_personal_acp::OptInEntry) {
+        let path = data.join(".mac-personal-acp-opt-in.json");
+        let entry = json!({"schema":1, "agents":{AGENT.key():consent}});
+        std::fs::write(path, serde_json::to_vec(&entry).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn live_owner_without_the_original_consent_is_only_available_for_disconnect() {
+        let (data, host) = isolated();
+        let key = AGENT.key();
+        let conn = synthetic(&host, GOOD, Duration::from_secs(1)).unwrap();
+        let OwnedProcess::MacObserved { consent, .. } = &conn.job else {
+            panic!()
+        };
+        let original = consent.clone();
+        host.inner
+            .lock()
+            .unwrap()
+            .connections
+            .insert(key.into(), conn);
+        let mut changed = original.clone();
+        changed.authorized_at += 1;
+        let mut mode = original.clone();
+        mode.mode = "isolated".into();
+        let mut digest = original.clone();
+        digest.pinned_fingerprint = "new-runtime".into();
+        let mut disabled = original.clone();
+        disabled.enabled = false;
+        for grant in [
+            None,
+            Some(changed),
+            Some(mode),
+            Some(digest),
+            Some(disabled),
+        ] {
+            if let Some(grant) = grant {
+                write_consent(data.path(), &grant);
+            }
+            let legacy = mac_personal_acp::MacPersonalAcpHost::new();
+            let raw = legacy.status(data.path(), &data.path().join("mac-personal-acp"));
+            let projected = host.project_personal_status(raw).unwrap();
+            let row = &projected["agents"][key];
+            assert_eq!(
+                row["connected"], false,
+                "process ownership alone is not a connection"
+            );
+            assert_eq!(row["exitUnconfirmed"], true);
+            assert_eq!(row["macLifecycle"]["phase"], "owned");
+            assert_eq!(row["macLifecycle"]["authorized"], false);
+            for field in [
+                "runtimeId",
+                "version",
+                "sessionId",
+                "model",
+                "effort",
+                "supportsResume",
+                "supportsClose",
+            ] {
+                assert!(row[field].is_null(), "{field}");
+            }
+            let state = host.inner.lock().unwrap();
+            assert!(host.mac_owner_grant(&state, AGENT).is_none());
+            let shown = host.agent_view(&state, AGENT, json!({"available": true}));
+            assert_eq!(shown["macLifecycle"], row["macLifecycle"]);
+            assert_eq!(shown["connected"], false);
+            assert_eq!(shown["safeToStart"], false);
+            assert_eq!(shown["authState"], "unknown");
+            assert!(shown["runtime"].is_null() && shown["next"].is_null());
+            assert_eq!(state.connections[key].active().unwrap(), 1);
+            drop(state);
+            let actual = status(&host);
+            assert_eq!(actual["macLifecycle"], row["macLifecycle"]);
+            assert_eq!(actual["safeToStart"], false);
+            assert_eq!(actual["blocked"], true);
+            assert!(host.mac_personal_update_blocked());
+            assert!(host.while_mac_idle(AGENT, || Ok(())).is_err());
+            assert!(mac_personal_acp::marker_exists(&host.root, AGENT));
+        }
+        host.handle(Request::Disconnect { agent: AGENT }, |_| {})
+            .unwrap();
+        assert!(!host.mac_personal_update_blocked());
+        assert!(!mac_personal_acp::marker_exists(&host.root, AGENT));
+    }
+
+    #[test]
+    fn changed_grant_during_install_check_cannot_publish_old_runtime_metadata() {
+        let (data, host) = isolated();
+        let key = AGENT.key();
+        let conn = synthetic(&host, GOOD, Duration::from_secs(1)).unwrap();
+        let OwnedProcess::MacObserved { consent, .. } = &conn.job else {
+            panic!()
+        };
+        write_consent(data.path(), consent);
+        host.inner
+            .lock()
+            .unwrap()
+            .connections
+            .insert(key.into(), conn);
+        let legacy = mac_personal_acp::MacPersonalAcpHost::new();
+        let raw = legacy.status(data.path(), &data.path().join("mac-personal-acp"));
+        let status = host
+            .project_personal_status_with(raw, |agent, grant| {
+                assert_eq!(agent, AGENT);
+                let mut changed = grant.clone();
+                changed.authorized_at += 1;
+                write_consent(data.path(), &changed);
+                true
+            })
+            .unwrap();
+        let row = &status["agents"][key];
+        assert_eq!(row["connected"], false);
+        assert_eq!(row["macLifecycle"]["phase"], "owned");
+        assert_eq!(row["macLifecycle"]["authorized"], false);
+        assert!(row["runtimeId"].is_null());
+        assert!(host.mac_personal_update_blocked());
+        host.handle(Request::Disconnect { agent: AGENT }, |_| {})
+            .unwrap();
+        assert!(!host.mac_personal_update_blocked());
+    }
+
     #[test]
     fn lost_connected_observer_revokes_session_authority_and_remains_actionable() {
-        let (_data, host) = isolated();
+        let (data, host) = isolated();
         let key = AGENT.key();
         let mut conn = synthetic(&host, GOOD, Duration::from_secs(1)).unwrap();
+        let OwnedProcess::MacObserved { consent, .. } = &conn.job else {
+            panic!()
+        };
+        write_consent(data.path(), consent);
         conn.auth_state = PreviewAuthState::Verified;
         conn.open.insert("synthetic".into());
         conn.present.insert("synthetic".into());
@@ -562,10 +743,23 @@ mod tests {
             "idle connection cannot block Git"
         );
         assert!(host.while_mac_idle(AGENT, || Ok(())).is_err());
+        let legacy = mac_personal_acp::MacPersonalAcpHost::new();
+        let raw = legacy.status(data.path(), &data.path().join("mac-personal-acp"));
         let other = host
-            .project_personal_status(json!({"agents":{key:{}}}))
+            .project_personal_status_with(raw, |agent, grant| {
+                assert_eq!(agent, AGENT);
+                grant.pinned_fingerprint == "test"
+            })
             .unwrap();
         assert_eq!(other["agents"][key]["connected"], true);
+        assert_eq!(other["agents"][key]["runtimeId"], "synthetic");
+        let missing = host
+            .project_personal_status_with(other, |_, _| false)
+            .unwrap();
+        assert_eq!(missing["agents"][key]["connected"], false);
+        assert_eq!(missing["agents"][key]["macLifecycle"]["phase"], "owned");
+        assert!(missing["agents"][key]["runtimeId"].is_null());
+        assert!(missing["agents"][key]["version"].is_null());
         host.inner
             .lock()
             .unwrap()
@@ -629,7 +823,8 @@ mod tests {
                         state.connecting.insert(AGENT.key().into());
                     }
                     // Same current host lock as the read-only lifecycle poll.
-                    let _ = host.mac_lifecycle(&state, AGENT);
+                    let _ =
+                        host.mac_lifecycle(&state, AGENT, |_| panic!("idle status cannot probe"));
                     started.send(()).unwrap();
                     std::thread::sleep(Duration::from_millis(hold));
                     drop(state);

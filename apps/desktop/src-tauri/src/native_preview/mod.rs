@@ -4111,7 +4111,7 @@ impl Host {
             let key = agent.key();
             let unsettled = self.exit_unconfirmed(inner, key)
                 || inner.connections.get(key).is_some_and(|c| c.blocked);
-            if let Some(opt) = self.mac_personal_opt_in(agent).filter(|_| !unsettled && !inner.connecting.contains(key)) {
+            if let Some(opt) = self.mac_owner_grant(inner, agent).filter(|_| !unsettled && !inner.connecting.contains(key)) {
                 let verify_res = mac_personal_acp::verify_runtime(agent)
                     .map_err(|e| e.to_string())
                     .and_then(|(fp, path)| {
@@ -4296,12 +4296,7 @@ impl Host {
         let conn = inner.connections.get(key);
         let exiting = self.exit_unconfirmed(inner, key);
         #[cfg(target_os = "macos")]
-        let mac_lifecycle = self.mac_lifecycle(inner, agent).map(|mut view| {
-            if view["phase"] == "connected" && install["available"] != true {
-                view["phase"] = json!("owned");
-            }
-            view
-        });
+        let mac_lifecycle = self.mac_lifecycle(inner, agent, |_| install["available"] == true);
         #[cfg(not(target_os = "macos"))]
         let mac_lifecycle: Option<Value> = None;
         let mac_unavailable = mac_lifecycle.as_ref().is_some_and(|v| {
