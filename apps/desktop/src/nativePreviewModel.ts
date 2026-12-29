@@ -92,6 +92,7 @@ export type PreviewAgentState = {
   connected: boolean
   blocked: boolean
   reason: string | null
+  sendBlockedReason?: string | null
   runtime: string | null
   transport: string | null
   hello: PreviewHello | null
@@ -306,6 +307,7 @@ export function previewSendGuard(snapshot: PreviewSnapshot, agent: PreviewAgent,
   const state = snapshot.agents[agent]
   if (!state.connected) return '请先连接该 Agent 的 Preview'
   if (state.blocked) return '连接已锁定，请断开并重新连接后再核对/恢复'
+  if (state.sendBlockedReason) return state.sendBlockedReason
   if (!state.next) return '当前没有可用的请求身份，请刷新或重新连接'
   if (!session) return '请选择或新建一个会话'
   if (session.agent !== agent) return '会话不属于当前 Agent'

@@ -351,7 +351,7 @@ export function buildDshManifest(input: DshManifestInput): AgentCapabilityManife
   const models = modelsFromCatalog(catalog)
 
   const notDiscovered = !state && !input.installedVersion
-  const blocked = state?.blocked === true || notDiscovered
+  const blocked = state?.blocked === true || notDiscovered || Boolean(state?.sendBlockedReason)
   const connected = state?.connected === true
   const manifest: AgentCapabilityManifest = {
     agentId: 'deepseek-harness',
@@ -374,7 +374,7 @@ export function buildDshManifest(input: DshManifestInput): AgentCapabilityManife
     // The host reason may name the protocol and its internal states. The default
     // interface must stay free of engineering identifiers, so the user copy is
     // fixed here and the raw reason is only shown in developer diagnostics.
-    manifest.blockReasonUserCopy = notDiscovered ? '尚未发现本机 DeepSeek Harness。' : DSH_BLOCK_REASON
+    manifest.blockReasonUserCopy = state?.sendBlockedReason || (notDiscovered ? '尚未发现本机 DeepSeek Harness。' : DSH_BLOCK_REASON)
   }
   return manifest
 }
@@ -443,7 +443,7 @@ export function buildMinimaxManifest(input: MinimaxManifestInput): AgentCapabili
   const hostBlocked = state?.blocked === true
   const signedOut = input.authStatus === 'signedOut' || state?.authState === 'needsLogin'
   const connected = state?.connected === true
-  const blocked = gateClosed || !available || hostBlocked || signedOut
+  const blocked = gateClosed || !available || hostBlocked || signedOut || Boolean(state?.sendBlockedReason)
   const manifest: AgentCapabilityManifest = {
     agentId: 'minimax-code',
     displayName: AGENT_DISPLAY_NAMES['minimax-code'],
@@ -469,6 +469,8 @@ export function buildMinimaxManifest(input: MinimaxManifestInput): AgentCapabili
     manifest.blockReasonUserCopy = 'MiniMax Code 尚未登录账号，请先在「设置 › Agent 与账户」使用官方账号登录。'
   } else if (hostBlocked) {
     manifest.blockReasonUserCopy = 'MiniMax Code 连接已锁定或权限校验未通过，请断开后重连。'
+  } else if (state?.sendBlockedReason) {
+    manifest.blockReasonUserCopy = state.sendBlockedReason
   }
   return manifest
 }
@@ -517,7 +519,7 @@ export function buildCursorManifest(input: CursorManifestInput): AgentCapability
   } else if (!verifiedProduct && connected) {
     manifest.blockReasonUserCopy = CURSOR_IDENTITY_UNKNOWN
   } else if (verifiedProduct && connected && !signedOut) {
-    manifest.blockReasonUserCopy = 'Cursor 已连接，尚不能核验订阅与按量计费边界，暂不可发送。'
+    manifest.blockReasonUserCopy = state?.sendBlockedReason || 'Grok Build 已连接（Cursor 运行时），尚不能核验订阅与按量计费边界，暂不可发送。'
   } else if (signedOut) {
     manifest.blockReasonUserCopy = '请先在「设置 › Agent 与账户」核对命令行工具和授权。'
   }
