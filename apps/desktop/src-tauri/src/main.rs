@@ -472,6 +472,9 @@ fn collect_update_tasks(app: &tauri::AppHandle) -> Vec<String> {
     #[cfg(target_os = "macos")]
     let tasks = {
         let mut tasks = tasks;
+        if local_resources::mcp_inspect::blocks_update(&app.state::<Core>().data_root) {
+            tasks.push("本地 MCP 核对仍在进行，或上次退出未确认".into());
+        }
         if let Some(blocker) = human_terminal::update_blocker(&app.state::<Core>()) {
             tasks.push(blocker.into());
         }

@@ -167,3 +167,19 @@ export function filterResources(items: LocalResource[], preferences: ResourcePre
   }).sort((a, b) => Number(preferences.get(b.id) === 'favorite') - Number(preferences.get(a.id) === 'favorite') ||
     a.name.localeCompare(b.name, 'zh-CN') || a.source.localeCompare(b.source))
 }
+
+export type McpInventory = { protocol: string; tools: string[]; partial: boolean }
+
+// Observations are one-time receipts. Neither declarations nor a successful
+// tools/list carry an active connection, account identity or execution grant.
+export function parseMcpInventory(value: unknown, projectId: number, item: ProjectResource, server: McpServer): McpInventory | null {
+  if (!isObject(value) || Object.keys(value).length !== 6 || value.projectId !== projectId ||
+      !isObject(value.item) || Object.keys(value.item).length !== 3 ||
+      !validId(item.id) || !validId(item.revision) || !validId(item.serverId) || item.serverId !== server.id ||
+      server.transport !== 'command' || server.disabled === true || value.server !== server.name ||
+      value.item.id !== item.id || value.item.revision !== item.revision || value.item.serverId !== server.id ||
+      typeof value.protocol !== 'string' || !['2025-06-18', '2025-03-26', '2024-11-05'].includes(value.protocol) ||
+      !toolNames(value.tools) || value.tools.some(name => server.excludedTools.includes(name)) ||
+      typeof value.partial !== 'boolean') return null
+  return { tools: value.tools, partial: value.partial, protocol: value.protocol }
+}

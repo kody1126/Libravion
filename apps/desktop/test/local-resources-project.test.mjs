@@ -1,6 +1,6 @@
 import { after, afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseProjectResources, parseResourcePreview } from '../src/localResourcesModel.ts'
+import { parseMcpInventory, parseProjectResources, parseResourcePreview } from '../src/localResourcesModel.ts'
 import { act, buttonByText, closeComponentServer, loadDesktopModule, React, TestRenderer, textOf } from './componentHarness.mjs'
 
 const skill = { id: '1'.repeat(64), revision: '2'.repeat(64), name: 'docs', kind: 'skill', source: 'shared', bytes: 100, modifiedAt: null }
@@ -259,4 +259,75 @@ test('the existing GitHub card reads a local binding only on expansion and calls
   await switchProject(9)
   assert.doesNotMatch(text(), /合成只读结果|fixture\/docs/)
   assert.equal(calls.filter(([cmd]) => cmd === 'github_mcp_call').length, 1)
+})
+
+const codexMcp = { ...mcp, source: 'codex', name: 'config.toml' }
+const peek = '查看服务器与工具 Codex · config.toml'
+const inspect = '核对工具列表 notes'
+const report = { projectId:7, item:serverChoice, server:'notes', protocol:'2025-06-18', tools:['read_notes'], partial:false }
+const catalog = { ...publicMcp, partial:false, servers:[server] }
+
+test('inspection receipts require an exact resource, server, protocol and project with only safe tool names', () => {
+  const parse = reply => parseMcpInventory(reply, 7, serverChoice, server)
+  assert.deepEqual(parse(report), { protocol:report.protocol, tools:report.tools, partial:false })
+  for (const change of [
+    { projectId:9 }, { server:'foreign' }, { protocol:'unknown' }, { partial:0 },
+    { item:{ ...serverChoice, serverId:'c'.repeat(64) } }, { item:{ ...serverChoice, revision:'0'.repeat(64) } },
+    { tools:['edit_notes'] }, { tools:['api_key'] }, { tools:['read_notes','read_notes'] },
+    { tools:['<system-reminder>'] }, { description:'private' }, { item:{ ...serverChoice, command:'foreign' } },
+  ]) assert.equal(parse({ ...report, ...change }), null)
+})
+
+test('selection alone never starts a service, explicit checks submit only the current pinned identity', async () => {
+  snapshot = {items:[codexMcp],partial:false}
+  const probes = []
+  intercept = (cmd,args) => {
+    if (args?.request?.op === 'preview') return catalog
+    if (cmd === 'inspect_local_mcp') { probes.push(args); return report }
+  }
+  await mount()
+  await click(byLabel(peek))
+  assert.equal(labelled(inspect).length,0)
+  await click(byLabel('选入项目 Codex · config.toml · notes'))
+  assert.equal(probes.length,0)
+  await click(byLabel(inspect))
+  assert.deepEqual(probes,[{request:{projectId:7,item:serverChoice}}])
+  assert.match(text(), /本次发现\s*read_notes/)
+  assert.match(text(), /已结束.*2025-06-18/)
+  await click(byLabel('移出项目 Codex · config.toml · notes'))
+  assert.doesNotMatch(text(),/本次发现/)
+  assert.equal(labelled(inspect).length,0)
+  assert.equal(probes.length,1)
+  assert.doesNotMatch(JSON.stringify([...storage]),/read_notes|notes|2025-06-18/)
+})
+
+test('an abandoned one-time list never survives project switch, re-entry, or receipt uncertainty', async () => {
+  snapshot = {items:[codexMcp],partial:false}
+  selections.set(7,[serverChoice])
+  selections.set(9,[serverChoice])
+  let settle,pending,counter=0
+  intercept = (cmd,args) => {
+    if (args?.request?.op === 'preview') return catalog
+    if (cmd === 'inspect_local_mcp') {
+      counter++
+      return new Promise(resolve => {settle=resolve})
+    }
+  }
+  await mount()
+  await click(byLabel(peek))
+  const old=byLabel(inspect).props.onClick
+  await act(async () => {pending=old();await old()})
+  assert.equal(counter,1)
+  await switchProject(9)
+  await click(byLabel(peek))
+  assert.equal(labelled(inspect).length,0)
+  await act(async () => {settle(report);await pending;await old()})
+  assert.equal(counter,1)
+  assert.doesNotMatch(text(),/本次发现/)
+  await switchProject(7)
+  await click(byLabel(peek))
+  intercept = cmd => cmd==='inspect_local_mcp' ? Promise.reject('unsettled') : undefined
+  await click(byLabel(inspect))
+  assert.equal(byLabel(inspect).props.disabled,true)
+  assert.match(text(),/无法确认本次进程已退出/)
 })
