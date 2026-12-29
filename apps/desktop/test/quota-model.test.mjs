@@ -39,7 +39,7 @@ const view = (snapshot, extra = {}) => codexQuota({
   auth: null, host, nowMs, snapshot, previous: null, live: snapshot, error: '', ...extra,
 })
 
-test('six independent sources reject invented balances, IDE identity, and mixed-product credentials', () => {
+test('five independent sources reject invented balances, IDE identity, and mixed-product credentials', () => {
   assert.deepEqual(QUOTA_AGENTS.map(item => item.name),
     ['Codex', 'Antigravity', 'DeepSeek Harness', 'MiniMax Code', 'Grok Build'])
   const state = {
@@ -63,11 +63,11 @@ test('six independent sources reject invented balances, IDE identity, and mixed-
     assert.equal(result.allowed, null)
     assert.doesNotMatch(JSON.stringify(result), /99|x\*\*\*/)
     assert.equal(result.state, id === 'antigravity' ? 'unavailable' : 'unsupported')
-    if (['cursor-agent', 'grok-build'].includes(id)) {
+    if (id === 'grok-build') {
       assert.notEqual(result.connection, '已连接')
       assert.equal(result.account, '未确认')
       assert.deepEqual(result.models, [])
-      assert.doesNotMatch(result.hint, id === 'cursor-agent' ? /Grok/ : /Cursor/)
+      assert.doesNotMatch(result.hint, /Cursor/)
     }
     if (id === 'minimax-code') assert.equal(result.billing, '订阅套餐')
   }
@@ -237,7 +237,7 @@ test('AGY quota needs a current personal connection, timestamp and unexpired win
   assert.ok(project().readBlock)
 })
 
-test('previewQuota surfaces opted-in live AGY quota and verified Cursor connection honestly', () => {
+test('previewQuota surfaces opted-in live AGY quota and verified handshake without inferring an account', () => {
   const agyLive = previewQuota('antigravity', {
     ...host,
     previewSnapshot: {
@@ -257,7 +257,7 @@ test('previewQuota surfaces opted-in live AGY quota and verified Cursor connecti
   assert.equal(agyLive.status, '已核对（分组保护）')
   assert.match(agyLive.title, /75%/)
 
-  const cursorVerified = previewQuota('cursor-agent', {
+  const cursorVerified = previewQuota('grok-build', {
     ...host,
     previewSnapshot: {
       schema: 1, mode: 'persistent-preview', closed: false, storeError: null,
@@ -270,12 +270,12 @@ test('previewQuota surfaces opted-in live AGY quota and verified Cursor connecti
       },
       sessions: [],
     },
-    manifests: [{ agentId: 'cursor-agent', availability: 'ready', models: [] }],
+    manifests: [{ agentId: 'grok-build', availability: 'ready', models: [] }],
   }, null, nowMs)
-  assert.equal(cursorVerified.connection, '已连接')
+  assert.equal(cursorVerified.connection, '已握手')
   assert.equal(cursorVerified.status, '不支持查询')
 
-  const cursorLegacy = previewQuota('cursor-agent', {
+  const cursorLegacy = previewQuota('grok-build', {
     ...host,
     previewSnapshot: {
       schema: 1, mode: 'persistent-preview', closed: false, storeError: null,

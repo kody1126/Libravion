@@ -1,3 +1,4 @@
+import { isLegacyGrok } from '../productAgents.ts'
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { conversationText } from '../conversationText'
@@ -21,7 +22,7 @@ async function read(projectId: number) {
     const id = item.flowId + '/' + item.nodeId
     if (seen.has(id) || ![item.flowId, item.revision, item.attempt, item.priority, item.remaining, item.expiresAt].every(numeric) ||
       !item.flowId || !item.revision || item.priority > 9 || !Object.hasOwn(kinds, item.kind) ||
-      (item.agent !== null && !agents.includes(item.agent)) || !/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/.test(item.nodeId) ||
+      (item.agent !== null && !agents.includes(item.agent) && !isLegacyGrok(item.agent)) || !/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/.test(item.nodeId) ||
       !['active','paused','unknown','failed','stopping'].includes(item.flowState) ||
       !['pending','waiting','running','unknown','failed','blocked'].includes(item.state) ||
       ![item.title, item.flow].every(s => typeof s === 'string' && !!s.trim() && conversationText(s) === s)) throw Error()

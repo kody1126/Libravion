@@ -90,7 +90,7 @@ impl PreviewAgent {
             Self::Dsh => "DeepSeek Harness",
             Self::Antigravity => "Antigravity",
             Self::MiniMaxCode => "MiniMax Code",
-            Self::CursorAgent => "Cursor",
+            Self::CursorAgent => "Grok Build",
         }
     }
     fn from_key(key: &str) -> Option<Self> {
@@ -2109,7 +2109,7 @@ impl Host {
             PreviewAgent::CursorAgent => {
                 let probe = cursor_install_probe();
                 let cli = probe.standalone_cli.ok_or_else(|| {
-                    probe.blocked_reason.unwrap_or_else(|| "未发现 Cursor 独立命令行运行时；未启动".into())
+                    probe.blocked_reason.unwrap_or_else(|| "未发现 Grok Build 旧版命令行运行时；未启动".into())
                 })?;
                 let args = probe.cli_kind.unwrap_or(CursorCliKind::CursorAgent).acp_args();
                 let mut command = Command::new(cli);
@@ -4185,7 +4185,7 @@ impl Host {
                         "available": available,
                         "verifiedProduct": available.then_some("cursor-agent"),
                         "detail": if available {
-                            "已授权启用 Cursor Agent 本机 ACP（须先完成官方 cursor-agent login；ACP v1 仅支持新建/list/loadSession；订阅计费尚未核验，暂不可发送）。"
+                            "已允许核对 Grok Build 旧版命令行协议。不支持恢复或关闭远端会话，订阅计费尚未核验，暂不可发送。"
                         } else {
                             err_reason.as_deref().unwrap_or(MAC_PREVIEW_CLOSED)
                         },
@@ -4243,7 +4243,7 @@ impl Host {
         let grok = product_install_probe(CursorCliKind::Grok);
         let cursor_available = cursor_probe.standalone_cli.is_some();
         let cursor_detail = cursor_probe.blocked_reason.clone().unwrap_or_else(||
-            "已发现独立的 Cursor CLI，尚未核对运行时身份。".to_string());
+            "已发现 Grok Build 旧版命令行工具，尚未核对运行时身份。".to_string());
         json!({
             "dsh": self.agent_view(inner, PreviewAgent::Dsh, json!({
                 "kind": "dsh",

@@ -46,7 +46,7 @@ function numericVersion(value: unknown) {
 function validReport(value: Inspection) {
   if (value?.offline === true) return true
   const tools = value?.tools
-  const ids = new Set<AccountAgentId>([...ACCOUNT_AGENT_FACTS.map(item => item.id), 'grok-build'])
+  const ids = new Set(ACCOUNT_AGENT_FACTS.map(item => item.id))
   return value?.offline === false && typeof value.personal === 'boolean' &&
     (value.antigravity === undefined || ['unbound', 'bound', 'changed', 'unavailable'].includes(value.antigravity)) &&
     [value.installerBound, value.selected, value.standalone, value.agyCandidate].every(flag => flag === undefined || typeof flag === 'boolean') &&
@@ -188,7 +188,7 @@ export function MacEnvironment({ report, refresh, activation, busy }: MacInspect
         <details>
           <summary>这台 Mac 的开发工具与扩展</summary>
           <p>{supported?.length ? supported.join(' · ') : '常用位置暂未发现开发工具。'}</p>
-          {tools.agents.filter(item => item.id !== 'grok-build' && (item.cli || item.app || item.embedded)).map(item => (
+          {tools.agents.filter(item => item.cli || item.app || item.embedded).map(item => (
             <p key={item.id}>{ACCOUNT_AGENT_FACTS.find(entry => entry.id === item.id)?.displayName} · {[
               item.app && (item.version ? `应用 ${item.version}` : '应用版本未知'),
               item.cli && (item.id === 'antigravity' && report?.antigravity === 'bound'

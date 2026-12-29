@@ -6,15 +6,16 @@
 // declares the capability, and disappears when it does not.
 
 import { VENDOR_ACP_CANDIDATES } from './vendorAcpCandidate.ts'
-import { CURSOR_IDENTITY_UNKNOWN } from './agentAccountModel.ts'
+import { grokRuntimeVerified, type ProductAgent, type AcpProduct } from './productAgents.ts'
+import { GROK_IDENTITY_UNKNOWN } from './agentAccountModel.ts'
 import type { ModelSpec } from './models'
 import type { HarnessCapabilityState } from './harness'
 import type { PreviewAgentState, PreviewCatalog, PreviewSnapshot } from './nativePreviewModel'
 
-export type AgentId = 'codex' | HostAgentId | 'grok-build'
+export type AgentId = ProductAgent
 
 /** The agents that are driven by the local multi-agent host. */
-export type HostAgentId = 'deepseek-harness' | 'antigravity' | 'minimax-code' | 'cursor-agent'
+export type HostAgentId = AcpProduct
 
 export type AgentAvailability = 'ready' | 'disconnected' | 'blocked_by_gate'
 
@@ -62,8 +63,7 @@ export const AGENT_DISPLAY_NAMES: Record<AgentId, string> = {
   'deepseek-harness': 'DeepSeek Harness',
   antigravity: 'Antigravity',
   'minimax-code': VENDOR_ACP_CANDIDATES['minimax-code'].label,
-  'cursor-agent': VENDOR_ACP_CANDIDATES['cursor-agent'].label,
-  'grok-build': 'Grok Build',
+  'grok-build': VENDOR_ACP_CANDIDATES['cursor-agent'].label,
 }
 
 export const AGENT_BADGE_CODES: Record<AgentId, string> = {
@@ -71,7 +71,6 @@ export const AGENT_BADGE_CODES: Record<AgentId, string> = {
   'deepseek-harness': 'DS',
   antigravity: 'AG',
   'minimax-code': 'MM',
-  'cursor-agent': 'GB',
   'grok-build': 'GB',
 }
 
@@ -313,7 +312,7 @@ export type MinimaxManifestInput = {
   authStatus?: string | null
 }
 
-export type CursorManifestInput = {
+export type GrokManifestInput = {
   state: PreviewAgentState | undefined
   catalog: PreviewCatalog | null | undefined
   authStatus?: string | null
@@ -475,26 +474,18 @@ export function buildMinimaxManifest(input: MinimaxManifestInput): AgentCapabili
   return manifest
 }
 
-export function buildCursorManifest(input: CursorManifestInput): AgentCapabilityManifest {
+export function buildGrokManifest(input: GrokManifestInput = { state: undefined, catalog: null }): AgentCapabilityManifest {
   const state = input.state
-  const install = (state?.install ?? {}) as { available?: boolean; ideDetected?: boolean; verifiedProduct?: string }
-  const available = install.available === true
-  const verifiedProduct = install.verifiedProduct === 'cursor-agent'
-  const gateClosed = state?.safeToStart === false
-  const ideDetected = install.ideDetected === true
-  const hostBlocked = state?.blocked === true
-  const signedOut = input.authStatus === 'signedOut' || state?.authState === 'needsLogin'
-  const connected = state?.connected === true
-  // A scan can find Grok while an older Cursor process is still serving the
-  // catalog. Schema 1 does not attest the launched product for legacy runtimes;
-  // only the re-verified macOS opt-in path emits verifiedProduct === 'cursor-agent'.
-  // The driver permits a verified handshake only. The CLI does not
-  // currently attest subscription-only billing to the host.
-  const blocked = gateClosed || !available || hostBlocked || signedOut || connected
+  const install = state?.install
+  const verified = grokRuntimeVerified(state)
+  // No host evidence currently binds a subscription to this connection.
+  // Opt-in permits only a handshake, never chat or catalog reuse.
+  const blocked = !verified || state?.blocked !== false || state.connected !== false ||
+    state.authState === 'needsLogin' || input.authStatus === 'signedOut'
   const manifest: AgentCapabilityManifest = {
-    agentId: 'cursor-agent',
-    displayName: AGENT_DISPLAY_NAMES['cursor-agent'],
-    badgeCode: AGENT_BADGE_CODES['cursor-agent'],
+    agentId: 'grok-build',
+    displayName: AGENT_DISPLAY_NAMES['grok-build'],
+    badgeCode: AGENT_BADGE_CODES['grok-build'],
     availability: blocked ? 'blocked_by_gate' : 'disconnected',
     connecting: state?.connecting === true,
     executionScope: 'local',
@@ -508,21 +499,14 @@ export function buildCursorManifest(input: CursorManifestInput): AgentCapability
       quotaReporting: 'unknown',
     },
   }
-  if (!available) {
-    manifest.blockReasonUserCopy = ideDetected
-      ? '检测到 Cursor 编辑器，请在「Agent 与账户」检查独立命令行工具。'
-      : '尚未确认 Cursor 命令行工具，请在「Agent 与账户」检查安装。'
-  } else if (gateClosed) {
-    manifest.blockReasonUserCopy = 'Cursor 独立连接暂未开放。'
-  } else if (hostBlocked) {
-    manifest.blockReasonUserCopy = 'Cursor 当前无法连接，请核对安装或查看诊断。'
-  } else if (!verifiedProduct && connected) {
-    manifest.blockReasonUserCopy = CURSOR_IDENTITY_UNKNOWN
-  } else if (verifiedProduct && connected && !signedOut) {
-    manifest.blockReasonUserCopy = state?.sendBlockedReason || 'Grok Build 已连接（Cursor 运行时），尚不能核验订阅与按量计费边界，暂不可发送。'
-  } else if (signedOut) {
-    manifest.blockReasonUserCopy = '请先在「设置 › Agent 与账户」核对命令行工具和授权。'
-  }
+  manifest.blockReasonUserCopy = state?.sendBlockedReason || (state?.connected === true
+    ? GROK_IDENTITY_UNKNOWN
+    : !verified ? install?.grokBuildDetected || install?.available || install?.ideDetected
+      ? '已发现安装，尚未核实可用的旧版命令行工具。请在「Agent 与账户」核对。'
+      : '请在「Agent 与账户」检查 Grok Build 命令行工具。'
+    : state?.authState === 'needsLogin' || input.authStatus === 'signedOut'
+      ? '请先在「Agent 与账户」核对命令行授权。'
+      : '目前仅支持核对连接，无法验证订阅与按量计费边界。')
   return manifest
 }
 
@@ -530,22 +514,8 @@ export function buildCursorManifest(input: CursorManifestInput): AgentCapability
 // Registry
 // ---------------------------------------------------------------------------
 
-// A separate product identity, never a second alias for a historical ACP host.
-// No transport, credentials or active catalog are inferred from cursor-agent.
-export function buildGrokManifest(): AgentCapabilityManifest {
-  return {
-    agentId: 'grok-build', displayName: AGENT_DISPLAY_NAMES['grok-build'], badgeCode: AGENT_BADGE_CODES['grok-build'],
-    availability: 'blocked_by_gate', executionScope: 'local', models: [],
-    blockReasonUserCopy: 'Grok Build 独立连接尚未开放。可在「Agent 与账户」检查安装。',
-    capabilities: {
-      plainTextChat: false, attachments: false, workspaceWriteAdmitted: false,
-      cloudRelayAdmitted: false, autoDispatchAdmitted: false, quotaReporting: 'disabled_by_gate',
-    },
-  }
-}
-
 export function buildPendingAcpManifests(): AgentCapabilityManifest[] {
-  return (['minimax-code', 'cursor-agent'] as const).map(agentId => ({
+  return (['minimax-code', 'grok-build'] as const).map(agentId => ({
     agentId, displayName: AGENT_DISPLAY_NAMES[agentId], badgeCode: AGENT_BADGE_CODES[agentId],
     availability: 'blocked_by_gate', executionScope: 'local', models: [],
     blockReasonUserCopy: '本机连接与安全隔离尚未验证，暂不可用。',
@@ -567,7 +537,7 @@ export function isPreviewHostAgent(agentId: string): agentId is HostAgentId {
     agentId === 'deepseek-harness' ||
     agentId === 'antigravity' ||
     agentId === 'minimax-code' ||
-    agentId === 'cursor-agent'
+    agentId === 'grok-build'
   )
 }
 
@@ -575,7 +545,7 @@ export function previewHostFor(agentId: string): 'dsh' | 'antigravity' | 'minima
   if (agentId === 'deepseek-harness') return 'dsh'
   if (agentId === 'antigravity') return 'antigravity'
   if (agentId === 'minimax-code') return 'minimax-code'
-  if (agentId === 'cursor-agent') return 'cursor-agent'
+  if (agentId === 'grok-build') return 'cursor-agent'
   return null
 }
 

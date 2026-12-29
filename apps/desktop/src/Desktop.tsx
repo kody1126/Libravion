@@ -1,3 +1,4 @@
+import { productByHost } from './productAgents.ts'
 import { streamingContextUsage } from './providers/contextUsage'
 import { invoke } from '@tauri-apps/api/core'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -50,7 +51,7 @@ import {
 } from './harness'
 import { WorkspaceIdentityCard } from './HarnessPanels'
 import { WorkflowPanel } from './WorkflowPanel'
-import { destinations, resolveDispatch } from './workflow/destination'
+import { destinations, historyOnly, resolveDispatch } from './workflow/destination'
 import type { SendSelection, WorkflowBinding } from './workflow/contract'
 import { ProjectFolderCard } from './ProjectFolderCard'
 import { HumanTerminal } from './HumanTerminal'
@@ -107,7 +108,7 @@ import {
   agyIsolationGate,
   buildAgyManifest,
   buildCodexManifest,
-  buildCursorManifest,
+  buildGrokManifest,
   isPreviewHostAgent,
   buildDshManifest,
   buildMinimaxManifest,
@@ -159,18 +160,13 @@ function previewAgentLabel(agent: PreviewAgent): string {
   switch (agent) {
     case 'antigravity': return 'Antigravity'
     case 'minimax-code': return 'MiniMax Code'
-    case 'cursor-agent': return 'Grok Build'
+    case 'cursor-agent': return 'Grok Build（旧版会话）'
     default: return 'DeepSeek Harness'
   }
 }
 
 function previewAgentId(agent: PreviewAgent): HostAgentId {
-  switch (agent) {
-    case 'antigravity': return 'antigravity'
-    case 'minimax-code': return 'minimax-code'
-    case 'cursor-agent': return 'cursor-agent'
-    default: return 'deepseek-harness'
-  }
+  return productByHost[agent]
 }
 import { copyToClipboard } from './clipboard'
 import { AgentAccountCenter, AgentAccountDiagnostics } from './AgentAccountCenter'
@@ -1258,11 +1254,6 @@ export function Desktop() {
     preview.snapshot?.agents?.['minimax-code']?.catalog ??
     previewSessions.find(item => item.agent === 'minimax-code' && item.config)?.config ??
     null
-  const cursorCatalog =
-    preview.snapshot?.agents?.['cursor-agent']?.catalog ??
-    previewSessions.find(item => item.agent === 'cursor-agent' && item.config)?.config ??
-    null
-
   // Display only current-epoch evidence. Previous logins cannot verify a
   // new connection, and the main Google identity cannot authorize an Agent.
   const accountHost = {
@@ -1298,12 +1289,8 @@ export function Desktop() {
     catalog: minimaxCatalog,
     authStatus: agentAuth?.agents?.['minimax-code']?.auth.status ?? null,
   })
-  const cursorManifest: AgentCapabilityManifest = buildCursorManifest({
-    state: preview.snapshot?.agents?.['cursor-agent'],
-    catalog: cursorCatalog,
-    authStatus: agentAuth?.agents?.['cursor-agent']?.auth.status ?? null,
-  })
-  const previews = [dshManifest, agyManifest, minimaxManifest, cursorManifest]
+  const grokManifest = buildGrokManifest({ state: preview.snapshot?.agents?.['cursor-agent'], catalog: null })
+  const previews = [dshManifest, agyManifest, minimaxManifest, grokManifest]
   if (adapter?.macHost) {
     if (adapter.blocked) codexManifest.blockReasonUserCopy = adapter.warning || '请在「Agent 与账户」核对 Codex 连接。'
     for (const manifest of previews) {
@@ -1348,13 +1335,11 @@ export function Desktop() {
   const previewHostHint = modeHint || (!preview.snapshot || preview.snapshot.closed || preview.snapshot.storeError
     ? '暂时无法核对本机会话，请检查连接。' : '')
   function composerBlock(agent: AgentId) {
-    if (agent === 'grok-build') return 'Grok Build 独立连接暂未开放。'
+    if (agent === 'grok-build') return grokManifest.blockReasonUserCopy ?? 'Grok Build 暂不可发送。'
     if (agent === 'codex') return modeHint || (needsCodexAccount ? '请先核对 Codex 账号与额度。' : '') || (busy || stopBlocked || !profileAdmitted ||
       activityState.phase === 'process_unknown' ? 'Codex 暂时无法开始新会话。' : '')
     const state = preview.snapshot?.agents[hostAgentOf(agent)]
     if (previewHostHint) return previewHostHint
-    if (agent === 'cursor-agent' && !cursorManifest.capabilities.plainTextChat)
-      return cursorManifest.blockReasonUserCopy ?? '当前连接产品未知，暂时无法发送。'
     if (preview.busy || accountReconnectInFlight.current) return '另一个会话正在执行，请等待其完成。'
     if (state?.authState === 'needsLogin') return '请先在「Agent 与账户」中核对登录。'
     if (state?.safeToStart === true && !state.connected && !state.connecting)
@@ -1422,7 +1407,7 @@ export function Desktop() {
       : previewAgentKey === 'minimax-code'
         ? minimaxManifest
         : previewAgentKey === 'cursor-agent'
-          ? cursorManifest
+          ? grokManifest
           : dshManifest
 
   const receiptMissing = issue?.kind === 'send' && !unresolved &&
@@ -1967,7 +1952,7 @@ export function Desktop() {
       return false
     }
     const agent = target.agent
-    if (agent === 'cursor-agent' && !cursorManifest.capabilities.plainTextChat) return false
+    if (agent === 'cursor-agent' && !grokManifest.capabilities.plainTextChat) return false
     const agentName = previewAgentLabel(agent)
     const state = preview.snapshot?.agents?.[agent]
     const request = state?.next ?? null
@@ -2063,9 +2048,7 @@ export function Desktop() {
     if (modeHint || signal.aborted) return 'disconnectUnknown'
     accountReconnectInFlight.current = true
     try {
-      const cursorVerified = (preview.snapshot?.agents?.['cursor-agent']?.install as { verifiedProduct?: string } | undefined)?.verifiedProduct === 'cursor-agent' &&
-        preview.snapshot?.agents?.['cursor-agent']?.safeToStart === true
-      if (agent === 'grok-build' || (agent === 'cursor' && !cursorVerified)) return 'connectUnknown'
+      if (agent === 'grok-build') return 'connectUnknown'
       if (agent === 'codex') {
         // A revoked connection still owns a process. An explicit recheck must
         // settle it before asking the registry for another catalog.
@@ -2077,7 +2060,7 @@ export function Desktop() {
         if (signal.aborted) return 'disconnectUnknown'
         return await reconnectCodex() ? 'connected' : 'connectUnknown'
       }
-      const host: PreviewAgent = agent === 'deepseek-harness' ? 'dsh' : agent === 'cursor' ? 'cursor-agent' : agent
+      const host: PreviewAgent = agent === 'deepseek-harness' ? 'dsh' : agent
       const result = await reconnectPreviewAccount(host, preview.snapshot, preview.run, signal)
       if (result === 'connected') setPreviewNotice(null)
       return result
@@ -2495,7 +2478,7 @@ export function Desktop() {
         target.model, target.effort ?? '', null, binding) !== true) throw new Error('请核对关联会话的回执。')
       return
     }
-    if (selected.agent === 'cursor' || selected.agent === 'grok-build') throw new Error('该 Agent 暂不可用。')
+    if (selected.agent === 'grok-build') throw new Error('该 Agent 暂不可用。')
     const host = hostAgentOf(selected.agent)
     const row = previewSessions.find(s => s.id === selected.id && s.agent === host && s.projectId === project.id)
     const request = preview.snapshot?.agents[host]?.next
@@ -2526,11 +2509,11 @@ export function Desktop() {
       </div>
 
       <ProjectFolderCard projectId={project.id} />
-      <WorkflowPanel key={project.id} projectId={project.id} sessions={workflowDestinations(project.id)}
+      <WorkflowPanel key={project.id} projectId={project.id} sessions={[...workflowDestinations(project.id), ...historyOnly(project.id, unifiedSessions)]}
         onOpenSession={(agent, id) => {
-          const match = unifiedSessions.find(s => s.agentId === agent && s.sourceId === id && s.projectId === project.id)
-          if (!match) return
-          selectUnifiedSession(match)
+          const matches = unifiedSessions.filter(s => s.agentId === agent && s.sourceId === id && s.projectId === project.id)
+          if (matches.length !== 1 || selectionRef.current.projectId !== project.id) return
+          selectUnifiedSession(matches[0]!)
           setDestination({ view: 'session', projectId: project.id })
         }}
         onDispatch={dispatchWorkflow} />

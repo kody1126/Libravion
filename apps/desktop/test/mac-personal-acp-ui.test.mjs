@@ -135,8 +135,8 @@ test('MacAgentCard exposes MiniMax isolated login copy command without touching 
   assert.match(textOf(screen.root), /mcode --profile libravion-iso login/)
 })
 
-test('opted-in macOS Antigravity reports live quota and exposes workflow destination while Cursor/Grok remain excluded', async () => {
-  const { buildAgyManifest, buildCursorManifest, buildGrokManifest, agyIsolationGate } =
+test('opted-in macOS Antigravity reports live quota and exposes workflow destination while Grok and historical host keys remain excluded', async () => {
+  const { buildAgyManifest, buildGrokManifest, agyIsolationGate } =
     await loadDesktopModule('/src/agentCapability.ts')
   const { destinations } = await loadDesktopModule('/src/workflow/destination.ts')
 
@@ -204,7 +204,7 @@ test('opted-in macOS Antigravity reports live quota and exposes workflow destina
   assert.equal(agyManifest.capabilities.plainTextChat, true)
   assert.equal(agyManifest.capabilities.quotaReporting, 'known')
 
-  const cursorManifest = buildCursorManifest({
+  const grokManifest = buildGrokManifest({
     state: {
       ...snap.agents.antigravity,
       label: 'Cursor',
@@ -214,13 +214,12 @@ test('opted-in macOS Antigravity reports live quota and exposes workflow destina
     catalog: null,
     authStatus: null,
   })
-  const grokManifest = buildGrokManifest()
-  assert.equal(cursorManifest.capabilities.plainTextChat, false)
+  assert.equal(grokManifest.agentId, 'grok-build')
   assert.equal(grokManifest.capabilities.plainTextChat, false)
 
   const list = destinations({
     projectId: 1,
-    manifests: [agyManifest, cursorManifest, grokManifest],
+    manifests: [agyManifest, grokManifest],
     sessions: [
       { projectId: 1, sourceId: 'agy-s1', agentId: 'antigravity', title: 'AGY Review', status: 'idle', lifecycle: { archived: false, blocked: false } },
       { projectId: 1, sourceId: 'cur-s1', agentId: 'cursor-agent', title: 'Cursor Legacy', status: 'idle', lifecycle: { archived: false, blocked: false } },

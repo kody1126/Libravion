@@ -1,5 +1,6 @@
 // Versioned workflow boundary. The host, never the editor, owns observed state.
-export const agents = ['codex', 'deepseek-harness', 'antigravity', 'minimax-code', 'cursor', 'grok-build'] as const
+import { productAgentIds } from '../productAgents.ts'
+export const agents = productAgentIds
 export type Agent = typeof agents[number]
 export const roleNames = { planner: '规划者', coordinator: '协调者', executor: '执行者', auditor: '复核者', integrator: '整合者' } as const
 export type Role = keyof typeof roleNames

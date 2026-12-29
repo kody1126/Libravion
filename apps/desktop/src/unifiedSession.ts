@@ -1,3 +1,4 @@
+import { productByHost } from './productAgents.ts'
 import { savedContextUsage, type ContextUsage } from './providers/contextUsage.ts'
 // Cross-vendor unified session model (LIBRAVION-UX-001 §1.2 / §4.2 #4).
 //
@@ -198,14 +199,6 @@ function activityField(activity: SessionActivity | undefined): Pick<UnifiedSessi
   return activity ? { activity } : {}
 }
 
-/** Every host session (DSH, Antigravity, MiniMax Code, Cursor / Grok Build) joins one list. */
-function unifiedAgentIdForPreview(agent: PreviewAgent): UnifiedAgentId {
-  if (agent === 'antigravity') return 'antigravity'
-  if (agent === 'minimax-code') return 'minimax-code'
-  if (agent === 'cursor-agent') return 'cursor-agent'
-  return 'deepseek-harness'
-}
-
 export function previewSessionsToUnified(
   snapshot: PreviewSnapshot | null,
   streaming: { agent: PreviewAgent; id: string; request?: string; observedStage?: ActivityStage; startedAt?: number } | null,
@@ -220,7 +213,7 @@ export function previewSessionsToUnified(
     const active = previewStreamIsActive(matching)
     return {
       key: `${session.agent}:${session.id}`,
-      agentId: unifiedAgentIdForPreview(session.agent),
+      agentId: productByHost[session.agent],
       sourceId: session.id,
       title: session.title,
       ...lifecycleField(session, session.history.length),

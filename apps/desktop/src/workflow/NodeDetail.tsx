@@ -1,3 +1,4 @@
+import { linkedSession } from './destination'
 import { useState } from 'react'
 import { conversationText } from '../conversationText'
 import type { Action, Agent, Flow, NodeRun, NodeSpec, SendSelection, WorkflowPanelProps } from './contract'
@@ -134,7 +135,7 @@ function Actions({ flow, node, run, disabled, pending, sessions, send, change }:
 
 export function NodeDetail(props: Args) {
   const { flow, node, run, sessions, onOpenSession, choose } = props
-  const linked = sessions.find(item => item.id === run.sessionId && item.agent === node.agent)
+  const linked = linkedSession(sessions, node.agent, run.sessionId)
   return <section className="lr-detail wf-stack" aria-label="节点详情">
     <div className="wf-line">
       <strong>{node.title}</strong>

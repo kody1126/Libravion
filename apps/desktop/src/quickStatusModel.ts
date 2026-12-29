@@ -5,7 +5,7 @@
 // invents an account, a quota percentage or a running task count.
 
 import {
-  presentAgentStatus,
+  presentAgentStatus, previewHostFor,
   type AgentCapabilityManifest,
   type AgentId,
 } from './agentCapability.ts'
@@ -27,7 +27,6 @@ const ACCOUNT_TO_AGENT: Record<AccountAgentId, AgentId> = {
   'deepseek-harness': 'deepseek-harness',
   antigravity: 'antigravity',
   'minimax-code': 'minimax-code',
-  cursor: 'cursor-agent',
   'grok-build': 'grok-build',
 }
 
@@ -146,10 +145,12 @@ export function buildQuickStatuses(input: QuickStatusInput): Partial<Record<Agen
       previewSnapshot: input.preview ?? null, manifests: input.manifests,
     }, input.auth ?? null, input.snapshot ?? null, input.nowMs)
     const historical = evidence?.historical
-    const shared = manifest.agentId === 'cursor-agent' || manifest.agentId === 'grok-build'
+    const shared = manifest.agentId === 'grok-build'
     const mac = input.accountHost?.macConnection
+    const hostKey = previewHostFor(manifest.agentId)
     const macGate = mac && input.accountHost?.noProviderMode === false &&
-      (manifest.agentId !== 'codex' || (!input.accountHost?.codexRuntime?.connected && mac !== 'enabled'))
+      (hostKey ? input.preview?.agents?.[hostKey]?.safeToStart !== true
+        : !input.accountHost?.codexRuntime?.connected && mac !== 'enabled')
     const local = !macGate ? null
       : manifest.agentId !== 'codex' ? ['连接未开放', '可在「Agent 与账户」核对本机安装。']
       : mac === 'available' ? ['可连接', '已核验独立安装，连接后可登录并查看额度。']

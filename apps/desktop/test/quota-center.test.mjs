@@ -132,7 +132,7 @@ test('plain event opens one native dialog and exposes five separate sources with
   assert.equal(root().findAllByType('input').length, 0)
   for (const [id, name] of [
     ['antigravity', 'Antigravity'], ['minimax-code', 'MiniMax Code'], ['deepseek-harness', 'DeepSeek Harness'],
-    ['cursor-agent', 'Grok Build'],
+    ['grok-build', 'Grok Build'],
   ]) {
     await click(select(id))
     assert.equal(select(id).props['aria-pressed'], true)
@@ -145,7 +145,7 @@ test('plain event opens one native dialog and exposes five separate sources with
   let destination
   window.addEventListener('libravion:open-agent-settings', event => { destination = event.detail }, { once: true })
   await click(button('管理 Agent'))
-  assert.equal(destination, 'cursor-agent')
+  assert.equal(destination, 'grok-build')
   assert.equal(closed, 1)
   await open()
   await act(async () => { dialog().props.onCancel({ preventDefault() {} }) })
@@ -200,7 +200,7 @@ test('both model pickers expose the same shortcut and arrow navigation skips com
   await move('ArrowUp', true)
   assert.equal(select('codex').props['aria-pressed'], true)
   await move('ArrowUp')
-  assert.equal(select('cursor-agent').props['aria-pressed'], true)
+  assert.equal(select('grok-build').props['aria-pressed'], true)
   await move('Home')
   assert.equal(select('codex').props['aria-pressed'], true)
   await move('ArrowRight')
@@ -322,7 +322,7 @@ test('abandoned, offline, reconnect, auth and external-write races cannot commit
     if (transition === 'close') await click(button('关闭额度中心'))
     if (transition === 'offline') await update({ noProviderMode: true })
     if (transition === 'busy') await update({ codexBusy: true })
-    if (transition === 'switch') await click(select('cursor-agent'))
+    if (transition === 'switch') await click(select('grok-build'))
     if (transition === 'epoch') await update({ codexRuntime: { ...props.codexRuntime, epoch: 8 } })
     if (transition === 'auth') await act(async () => {
       commitAgentAuth({ noProviderMode: false, agents: { codex: { flow: { state: 'waiting' } } } })

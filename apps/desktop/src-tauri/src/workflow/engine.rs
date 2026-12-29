@@ -405,7 +405,7 @@ impl Flow {
                     Kind::Human => "等待人工提交结果",
                     Kind::Approval => "等待人工审批",
                     _ if spec.agent.is_none() => "请指定 Agent",
-                    _ if matches!(spec.agent, Some(Provider::Cursor | Provider::GrokBuild)) => {
+                    _ if matches!(spec.agent, Some(Provider::LegacyCursor | Provider::LegacyCursorAgent | Provider::GrokBuild)) => {
                         "此 Agent 暂不可用，请重新指定"
                     }
                     _ if !slot => "已达并发上限，等待其他任务结束",

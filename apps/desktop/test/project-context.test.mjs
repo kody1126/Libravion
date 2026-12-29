@@ -560,7 +560,7 @@ test('a new session explicitly selects just the reviewed skill and MCP declarati
   assert.equal(label(h.root, '附加 共享目录 · docs').props.value, '')
   await change(h.root, '附加 共享目录 · docs', 'description')
   await change(h.root, '附加 共享目录 · docs', 'markdown')
-  await act(async () => label(h.root, '查看公开信息 Cursor · mcp.json').props.onClick())
+  await act(async () => label(h.root, '查看公开信息 Grok Build（旧版） · mcp.json').props.onClick())
   assert.doesNotMatch(textOf(h.root), /not-chosen|edit_notes/)
   await act(async () => { label(h.root, '仅附加声明 docs-service').props.onChange({ target: { checked: true } }) })
   assert.equal(events.length, 1)

@@ -23,8 +23,13 @@ pub(crate) enum Provider {
     Antigravity,
     #[serde(rename = "minimax-code")]
     MiniMaxCode,
-    Cursor,
     GrokBuild,
+    // Read historical workflow identities without rewriting the original key
+    // or making either alias an addressable provider.
+    #[serde(rename = "cursor")]
+    LegacyCursor,
+    #[serde(rename = "cursor-agent")]
+    LegacyCursorAgent,
 }
 
 impl Provider {
@@ -35,7 +40,7 @@ impl Provider {
             Self::DeepSeekHarness => Ok(Auth::DeepSeekHarness),
             Self::Antigravity => Ok(Auth::Antigravity),
             Self::MiniMaxCode => Ok(Auth::MiniMaxCode),
-            Self::Cursor | Self::GrokBuild => Err(UNSUPPORTED.into()),
+            Self::LegacyCursor | Self::LegacyCursorAgent | Self::GrokBuild => Err(UNSUPPORTED.into()),
         }
     }
     pub(crate) fn acp(self) -> Ipc<native_preview::PreviewAgent> {
@@ -44,10 +49,11 @@ impl Provider {
             Self::DeepSeekHarness => Ok(Agent::Dsh),
             Self::Antigravity => Ok(Agent::Antigravity),
             Self::MiniMaxCode => Ok(Agent::MiniMaxCode),
-            // The historical cursor-agent ledger may contain either CLI.
-            // It remains available for local history only.
-            Self::Cursor => Ok(Agent::CursorAgent),
-            Self::Codex | Self::GrokBuild => Err(UNSUPPORTED.into()),
+            // Also used by workflow admission. Never expose the historical
+            // ledger as an executable workflow destination.
+            Self::Codex | Self::GrokBuild | Self::LegacyCursor | Self::LegacyCursorAgent => {
+                Err(UNSUPPORTED.into())
+            }
         }
     }
 }
@@ -231,18 +237,20 @@ impl Request {
             (None, Op::AutoStart {}) => Route::Acp(None, Acp::AutoStart {}),
             (Some(DeepSeekHarness), Op::WindowsDsh { request }) => Route::WindowsDsh(request),
             (Some(id), op) => {
-                let agent = id.acp()?;
-                // The macOS host checks explicit opt-in and the pinned CLI before
-                // handshake. A handshake does not attest billing or allow turns.
-                let cursor_probe = cfg!(target_os = "macos") && matches!(op, Op::Connect {});
-                if id == Cursor && !cursor_probe
-                    && !matches!(
+                let agent = if id == GrokBuild {
+                    // The Mac host still requires explicit opt-in and the pinned
+                    // CLI. A handshake grants no login, catalog or turn rights.
+                    let handshake = cfg!(target_os = "macos") && matches!(op, Op::Connect {});
+                    if !handshake && !matches!(
                         op,
                         Op::SessionLifecycle { .. } | Op::Disconnect { .. } | Op::Cancel { .. }
-                    )
-                {
-                    return Err(UNSUPPORTED.into());
-                }
+                    ) {
+                        return Err(UNSUPPORTED.into());
+                    }
+                    native_preview::PreviewAgent::CursorAgent
+                } else {
+                    id.acp()?
+                };
                 let provider_owner = id;
                 let request = match op {
                     Op::Connect {} => Acp::Connect { agent },

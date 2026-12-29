@@ -341,3 +341,36 @@ fn synthetic_open_session_keeps_the_same_binding_and_quarantine_blocks_changes()
     assert!(!root.join("workspaces/dsh/peer-prompt-count.txt").exists());
     assert!(host.close());
 }
+
+#[test]
+fn legacy_grok_history_remains_bound_after_restart_and_archive_without_connecting() {
+    let root = temp_root("historical-grok");
+    let mut before = legacy_book();
+    before["sessions"][0]["agent"] = json!("cursor-agent");
+    let original = save(&root, &before);
+    let status = || run(&offline(&root), json!({"op":"status"})).unwrap();
+    let loaded = status();
+    assert_eq!(loaded["sessions"][0]["agent"], "cursor-agent");
+    assert_eq!(loaded["sessions"][0]["history"], before["sessions"][0]["turns"]);
+    assert_eq!(fs::read(root.join("preview.json")).unwrap(), original);
+    assert!(run(&offline(&root), archive()).is_err(), "another host must not claim the row");
+    assert_eq!(fs::read(root.join("preview.json")).unwrap(), original);
+    for (op, revision) in [("archive", 0), ("restore", 1)] {
+        let host = offline(&root);
+        let mut request = change(op, json!(7), json!(7), revision);
+        request["agent"] = json!("cursor-agent");
+        run(&host, request.clone()).unwrap();
+        assert!(run(&host, request).is_err());
+        assert!(host.inner.lock().unwrap().start_attempts.is_empty());
+        let reopened = status();
+        let row = &reopened["sessions"][0];
+        assert_eq!(row["archived"], op == "archive");
+        assert_eq!(row["lifecycleRevision"], revision + 1);
+        assert_eq!(row["history"], before["sessions"][0]["turns"]);
+        for key in ["agent", "projectId", "id", "nativeSessionId", "cwd", "title"] {
+            assert_eq!(row[key], before["sessions"][0][key]);
+        }
+        assert_eq!(reopened["sessions"][1]["agent"], "antigravity");
+        assert_eq!(fs::read(backup(&root)).unwrap(), original);
+    }
+}

@@ -307,7 +307,7 @@ pub(crate) fn verify_runtime(agent: PreviewAgent) -> Result<(String, String)> {
             let root = home.join(".local/share/cursor-agent/versions/2026.12.15-99da7c2");
             let tree = sha256_tree_hex(&root)?;
             if tree != CURSOR_TREE_SHA {
-                return Err("Cursor Agent 2026.12.15 目录摘要不匹配".into());
+                return Err("Grok Build 旧版命令行 2026.12.15 目录摘要不匹配".into());
             }
             Ok((tree, root.join("node").display().to_string()))
         }
@@ -770,7 +770,7 @@ pub(crate) async fn enable_mac_agent_runtime(
                 if personal_profile { "使用个人 ~/.minimax（可能触发本地库迁移）" } else { "隔离 --profile libravion-iso（不动 ~/.minimax）" }
             ),
             PreviewAgent::CursorAgent => format!(
-                "将启用 Cursor Agent 本机 ACP 运行。\n路径：{path_label}\n摘要：{}\n提示：须先在官方 CLI 执行 cursor-agent login；ACP v1 仅支持 list/loadSession（不支持 resume/close），工具权限默认自动拒绝。",
+                "将启用 Grok Build 旧版命令行协议核对。\n路径：{path_label}\n摘要：{}\n提示：须先在官方 CLI 执行 cursor-agent login；当前仅核对连接，不支持发送或恢复、关闭远端会话，工具权限默认拒绝。",
                 &fingerprint[..16]
             ),
         };

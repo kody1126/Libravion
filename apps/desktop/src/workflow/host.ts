@@ -1,3 +1,4 @@
+import { isLegacyGrok } from '../productAgents.ts'
 import { invoke } from '@tauri-apps/api/core'
 import { conversationText } from '../conversationText.ts'
 import { agents, roleNames, type Agent, type Command, type Destination, type Definition, type DispatchPreview, type Flow,
@@ -10,7 +11,7 @@ const ask = <T>(projectId: number, request: Command) => invoke<T>('workflow_requ
 const int = (n: number) => Number.isSafeInteger(n) && n >= 0
 const text = (value: unknown) => typeof value === 'string'
 const texts = (value: unknown) => Array.isArray(value) && value.every(text)
-const agent = (value: Agent | null) => value === null || agents.includes(value)
+const agent = (value: Agent | null) => value === null || agents.includes(value) || isLegacyGrok(value)
 const runStates = ['draft', 'active', 'paused', 'stopping', 'stopped', 'done', 'failed', 'unknown']
 const nodeStates = ['pending', 'running', 'waiting', 'done', 'failed', 'blocked', 'unknown', 'stopped']
 

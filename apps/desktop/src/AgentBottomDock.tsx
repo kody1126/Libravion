@@ -21,7 +21,7 @@ const primary = [
   { id: 'deepseek-harness', Icon: Waves },
   { id: 'antigravity', Icon: Rocket },
   { id: 'minimax-code', Icon: Sparkles },
-  { id: 'cursor-agent', Icon: Orbit },
+  { id: 'grok-build', Icon: Orbit },
 ] as const
 
 export function AgentBottomDock({

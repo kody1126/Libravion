@@ -15,7 +15,7 @@ import {
   previewTurnStatus,
   providerStartAccessibleName,
 } from '../src/nativePreviewModel.ts'
-import { AGY_BLOCK_REASON, DSH_BLOCK_REASON, buildAgyManifest, buildCursorManifest, buildDshManifest, buildGrokManifest, buildPendingAcpManifests } from '../src/agentCapability.ts'
+import { AGY_BLOCK_REASON, DSH_BLOCK_REASON, buildAgyManifest, buildDshManifest, buildGrokManifest, buildPendingAcpManifests } from '../src/agentCapability.ts'
 
 globalThis.window = globalThis
 globalThis.document = {
@@ -174,7 +174,7 @@ test('the Alpha.2 agent picker keeps Antigravity visible but locked and offers n
   assert.match(text, /暂不可用/)
   assert.match(text, /Antigravity/)
   assert.match(text, /MiniMax Code/)
-  assert.doesNotMatch(text, /Cursor \/ Grok Build/)
+  assert.doesNotMatch(text, /Cursor/)
   assert.match(text, /Grok Build/)
   assert.doesNotMatch(text, /Cursor \/ Grok Build/)
   assert.match(text, /独立目录隔离尚未通过安全验证/)
@@ -193,8 +193,8 @@ test('the Alpha.2 agent picker keeps Antigravity visible but locked and offers n
   await act(async () => { r.unmount() })
 })
 
-test('buildCursorManifest separates verified macOS handshake from billing and chat admission', () => {
-  const legacy = buildCursorManifest({
+test('buildGrokManifest separates verified macOS handshake from billing and chat admission', () => {
+  const legacy = buildGrokManifest({
     state: agentState('Cursor', { connected: true, install: { available: true } }),
     catalog,
     authStatus: 'signedIn',
@@ -203,7 +203,7 @@ test('buildCursorManifest separates verified macOS handshake from billing and ch
   assert.equal(legacy.capabilities.plainTextChat, false)
   assert.equal(legacy.models.length, 0)
 
-  const verifiedDisconnected = buildCursorManifest({
+  const verifiedDisconnected = buildGrokManifest({
     state: agentState('Cursor', {
       connected: false,
       install: { available: true, verifiedProduct: 'cursor-agent' },
@@ -214,7 +214,7 @@ test('buildCursorManifest separates verified macOS handshake from billing and ch
   assert.equal(verifiedDisconnected.availability, 'disconnected')
   assert.equal(verifiedDisconnected.capabilities.plainTextChat, false)
 
-  const verifiedConnected = buildCursorManifest({
+  const verifiedConnected = buildGrokManifest({
     state: agentState('Cursor', {
       connected: true,
       authState: 'verified',

@@ -2,7 +2,7 @@ export const sources = {
   shared: '共享目录',
   codex: 'Codex',
   deepseek: 'DeepSeek Harness',
-  cursor: 'Cursor',
+  cursor: 'Grok Build（旧版）',
   antigravity: 'Antigravity',
   claude: 'Claude',
 } as const
@@ -157,6 +157,7 @@ export function filterResources(items: LocalResource[], preferences: ResourcePre
     if ((filter === 'skill' || filter === 'mcp') && filter !== item.kind) return false
     if (!needle) return true
     const searchable = [item.name, item.kind, sources[item.source]]
+    if (item.source === 'cursor') searchable.push('cursor', 'cursor-agent')
     const preview = previews?.get(item.id)
     if (mark !== 'hidden' && preview?.revision === item.revision) {
       if (preview.kind === 'skill') searchable.push(preview.name, preview.description)

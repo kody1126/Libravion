@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { describeConnection } from '../src/accountConnection.ts'
 import { reconnectPreviewAccount } from '../src/accountReconnect.ts'
 import { buildQuickStatuses } from '../src/quickStatusModel.ts'
-import { buildCursorManifest, isAgentSelectable } from '../src/agentCapability.ts'
+import { buildGrokManifest, isAgentSelectable } from '../src/agentCapability.ts'
 import {
   buildAccountRows, codexQuotaLines, codexUsageLines, dshBillingView,
   mergeCodexSnapshot, parseAgentAuthSnapshot, parseCodexSnapshot,
@@ -26,7 +26,7 @@ const host = (agents = {}) => ({
   previewSnapshot: { agents, sessions: [], noProviderMode: false },
   noProviderMode: false, codexDiscovered: true,
   codexRuntime: { connected: true, hasModels: true, epoch: 2, blocked: false },
-  manifests: ['codex', 'deepseek-harness', 'antigravity', 'minimax-code', 'cursor-agent'].map(manifest),
+  manifests: ['codex', 'deepseek-harness', 'antigravity', 'minimax-code', 'grok-build'].map(manifest),
 })
 const credential = (key, fields, state = 'idle') => ({
   schema: 1, noProviderMode: false,
@@ -112,8 +112,8 @@ test('DSH installation, discovery and billing are distinct and missing catalog g
   ]) assert.equal(dshBillingView({ sessions }).state, 'unknown')
 })
 
-test('Unified product keeps legacy runtime evidence distinct from authorization', () => {
-  const cursor = (install, accountLabel) => status('cursor',
+test('Grok Build shows installation evidence without inheriting a legacy connection', () => {
+  const cursor = (install, accountLabel) => status('grok-build',
     host({ 'cursor-agent': nativeAgent({ install, authState: 'verified' }) }),
     credential('cursor-agent', { accountLabel }))
   const ide = cursor({ available: false, ideDetected: true }, 'Cursor Agent CLI')
@@ -121,11 +121,19 @@ test('Unified product keeps legacy runtime evidence distinct from authorization'
   assert.equal(ide.lockAuth, true)
   assert.equal(ide.authorization, '未知')
   const grok = { available: true, cliKind: 'grok' }
-  assert.doesNotMatch(cursor(grok, 'Grok Build CLI').cursor, /Grok Build/)
-  assert.equal(cursor(grok, 'Grok Build CLI').run, '未知')
+  assert.doesNotMatch(cursor(grok, 'Grok Build CLI').discoveryNote, /已登录/)
+  const grokCard = status('grok-build', host({ 'cursor-agent': nativeAgent({ install: grok }) }),
+    credential('cursor-agent', { accountLabel: 'Grok Build CLI' }))
+  assert.match(grokCard.discoveryNote, /已发现命令行工具/)
+  assert.equal(grokCard.lockAuth, true)
+  assert.equal(grokCard.lockConnection, true)
+  assert.equal(grokCard.connection, '未知')
+  assert.deepEqual(grokCard.models, [])
+  assert.equal(grokCard.authorization, '未知')
+  assert.equal(cursor(grok, 'Grok Build CLI').run, '受限')
   assert.equal(cursor(grok, 'Cursor Agent CLI').authorization, '未知')
-  assert.equal(cursor({ available: true, cliKind: 'cursor-agent' }, 'Cursor Agent CLI').run, '未知')
-  assert.equal(cursor({ available: true }, 'Cursor Agent CLI').run, '未知')
+  assert.equal(cursor({ available: true, cliKind: 'cursor-agent' }, 'Cursor Agent CLI').run, '受限')
+  assert.equal(cursor({ available: true }, 'Cursor Agent CLI').run, '受限')
   assert.equal(cursor({ available: true }, 'Cursor Agent CLI').lockAuth, true)
 })
 
@@ -144,11 +152,11 @@ test('MiniMax requires current subscription evidence and Antigravity keeps its i
     assert.equal(result.lockConnection, true)
     assert.equal(result.run, '受限')
   }
-  for (const id of ['deepseek-harness', 'antigravity', mini, 'cursor']) {
+  for (const id of ['deepseek-harness', 'antigravity', mini, 'grok-build']) {
     const result = status(id, host())
     assert.equal(result.discovered, '未知')
     assert.equal(result.connection, '未知')
-    assert.equal(result.run, '未知')
+    assert.equal(result.run, id === 'grok-build' ? '受限' : '未知')
   }
 })
 
@@ -307,7 +315,7 @@ test('unavailable CLI refresh rechecks host discovery only and non-Windows nativ
     googleIdentity: { view: { status: 'ready' }, start: () => assert.fail('no sign-in') },
   }
   await mount(h(AgentAccountCenter, props))
-  await click(find('agent-account-probe-cursor-agent'))
+  await click(find('agent-account-refresh-grok-build'))
   assert.equal(refreshed, 1)
   assert.deepEqual(calls, [])
   try {
@@ -316,12 +324,12 @@ test('unavailable CLI refresh rechecks host discovery only and non-Windows nativ
     await update(props)
     assert.match(textOf(root()), /当前系统上不支持 Google 登录/)
     assert.equal(find('agent-account-read-codex').props.disabled, true)
-    assert.equal(find('agent-account-probe-cursor-agent').props.disabled, true)
+    assert.equal(find('agent-account-refresh-grok-build').props.disabled, true)
     await update({ ...props, macB1Chat: true })
     assert.equal(find('agent-account-read-codex').props.disabled, false)
     await click(root().findByProps({ 'aria-label': '更多操作（Codex）' }))
     assert.equal(find('agent-account-login-codex').props.disabled, false)
-    assert.equal(find('agent-account-probe-cursor-agent').props.disabled, true)
+    assert.equal(find('agent-account-refresh-grok-build').props.disabled, true)
     assert.match(textOf(root()), /不支持 Google 登录/)
     await update({ ...props, macB1Chat: true, noProviderMode: true })
     assert.equal(find('agent-account-login-codex').props.disabled, true)
@@ -388,21 +396,21 @@ test('fresh matching probes, product switches, stale credentials and offline can
     const props = host({ 'cursor-agent': state })
     props.previewSnapshot.noProviderMode = offline
     const auth = credential('cursor-agent', { accountLabel, checkedAt, billingSource: 'subscription' })
-    const manifests = [buildCursorManifest({ state, catalog: state.catalog, authStatus: 'signedIn' })]
+    const manifests = [buildGrokManifest({ state, catalog: state.catalog, authStatus: 'signedIn' })]
     assert.equal(isAgentSelectable(manifests[0]), false)
     assert.equal(manifests[0].capabilities.plainTextChat, false)
     assert.deepEqual(manifests[0].models, [])
-    const card = status('cursor', { ...props, manifests }, auth)
+    const card = status('grok-build', { ...props, manifests }, auth)
     assert.equal(card.authorization, '未知')
-    assert.equal(card.connection, '产品未知')
-    assert.equal(card.run, offline ? '受限' : '未知')
+    assert.equal(card.connection, '未知')
+    assert.equal(card.run, '受限')
     assert.deepEqual(card.models, [])
     // An older caller can supply an already-ready generic manifest. Its model
     // list must not leak back into either application status surface.
     for (const source of [manifests, props.manifests]) {
       const quick = buildQuickStatuses({
         manifests: source, accountHost: props, preview: props.previewSnapshot, auth, nowMs,
-      })['cursor-agent']
+      })['grok-build']
       assert.equal(quick.accountLabel, '未确认登录')
       assert.equal(quick.connectionLabel, card.connection)
       assert.equal(quick.billingLabel, '未知')
@@ -553,20 +561,22 @@ test('real Desktop callback awaits both host phases, handles refusal and skips a
   commitAgentAuth(credential('cursor-agent', { accountLabel: 'Grok Build CLI', checkedAt: Math.floor(Date.now() / 1000),
     billingSource: 'subscription' }))
   await mount(h(Desktop))
-  const chip = find('agent-dock-cursor-agent')
-  const home = root().findByType(HomeComposer).props.manifests.find(item => item.agentId === 'cursor-agent')
+  assert.equal(root().findAllByProps({ id: 'agent-dock-cursor-agent' }).length, 0)
+  const chip = find('agent-dock-grok-build')
+  const home = root().findByType(HomeComposer).props.manifests.find(item => item.agentId === 'grok-build')
   assert.equal(home.capabilities.plainTextChat, false)
   assert.equal(home.availability, 'blocked_by_gate')
   assert.deepEqual(home.models, [])
-  assert.match(chip.props['aria-label'], /产品未知/)
+  assert.match(chip.props['aria-label'], /未知/)
   assert.doesNotMatch(chip.props['aria-label'], /已登录|已连接/)
   assert.doesNotMatch(textOf(root()), /unbound-model/)
   await click(find('agent-dock-profile'))
   await click(buttonByText(find('agent-dock-profile-panel'), '设置'))
   await click(buttonByText(root().findByProps({ className: 'alpha2-settings-nav' }), 'Agent 与账户'))
-  const card = root().findByProps({ 'aria-label': 'Grok Build 账号、计费来源与额度' })
   assert.equal(root().findAllByProps({ 'aria-label': 'Cursor 账号、计费来源与额度' }).length, 0)
-  assert.doesNotMatch(textOf(card), /已登录|已授权|可运行|订阅套餐|unbound-model/)
+  const grok = root().findByProps({ 'aria-label': 'Grok Build 账号、计费来源与额度' })
+  assert.match(textOf(grok), /已发现命令行工具/)
+  assert.doesNotMatch(textOf(grok), /已登录|已授权|可运行|订阅套餐|unbound-model/)
   await click(root().findByProps({ 'aria-label': '更多操作（MiniMax Code）' }))
   const button = () => find('agent-account-reconnect-minimax-code')
   await click(button())

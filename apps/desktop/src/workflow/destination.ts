@@ -1,3 +1,5 @@
+import { productForDisplay } from '../productAgents.ts'
+import { routable } from './model.ts'
 import type { AgentCapabilityManifest } from '../agentCapability'
 import type { UnifiedSession } from '../unifiedSession'
 import type { PreviewAgent, PreviewSnapshot } from '../nativePreviewModel'
@@ -8,9 +10,24 @@ type Scope = {
   manifests: readonly AgentCapabilityManifest[]
   sessions: readonly UnifiedSession[]
   snapshot: PreviewSnapshot | null
-  host: (agent: Exclude<Agent, 'codex' | 'cursor' | 'grok-build'>) => PreviewAgent
+  host: (agent: Exclude<Agent, 'codex' | 'grok-build'>) => PreviewAgent
   codex: (id: number) => Destination | null
   blocked: (row: UnifiedSession) => string
+}
+
+// Navigation may resolve a historical alias. A dispatch may not. Keep the
+// raw key on the session so a second host with the same local ID cannot win.
+export function historyOnly(projectId: number, sessions: readonly UnifiedSession[]): SessionChoice[] {
+  return sessions.filter(row => row.projectId === projectId && !row.lifecycle?.archived &&
+    row.agentId === 'grok-build' && row.key === 'cursor-agent:' + row.sourceId)
+    .map(row => ({ id: row.sourceId, agent: row.agentId, title: row.title,
+      available: false, reason: '旧版会话仅可查看历史记录。' }))
+}
+
+export function linkedSession(sessions: readonly SessionChoice[], agent: string | null, id: string | null) {
+  if (!agent || !id) return undefined
+  const matches = sessions.filter(row => row.id === id && productForDisplay(row.agent) === productForDisplay(agent))
+  return matches.length === 1 ? matches[0] : undefined
 }
 
 // The workspace can include multiple products in the legacy cursor-agent
@@ -19,7 +36,7 @@ export function destinations(scope: Scope): SessionChoice[] {
   const choices: SessionChoice[] = []
   for (const row of scope.sessions) {
     if (row.projectId !== scope.projectId || row.lifecycle?.archived ||
-        row.agentId === 'cursor-agent' || row.agentId === 'grok-build') continue
+        !routable(row.agentId)) continue
     const { sourceId: id, agentId: agent, title } = row
     const manifest = scope.manifests.find(item => item.agentId === agent)
     const unavailable = scope.blocked(row) ||
@@ -54,6 +71,7 @@ export function destinations(scope: Scope): SessionChoice[] {
 
 export function resolveDispatch(projectId: number, selection: SendSelection, choices: readonly SessionChoice[]) {
   const { flow, nodeId, preview } = selection
+  if (!routable(preview.agent)) throw new Error('该历史会话不能作为派发目标。')
   const matches = choices.filter(row => row.agent === preview.agent && row.id === preview.sessionId)
   const selected = matches.length === 1 ? matches[0] : null
   const current = selected?.target

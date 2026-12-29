@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Agent, DispatchPreview, Flow, NodeSpec, SendSelection, SessionChoice } from './contract'
 import { preview, problem } from './host'
-import { agentName, reference, sharedAgentInput } from './model'
+import { agentName, reference, routable, sharedAgentInput } from './model'
 
 type Props = {
   flow: Flow
@@ -91,11 +91,12 @@ function Review({ flow, node, session, send }: Pick<Props, 'flow' | 'node' | 'se
 export function Handoff({ flow, node, sessions, send, disabled }: Props) {
   const [choice, setChoice] = useState('')
   const agent: Agent | null = node.agent
-  const matches = sessions.filter(session => session.agent === agent)
+  const matches = agent && routable(agent) ? sessions.filter(session => session.agent === agent) : []
   const selected = matches.filter(session => session.id === choice)
   const target = selected.length === 1 ? selected[0] : undefined
   const exhausted = flow.usedAgentTurns >= flow.definition.policy.maxAgentTurns
   const hint = !agent ? '请先指派执行 Agent。'
+    : !routable(agent) ? '旧版会话仅可查看历史记录，请选择可派发的执行者。'
     : exhausted ? '本流程的 Agent 轮次已用尽。'
     : !matches.length ? '请先在本项目创建对应 Agent 的会话。'
     : !choice ? '选择已有会话后可预览实际发送内容。'
