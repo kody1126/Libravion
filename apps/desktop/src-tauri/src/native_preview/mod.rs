@@ -4131,6 +4131,8 @@ impl Host {
                         }
                     });
                 let available = verify_res.is_ok();
+                let release = verify_res.as_ref().ok().and_then(|(digest, _)|
+                    mac_personal_acp::pinned_release(agent, digest));
                 let err_reason = verify_res.as_ref().err().cloned();
                 let install = match agent {
                     PreviewAgent::Antigravity => json!({
@@ -4145,8 +4147,7 @@ impl Host {
                             "mode": "mac-personal-opt-in",
                             "safe": available,
                             "proven": available,
-                            "verifiedCliVersion": verify_res.as_ref().ok().and_then(|(digest, _)|
-                                crate::mac_environment::antigravity::version_for_digest(digest)),
+                            "verifiedCliVersion": release,
                             "quotaAllowed": available && inner.connections.get(agent.key())
                                 .is_some_and(|conn| self.personal_quota_allowed(conn)),
                             "stateFileContention": false,
@@ -4166,6 +4167,7 @@ impl Host {
                     PreviewAgent::MiniMaxCode => json!({
                         "kind": agent.key(),
                         "available": available,
+                        "verifiedCliVersion": release,
                         "permissionPosture": "default-enforced",
                         "detail": if available {
                             "已授权连接 MiniMax Code 0.9.2 隔离 ACP（不动 ~/.minimax）；订阅计费尚未核验，暂不可发送。"
@@ -4177,6 +4179,7 @@ impl Host {
                         "kind": agent.key(),
                         "available": available,
                         "verifiedProduct": available.then_some("cursor-agent"),
+                        "verifiedCliVersion": release,
                         "detail": if available {
                             "已允许核对 Grok Build 旧版命令行协议。不支持恢复或关闭远端会话，订阅计费尚未核验，暂不可发送。"
                         } else {

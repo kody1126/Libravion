@@ -1,4 +1,5 @@
 import { grokRuntimeVerified } from './productAgents.ts'
+import { macClientFacts, previewKeyFor, type ProjectHistory } from './macClientFacts'
 import { macRecovery } from './macRuntimeRecovery'
 // Agent & Account Center: one compact card per Agent inside the existing
 // "Agent 与账户" settings tab. Opening the tab never contacts a vendor or
@@ -67,6 +68,7 @@ export type AgentAccountCenterProps = AccountHost & {
   loginRefresh?: LoginRefresh
   onCliBound?: () => void
   macHost?: boolean
+  projectHistory?: ProjectHistory | undefined
   macEnvironment?: MacInspection
   macActivation?: MacActivation
   macB1Chat?: boolean
@@ -116,13 +118,6 @@ export function accountSummaryDetail(row: AccountRow): string {
 const MAC_RESULT_UNKNOWN = '未确认操作结果。请核对当前连接和退出状态。'
 type MacOperation = 'refreshExit' | 'reconcileExit' | 'inspectClient' | 'enableRuntime' | 'disableRuntime' | 'connectPreview' | 'disconnectPreview' | 'copyCursorLogin' | 'copyMinimaxLogin' | 'activate' | 'read' | 'login' | 'cancel' | 'reconnect' | 'disconnect' | 'select' | 'autoBind' | 'installer'
 type MacTask = { agent: AccountAgentId; operation: MacOperation }
-
-function previewKeyFor(agent: AccountAgentId): 'dsh' | 'antigravity' | 'minimax-code' | 'cursor-agent' | null {
-  if (agent === 'deepseek-harness') return 'dsh'
-  if (agent === 'grok-build') return 'cursor-agent'
-  if (agent === 'antigravity' || agent === 'minimax-code') return agent
-  return null
-}
 
 function MacAgentCard({ row, status, host, local, admitted, offline, task, waiting, account, notice, onOperation }: {
   row: AccountRow
@@ -200,7 +195,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
     : previewKey && report?.personal && !previewState ? '状态待核对'
     : !codex ? checking ? '检查中' : report === null ? '连接异常'
       : macPreviewConnected ? row.id === 'grok-build' || previewState?.sendBlockedReason ? '仅已握手' : '已连接'
-      : macPreviewEnabled ? '已授权 · 可连接'
+      : macPreviewEnabled ? '本机已授权 · 可连接'
       : lifecycle?.authorized ? '授权待核验' : '对话未启用'
     : row.loginWaiting ? '等待登录'
     : active === 'disconnect' ? '正在断开'
@@ -226,7 +221,8 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
     : recovery ? recovery.detail
     : failed ? macPreviewEnabled ? '退出已核对。再次连接需要你手动操作。' : '请核对运行授权和程序版本。'
     : checking ? ''
-    : macPreviewConnected && previewState?.sendBlockedReason ? previewState.sendBlockedReason
+    : macPreviewConnected && previewState?.sendBlockedReason
+      ? '订阅计费尚未核实，按量付费未获授权。当前连接不能发送消息。'
     : agy ? report.antigravity === 'bound'
       ? '可向官方服务核对模型与额度。未确认订阅范围前，不能发送消息。'
       : report.antigravity === 'changed'
@@ -305,7 +301,7 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
           <span className="agent-badge agent-badge-sm agent-account-badge" aria-hidden="true">{row.badge}</span>
           <strong>{row.displayName}</strong>
         </div>
-        <span className={'agent-account-state' + (state === '可对话' || state === '可连接' || state === '已连接' || state === '已授权 · 可连接' ? ' ready' : '')}>{state}</span>
+        <span className={'agent-account-state' + (state === '可对话' || state === '可连接' || state === '已连接' || state === '本机已授权 · 可连接' ? ' ready' : '')}>{state}</span>
       </div>
       {!codex && !offline && !checking && <p className="agent-account-meta">安装 · {localStatus}</p>}
       {!offline && (failed || recovery) && lifecycle?.failure &&
@@ -315,6 +311,15 @@ function MacAgentCard({ row, status, host, local, admitted, offline, task, waiti
       {notice && (!recovery && !failed || notice === MAC_RESULT_UNKNOWN && !lifecycle?.failure) &&
         <p role="status" className="agent-account-notice">{notice}</p>}
       {codex && activation?.notice && !offline && <p role="status" className="agent-account-notice">{activation.notice}</p>}
+      {!offline && report?.personal && !report.offline && !checking && !recovery && !failed &&
+        <details className="mac-package-guide">
+          <summary aria-label={`${row.displayName} 能力与限制`}>能力与限制</summary>
+          <dl className="agent-connection-facts">
+            {macClientFacts(row.id, status, host, canUse, localStatus).map(([label, value]) =>
+              <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+          </dl>
+          <p>本机运行许可与厂商登录分开核对。交接只发送你在本项目确认的内容，不会继承权限或重试旧请求。</p>
+        </details>}
       {needsInstall && <details className="mac-package-guide">
         <summary>{report?.package === 'rejected' ? '修复安装' : '安装指引'}</summary>
         <p>已有官方独立版时，点「选择本机 CLI…」核验 bin/codex。通过核验后无需重装。</p>

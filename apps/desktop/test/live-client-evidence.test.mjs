@@ -6,6 +6,8 @@ import { describeConnection } from '../src/accountConnection.ts'
 
 import { currentPreviewCatalog } from '../src/nativePreviewModel.ts'
 
+import { macClientFacts } from '../src/macClientFacts.ts'
+
 const now = 1_800_000_000_000
 const catalog = { models: [{ value: 'm', name: 'Model' }] }
 const makeState = overrides => ({
@@ -85,4 +87,70 @@ test('a fresh MiniMax subscription record cannot override the native send restri
   assert.equal(ready({}).chat, 'preflightPassed')
   assert.equal(ready({ sendBlockedReason: 'PRIVATE_NATIVE_DETAIL' }).chat, 'unconfirmed')
   assert.equal(ready({ blocked: undefined }).chat, 'unconfirmed')
+})
+
+test('project history separates a native resume candidate, local history, and a new manual handoff', () => {
+  const agent = 'antigravity'
+  const state = makeState({
+    runtime: 'PRIVATE_RUNTIME',
+    hello: { sessionList: true, sessionResume: true, agentVersion: 'untrusted' },
+    install: { available: true, isolation: { safe: true, verifiedCliVersion: '1.6.3', quotaAllowed: true } },
+  })
+  const session = { agent, projectId: 7, id: 'PRIVATE_ID', title: 'PRIVATE_TITLE',
+    nativeSessionId: 'PRIVATE_NATIVE', present: true, open: false, locked: false, history: [] }
+  const snapshot = {
+    agents: { [agent]: state },
+    sessions: [session, { ...session, open: true }, { ...session, projectId: 9 }, { ...session, archived: true },
+      { ...session, agent: 'dsh' }, { ...session, locked: true }, { ...session, configRecheckNeeded: true },
+      { ...session, history: [{ state: 'unknown' }] }, { ...session, present: false }],
+  }
+  const status = { run: '可运行', authorization: '已授权' }
+  const host = { noProviderMode: false, activeProjectId: 7, projectHistory: { id: 7 }, previewSnapshot: snapshot }
+  const view = (extra = {}, s = status) => Object.fromEntries(macClientFacts(agent, s, { ...host, ...extra }, false, '已绑定 CLI'))
+  const ready = view()
+  assert.equal(ready['安装与核验'], '已核验 CLI 1.6.3')
+  assert.equal(ready['当前项目'], '6 条本地会话，3 条待核对，1 条可申请恢复')
+  assert.equal(ready['人工交接'], '新会话中预览并确认')
+  assert.doesNotMatch(JSON.stringify(ready), /PRIVATE|untrusted/)
+  assert.equal(view({ activeProjectId: 9 })['当前项目'], '请先打开项目')
+  assert.equal(view({ activeProjectId: 9 })['人工交接'], '请先打开项目')
+  assert.deepEqual(view({ noProviderMode: true }), {})
+  assert.doesNotMatch(view({ previewBusy: true })['当前项目'], /申请恢复/)
+  for (const patch of [{ connected: false }, { sendBlockedReason: 'PRIVATE_DETAIL' }, { connecting: true },
+    { macLifecycle: { phase: 'unknown', authorized: true } }, { runtime: null }, { safeToStart: false }]) {
+    const limited = view({ previewSnapshot: { ...snapshot, agents: { [agent]: { ...state, ...patch } } } })
+    assert.doesNotMatch(JSON.stringify(limited), /申请恢复|PRIVATE|新会话中预览/)
+  }
+  state.hello.sessionResume = false
+  assert.doesNotMatch(view()['当前项目'], /申请恢复/)
+  state.install.isolation.verifiedCliVersion = 'PRIVATE_PATH'
+  assert.equal(view()['安装与核验'], '已绑定 CLI')
+  assert.equal(view({}, { ...status, authorization: '待核对' })['人工交接'], '暂不能接收')
+})
+
+test('a permitted program and a connected legacy client do not imply a paid login or a transferable session', () => {
+  const status = { run: '可运行', authorization: '已授权' }
+  const host = { noProviderMode: false, activeProjectId: 3,
+    projectHistory: { id: 3, codex: [{ projectId: 3 }, { projectId: 5 }, { projectId: 3, archived: true }] },
+    codexRuntime: { connected: true } }
+  const codex = Object.fromEntries(macClientFacts('codex', status, host, true, '独立版 0.179.0'))
+  assert.match(codex['当前项目'], /^1 条.*临时线程结束后需新建/)
+  assert.equal(codex['人工交接'], '新会话中预览并确认')
+  assert.equal(Object.fromEntries(macClientFacts('codex', status, host, false, '未核验'))['人工交接'], '暂不能接收')
+  for (const [product, key] of [['deepseek-harness', 'dsh'], ['minimax-code', 'minimax-code'], ['grok-build', 'cursor-agent']]) {
+    const state = makeState({ install: { available: true, verifiedProduct: key }, hello: { sessionResume: true, sessionList: true } })
+    const previewSnapshot = { agents: { [key]: state }, sessions: [
+      { projectId: 3, agent: key, model: 'm', present: true, open: false, history: [], nativeSessionId: 'PRIVATE_SESSION' },
+    ] }
+    const facts = Object.fromEntries(macClientFacts(product, status, { ...host, previewSnapshot }, false, '已发现'))
+    assert.equal(facts['连接'], '仅已握手')
+    assert.equal(facts['厂商账户'], '待核对')
+    assert.equal(facts['人工交接'], '暂不能接收')
+    assert.doesNotMatch(JSON.stringify(facts), /申请恢复|PRIVATE|检查通过/)
+    if (product === 'grok-build') {
+      delete state.install.verifiedProduct
+      const stale = Object.fromEntries(macClientFacts(product, status, { ...host, previewSnapshot }, false, '已发现'))
+      assert.equal(stale['连接'], '未确认连接')
+    }
+  }
 })

@@ -378,3 +378,29 @@ test('a missing, stale or billing-blocked snapshot cannot present an enabled cha
   assert.match(textOf(dsh), /按量付费未获授权/)
   assert.doesNotMatch(textOf(dsh), /可对话|开始对话/)
 })
+
+test('Mac cards separate launcher consent, vendor login and current project continuity without probing on expand', async () => {
+  const snapshot = makePreview({ safeToStart: true, blocked: false, connected: true,
+    install: { available: true, isolation: { safe: true, verifiedCliVersion: '1.6.2', quotaAllowed: true } },
+    authState: 'verified', catalog: { models: [{ value: 'm' }] }, runtime: 'PRIVATE_RUNTIME',
+    hello: { sessionList: true, sessionResume: true, agentVersion: 'PRIVATE_RELEASE' } })
+  snapshot.sessions = [{ agent: 'antigravity', projectId: 4, title: 'PRIVATE_TITLE', present: true,
+    nativeSessionId: 'PRIVATE_NATIVE', open: false, locked: false, history: [] }]
+  const props = { ...baseProps(snapshot), activeProjectId: 4, projectHistory: { id: 4 },
+    manifests: [{ agentId: 'antigravity', availability: 'ready',
+      models: [{ id: 'm', label: 'model' }], capabilities: { plainTextChat: true } }] }
+  const render = extra => React.createElement(AgentAccountCenter, { ...props, ...extra })
+  await act(async () => { screen = TestRenderer.create(render({})) })
+  const card = () => screen.root.findByProps({ 'aria-label': 'Antigravity 连接管理' })
+  const details = () => card().findByProps({ 'aria-label': 'Antigravity 能力与限制' }).parent
+  assert.equal(screen.root.findAllByType('summary').filter(s => textOf(s) === '能力与限制').length, 5)
+  assert.match(textOf(details()), /已核验 CLI 1.6.2/)
+  assert.match(textOf(details()), /1 条可申请恢复/)
+  assert.match(textOf(details()), /新会话中预览并确认/)
+  assert.doesNotMatch(textOf(details()), /PRIVATE/)
+  await act(async () => { screen.update(render({ activeProjectId: 6 })) })
+  assert.doesNotMatch(textOf(details()), /可申请恢复|新会话中预览并确认/)
+  await act(async () => { screen.update(render({ noProviderMode: true })) })
+  assert.doesNotMatch(textOf(screen.root), /能力与限制|可申请恢复|PRIVATE/)
+  assert.equal(calls.length, 0)
+})

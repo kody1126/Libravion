@@ -2273,6 +2273,8 @@ export function Desktop() {
       {...(macHost ? { loginRefresh } : {})}
       onCliBound={onCliBound}
       macEnvironment={macLocal}
+      projectHistory={project && !project.archived && !data?.partial && !data?.historyUnavailable
+        ? { id: project.id, ...(data?.sessionDirectory ? { codex: data.sessionDirectory } : {}) } : undefined}
       macActivation={macActivation}
       macHost={macHost}
       macB1Chat={adapter?.macB1Chat === true}

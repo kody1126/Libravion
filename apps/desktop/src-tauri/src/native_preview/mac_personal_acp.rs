@@ -49,6 +49,8 @@ const PROMPT_TIMEOUT: Duration = Duration::from_secs(120);
 const MINIMAX_TIMEOUT: Duration = Duration::from_secs(600);
 const QUOTA_TIMEOUT: Duration = Duration::from_secs(15);
 const DSH_REQ: &str = r#"anchor apple generic and identifier "com.deepseek.dsh" and certificate leaf[subject.OU] = "NAN929V4UM""#;
+const MINIMAX_RELEASE: &str = "0.9.2";
+const CURSOR_RELEASE: &str = "2026.12.15-99da7c2";
 const MINIMAX_TREE_SHA: &str = "3b97f498f0cfb97077bfb1bad1d1c2a87399e3c4f707dc4e2265efe0b567d88f";
 const MINIMAX_NODE_SHA: &str = "83f766c7d54f39f0f8f99bf6ae4364c1db505399c2fb270155d3d975d2789c37";
 const CURSOR_TREE_SHA: &str = "e827e8b23611ac5766db3cd7050c62e3ce9e82d7b0f5e903696ae3beaa2550d9";
@@ -249,6 +251,27 @@ fn user_home() -> Result<PathBuf> {
         .ok_or_else(|| "无法定位用户主目录".into())
 }
 
+// Report only local, pinned release information. Never forward arbitrary
+// command output, a path, or a peer's self-reported build to the client card.
+pub(super) fn pinned_release(agent: PreviewAgent, digest: &str) -> Option<&'static str> {
+    match agent {
+        PreviewAgent::Antigravity => mac_environment::antigravity::version_for_digest(digest),
+        PreviewAgent::MiniMaxCode if digest == MINIMAX_TREE_SHA => Some(MINIMAX_RELEASE),
+        PreviewAgent::CursorAgent if digest == CURSOR_TREE_SHA => Some(CURSOR_RELEASE),
+        _ => None, // DSH uses a signed app bundle. Its version is separate.
+    }
+}
+
+fn minimax_root(home: &Path) -> PathBuf {
+    home.join(".minimax-code/releases")
+        .join(MINIMAX_RELEASE)
+        .join("lib/node_modules/@minimax-ai/code")
+}
+
+fn cursor_root(home: &Path) -> PathBuf {
+    home.join(".local/share/cursor-agent/versions").join(CURSOR_RELEASE)
+}
+
 /// Verify the exact installed runtime binary/tree and return `(fingerprint, display_path)`.
 pub(crate) fn verify_runtime(agent: PreviewAgent) -> Result<(String, String)> {
     let home = user_home()?;
@@ -291,7 +314,7 @@ pub(crate) fn verify_runtime(agent: PreviewAgent) -> Result<(String, String)> {
             Ok((hex, cli.display().to_string()))
         }
         PreviewAgent::MiniMaxCode => {
-            let root = home.join(".minimax-code/releases/0.9.2/lib/node_modules/@minimax-ai/code");
+            let root = minimax_root(&home);
             let node = home.join(".local/share/fnm/node-versions/v24.24.0/installation/bin/node");
             if sha256_file_hex(&node)? != MINIMAX_NODE_SHA {
                 return Err("fnm Node v24.24.0 摘要不匹配".into());
@@ -303,7 +326,7 @@ pub(crate) fn verify_runtime(agent: PreviewAgent) -> Result<(String, String)> {
             Ok((tree, root.join("cli.js").display().to_string()))
         }
         PreviewAgent::CursorAgent => {
-            let root = home.join(".local/share/cursor-agent/versions/2026.12.15-99da7c2");
+            let root = cursor_root(&home);
             let tree = sha256_tree_hex(&root)?;
             if tree != CURSOR_TREE_SHA {
                 return Err("Grok Build 旧版命令行 2026.12.15 目录摘要不匹配".into());
@@ -434,9 +457,7 @@ pub(super) fn spawn_agent(
         }
         PreviewAgent::MiniMaxCode => {
             let node = home.join(".local/share/fnm/node-versions/v24.24.0/installation/bin/node");
-            let cli = home.join(
-                ".minimax-code/releases/0.9.2/lib/node_modules/@minimax-ai/code/cli.js",
-            );
+            let cli = minimax_root(&home).join("cli.js");
             env.push(("HOME".into(), home.display().to_string()));
             let mut a = vec![cli.display().to_string()];
             if mode != "personal" {
@@ -450,7 +471,7 @@ pub(super) fn spawn_agent(
         }
         PreviewAgent::CursorAgent => {
             env.push(("HOME".into(), home.display().to_string()));
-            let root = home.join(".local/share/cursor-agent/versions/2026.12.15-99da7c2");
+            let root = cursor_root(&home);
             (
                 root.join("node"),
                 vec![root.join("index.js").display().to_string(), "acp".into()],
@@ -947,6 +968,21 @@ pub(crate) async fn mac_personal_acp_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_labels_belong_to_the_reported_product_and_verified_install_root() {
+        let home = Path::new("/fixture");
+        for (agent, digest, label, root) in [
+            (PreviewAgent::CursorAgent, CURSOR_TREE_SHA, "2026.12.15-99da7c2", cursor_root(home)),
+            (PreviewAgent::MiniMaxCode, MINIMAX_TREE_SHA, "0.9.2", minimax_root(home)),
+        ] {
+            assert!(root.iter().any(|part| part == label));
+            for candidate in crate::native_preview::ALL_PREVIEW_AGENTS {
+                assert_eq!(pinned_release(candidate, digest), (candidate == agent).then_some(label));
+                assert_eq!(pinned_release(candidate, "mismatched"), None);
+            }
+        }
+    }
 
     #[test]
     fn personal_prompt_billing_blocks_unverified_providers_before_send() {
