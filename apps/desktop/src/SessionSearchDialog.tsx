@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { CornerDownLeft, Folder, Search, X } from 'lucide-react'
-import { createProjectSearch, createSessionSearch, type SearchProject } from './sessionSearch'
+import { createProjectSearch } from './projectSearch'
+import { createSessionSearch, type SearchProject } from './sessionSearch'
 import type { UnifiedSession } from './unifiedSession'
 import './sessionSearch.css'
 

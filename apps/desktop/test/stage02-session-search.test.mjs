@@ -1,6 +1,7 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createProjectSearch, createSessionSearch } from '../src/sessionSearch.ts'
+import { createProjectSearch } from '../src/projectSearch.ts'
+import { createSessionSearch } from '../src/sessionSearch.ts'
 import { act, closeComponentServer, loadDesktopModule, React, TestRenderer, textOf } from './componentHarness.mjs'
 
 after(closeComponentServer)

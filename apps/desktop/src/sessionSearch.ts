@@ -39,32 +39,15 @@ export function createSessionSearch(sessions: readonly SessionMetadata[], projec
     group.forEach((hit, index) => { hit.duplicateNumber = index + 1 })
   }
 
-  return findRows(rows)
-}
-
-/** Search projects directly, including empty and archived projects. The
- * host supplies the same disambiguated display names as the sidebar. */
-export function createProjectSearch(projects: readonly SearchProject[]) {
-  const counts = new Map<number, number>()
-  for (const { id } of projects) counts.set(id, (counts.get(id) ?? 0) + 1)
-  const rows = projects.filter(({ id }) => Number.isSafeInteger(id) && id > 0 && counts.get(id) === 1)
-    .map(({ id, name, archived }) => ({
-      hit: { key: 'project:' + id, projectId: id, title: name.trim() || '未命名项目', archived: archived === true },
-      name: fold(name), fields: [],
-    }))
-  return findRows(rows)
-}
-
-function findRows<T>(rows: readonly { hit: T; name: string; fields: string[] }[]) {
-  return (query: string): readonly T[] => {
+  return (query: string): readonly SearchHit[] => {
     const phrase = fold(query)
     if (!phrase) return rows.map(row => row.hit)
     const terms = [...new Set(phrase.split(' '))]
-    const exact: T[] = []
-    const prefix: T[] = []
-    const title: T[] = []
-    const combined: T[] = []
-    // Preserve the host's order within each rank. Terms must match one row, in any order.
+    const exact: SearchHit[] = []
+    const prefix: SearchHit[] = []
+    const title: SearchHit[] = []
+    const combined: SearchHit[] = []
+    // Preserve the host's order within each rank. Terms must match one session, in any order.
     for (const { hit, name, fields } of rows) {
       if (name === phrase) exact.push(hit)
       else if (name.startsWith(phrase)) prefix.push(hit)
