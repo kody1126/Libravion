@@ -711,6 +711,7 @@ export function createCodexRequest(runtimeId: string, sessionId: number, request
   return {
     settle() { settled = true },
     get settled() { return settled },
+    get acknowledged() { return binding && { threadId: binding.threadId, turnId: binding.turnId } },
     ownsStop(target: CancelTurnBinding) {
       return !!binding && !settled && !terminated && !terminal && matches(target)
     },

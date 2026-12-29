@@ -350,6 +350,8 @@ export type CodexSubmission = {
   request: string
   model: string
   prompt: string
+  threadId?: string
+  turnId?: string
 }
 
 type SavedCodexTurn = CodexTurnDetail & Pick<CodexTurnInput, 'requestId'> & {
@@ -370,7 +372,9 @@ export function verifiedCodexReceipt(
   if (rows.length !== 1) return
   const [turn] = rows
   if (!turn || turn.runtimeId !== expected.runtimeId || turn.prompt !== expected.prompt ||
-      turn.model !== expected.model || !turn.threadId?.trim() || turn.state === 'note') return
+      turn.model !== expected.model || !turn.threadId?.trim() || turn.state === 'note' ||
+      (expected.threadId && turn.threadId !== expected.threadId) ||
+      (expected.turnId && turn.turnId !== expected.turnId)) return
   if (turn.state === 'pending' || turn.state === 'unknown') return turn.state
   if (!turn.turnId?.trim() || (turn.state === 'completed' ? !turn.reply?.trim() : turn.reply !== null)) return
   return turn.state

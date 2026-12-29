@@ -130,6 +130,7 @@ import {
   verifiedCodexReceipt,
   verifiedNewCodexSession,
   verifiedNewPreviewSession,
+  type CodexSubmission,
   type UnifiedSession,
 } from './unifiedSession'
 import {
@@ -261,7 +262,7 @@ const read = (edit?: object) => invoke<Snapshot>('workspace', { edit: edit ?? nu
 
 export function Desktop() {
   const identity = useGoogleIdentity()
-  const [data, setData] = useState<Snapshot>()
+  const [stored, setData] = useState<Snapshot>()
   const access = useProviderAccess()
   const { adapter, capabilityState, noProviderMode, autoConnectNote, setAutoConnectNote } = access
   const googleIdentity = { ...identity, macHost: adapter?.macHost === true }
@@ -295,6 +296,21 @@ export function Desktop() {
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [drafts, setDrafts] = useState<Record<number, Draft>>({})
   const [codexIssues, setCodexIssues] = useState<Record<number, CodexIssue | null>>({})
+  // A request id can collide with an unrelated receipt. Keep the original
+  // ledger intact, but never project that reply into this conversation.
+  const { data, pendingIssues } = useMemo(() => {
+    const current = { data: stored, pendingIssues: codexIssues }
+    if (!stored || stored.session === null) return current
+    const problem = codexIssues[stored.session]
+    if (problem?.kind !== 'send') return current
+    const receipt = verifiedCodexReceipt(stored, problem.submission)
+    if (receipt === 'completed' || receipt === 'failed' || receipt === 'interrupted') {
+      return { data: stored, pendingIssues: { ...codexIssues, [stored.session]: null } }
+    }
+    if (receipt) return current
+    const turns = stored.turns.filter(turn => turn.requestId !== problem.request)
+    return { data: { ...stored, turns }, pendingIssues: codexIssues }
+  }, [stored, codexIssues])
   const [delta, setDelta] = useState('')
   const appearance = useAppearance()
   const { light } = appearance
@@ -1363,7 +1379,7 @@ export function Desktop() {
     previewStream: preview.stream,
     previewTimings: preview.timings,
     activityOrigin: codexActivityOrigin,
-    codexIssues,
+    codexIssues: pendingIssues,
   })
   const offline = noProviderMode || agentAuth?.noProviderMode || preview.snapshot?.noProviderMode
   const modeHint = offline ? '离线模式下可查看记录和编辑草稿。'
@@ -1715,7 +1731,7 @@ export function Desktop() {
     let unconfirmed = false
     let refusal: string | null = null
     let committed = false
-    const submission = { project: target.projectId, session: id, request: requestId,
+    const submission: CodexSubmission = { project: target.projectId, session: id, request: requestId,
       model: modelOverride, runtimeId: runtime.current, prompt }
     let observed = false
     let failed = false
@@ -1743,6 +1759,7 @@ export function Desktop() {
         throw refusal ?? error
       } finally {
         owner.settle()
+        if (owner.acknowledged) Object.assign(submission, owner.acknowledged)
         cancelSentRef.current = null
         setSentCancelKey(null)
         setStreamingSessionId(null)
@@ -1756,6 +1773,11 @@ export function Desktop() {
           committed = receipt === 'completed'
           failed = receipt === 'failed' || receipt === 'interrupted'
           unconfirmed = receipt === 'pending' || receipt === 'unknown'
+          if (unconfirmed) {
+            const row = next.turns.find(turn => turn.requestId === requestId)
+            if (row?.threadId) submission.threadId = row.threadId
+            if (row?.turnId) submission.turnId = row.turnId
+          }
           if (projectNavigationVersion.current === revision && barrier === backgroundNavigation.current) setData(next)
         }
       }
@@ -2171,11 +2193,8 @@ export function Desktop() {
         const barrier = backgroundNavigation.current
         await barrier
         const next = await read()
-        if (next.session === session.id && next.turns.some(turn =>
-          turn.requestId === requestId && turn.state === 'completed' && turn.prompt === unresolvedTurn.prompt)) {
-          setDrafts(prev => prev[session.id]?.request === requestId
-            ? { ...prev, [session.id]: { text: '' } } : prev)
-        }
+        // Only the submission-bound effect may clear a draft. A request id
+        // and identical prompt alone cannot identify its owner.
         if (projectNavigationVersion.current === revision && barrier === backgroundNavigation.current) setData(next)
       }
     })
