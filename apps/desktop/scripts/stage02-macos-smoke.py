@@ -120,6 +120,9 @@ def check_store(root, round_number):
             if revisions != (4, 3, 2, 1, 0, 1):
                 raise RuntimeError("Unexpected context history after native UI run")
         if round_number >= 4:
+            projects = conn.execute("SELECT project, archived, revision FROM project_sidebar_v1").fetchall()
+            if projects != [(1, 1, 1) if round_number == 4 else (1, 0, 2)]:
+                raise RuntimeError("Project archive or restore did not persist across launches")
             verdicts = conn.execute("""
                 SELECT r.project, r.revision, r.verdict, r.binding = f.bound_at_ms
                 FROM project_git_review_v1 r LEFT JOIN project_folders f ON f.project_id=r.project""").fetchall()

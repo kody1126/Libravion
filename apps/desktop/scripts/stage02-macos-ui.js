@@ -265,6 +265,19 @@
       await until('reopened', answer)
       await checkManualWorkflow()
       await checkLocalReview()
+      const group = () => one('.project-archive-group')
+      const filed = () => group()?.querySelector('.alpha2-project-row[title=Cedar]') &&
+        group()?.querySelector('.alpha2-session-row[title="兰花手记"]') && button('恢复项目')
+      if (stage02Round === 4) {
+        await click('fileProject', () => button('归档项目'))
+        await click('fileConfirm', () => button('确认归档项目'))
+        await until('filed', filed)
+      } else {
+        await until('fileReopen', filed)
+        await click('unfile', () => button('恢复项目'))
+        await until('unfiled', () => !group() && button('归档项目'))
+      }
+      expect('sameReview', one('.pg-diff')?.textContent.includes('此版已通过') && checkWidth())
       await click('resume', () => one('.alpha2-session-row[title="兰花手记"]'))
       await until('session', answer)
     }
