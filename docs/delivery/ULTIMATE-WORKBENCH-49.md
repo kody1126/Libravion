@@ -87,3 +87,48 @@ git diff --check ab6aa0d5..HEAD
 3. 发布须单独批准。先在隔离数据根演练带非空历史的升级和回退。再由 Human 备份原应用及完整数据，确认无未决任务后，按「设置 → 软件更新 → 检查更新」核对目标。检查重启、版本、pending、lastGoodVersion、项目、会话、未决任务及配置。失败时保留现场，按受信的原版本及配套备份恢复，不手改状态或用旧程序打开新库。Gatekeeper 保持开启，遇拦截即停。
 4. Human 自行登录和验收。若另行许可，先仅做一次 Antigravity 连接、查看状态、断开和检查更新互锁。此项无提示词、无 AI Credits、无付费 API 预算。异常时记录脱敏阶段并停止，不重试。确认可用后再分别批准多轮、取消和同项目双 Agent 工作流，预先限定订阅、模型、轮次与可共享文本。
 5. 真实工程、Human 终端、第三方 Skill 或 MCP 分别限定临时仓库、目录、命令或工具、可见数据、费用上限和回滚点。无授权时外部调用和新增付费预算均为零。保留 `AUTH-B3 REJECTED`、`AUTH-B4-T1A HOLD`、`REVIEWED_HUMAN_PTY=false`。不得自动派发、跨分支合并、上传私人数据或发布。
+
+## UI/UX 增量 · 视觉验收门禁修复与新用户入口覆盖（2026-12-29）
+
+**基线**：Kody 工程基线 `kody1126:collab/ultimate-workbench-49` `4ec248588bbcb8d4d446b32c563939fdf4b1e8eb`（Draft PR #65 当前头，Build 471，tree `7991ec7d169a5c047a530ca88eaddae05710dc7e`）。本轮全部改动基于该 SHA，未改动、未强推 Kody 分支。
+
+**设计分支**：`minimax/personal-workbench-ux-49`。交付走独立 Draft PR；#65 仍是主交付 PR。
+
+**边界**：471 交付仍暂停。本轮未签名、未安装、未发布、未合并，未接触真实 Provider 与付费路径。
+
+### 继承的在途工作（不是本轮新写）
+
+上一个会话停在 dev harness 的修改上：`harness/stub.js` 把 provider transport 改为默认，并新增 `?agents=blocked`、`?host=mac` 两个夹具状态；`harness/visual-matrix.mjs` 新增 `--state`。本轮先验证必要性，再补完：
+
+- 在 HEAD 上 `ws03b-visual-audit` 直接失败：`App did not hydrate #home-agent`。应用只说 provider transport，夹具仍只答旧命令名，五个 Agent 全读作 `blocked_by_gate`，首页 composer 不可达，整片视觉证据失效。
+- 修正后 `ws03b` 恢复通过，首页、选择器、设置三张截图恢复可用。
+
+### 本轮修掉的三处「假绿」门禁
+
+**一、`topbar.noHorizontalOverflow` 量错了对象。** 窄窗矩阵 87 个状态里 45 个红，全部是侧栏展开的状态。横向测量用的是祖先裁剪区，纵向孪生用的是元素自身盒；顶栏不裁剪子节点，壳从窗口左缘开始，于是「栏与壳的距离」被读成「栏内溢出」，侧栏越宽报得越大（260px）。DOM 复核：顶栏自身 `scrollWidth == clientWidth`，左右两组都在栏内，没有任何子节点越界，产品布局没有问题。横向改为与纵向一致、用元素自身盒后，45 红 → 87/87 绿。产品 CSS 未动：`src/alpha2-narrow-window.css` 已以更高优先级解决同一问题（标题先截断、Agent 芯片只让模型名让位），本轮不重复实现。
+
+**二、浅色主题从未被真正测量过。** `agentPickerContrastLight` 与 `agentPickerContrastDark` 的数值完全相同（9.32 / 9.32）。审计的 `setTheme` 点的是旧明暗按钮，而顶栏现在承载外观下拉（`select[aria-label="外观主题"]`），按钮不存在，切换静默失败，浅色一栏实际仍是深色。`setTheme` 改为驱动外观下拉，并在每次切换后断言 `document.documentElement.dataset.theme`；视觉矩阵同样断言截图主题与请求主题一致。审计现在产出真实的浅色截图，深浅两套对比度各自独立测量。
+
+**三、新用户入口状态没有门禁。** 新增 `?agents=blocked` 夹具进入 ws03b 审计：入口态显示引导、不显示 composer、三张卡片文案固定、主操作可达、无内部术语泄漏。证据为截图 06/07，断言 `composerPresent=false`、`primaryText=连接 Agent`、卡片为「创建项目 / 查找会话 / 额度中心」。
+
+### 前端回归
+
+- `npm test` 719 项全过。此前 717 项里有 1 项红：`harness-provider-transport` 仍按旧契约断言「provider transport 是可选的」。该测试已按新契约重写——默认即 provider transport，`?transport=legacy` 保留旧命令路径，入口状态无可用 Agent，mac 主机报告 `/usr/local/bin/codex`。
+- `npm run typecheck` 通过。
+- `scroll-container-audit` 14 个状态，0 不可达、0 卸载。
+
+### 本轮实际读过的界面（Chromium 引擎）
+
+入口引导（深/浅）、首页（1695 / 1440 / 800）、Agent 选择器五入口、设置页、14 轮长对话、窄窗矩阵 87 状态。发送按钮位于输入区右下；五个入口无独立 Cursor 项；入口态无 composer。
+
+### 仍未验证与阻塞
+
+- 原生 WKWebView 与已安装应用本轮未复验：471 交付暂停，签名、安装与发布均未授权。
+- 真实 Provider 发送、Antigravity 连接与计费未授权，仍为 BLOCKED。
+- 浅色主题此前从未被本审计真正测量，本轮首次；首页、设置与会话面的浅色覆盖仍依赖视觉矩阵。
+
+### 下一步
+
+- 把 `--state firstrun|mac` 纳入常规视觉矩阵运行，并把窄窗矩阵与 ws03b 的主题断言收进同一条命令。
+- 补测会话面与设置面的浅色对比度。
+- 待 Kody 恢复 471 交付后，在原生 WKWebView 与已安装应用复验同一批状态。

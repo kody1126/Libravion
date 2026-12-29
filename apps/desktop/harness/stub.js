@@ -19,10 +19,18 @@ function deliver(channel, payload) {
 // The app talks to the host through 'provider_request' / 'provider_stream'
 // (see src/providers/driver.ts). This stub still implements the older
 // command names, so the provider transport is mapped onto them here.
-// It is opt-in through the page query string (?transport=provider): the
-// default harness keeps the old behaviour, so the delivered visual evidence
-// stays reproducible.
-const PROVIDER_TRANSPORT = new URLSearchParams(window.location.search).get('transport') === 'provider'
+// The app no longer calls the legacy names at all, so the mapping is the
+// default. Without it the harness answers nothing, every Agent reads as
+// blocked, and the home surface falls back to the connect guide instead of
+// the real composer.
+// ?transport=legacy keeps the old path reachable for a comparison.
+const PROVIDER_TRANSPORT = new URLSearchParams(window.location.search).get('transport') !== 'legacy'
+
+// Dev-only: the state in which no Agent is usable (?agents=blocked).
+//
+// The home surface then shows the connect guide instead of the composer.
+// The copy stays in user language and names no internal state.
+const AGENTS_BLOCKED = new URLSearchParams(window.location.search).get('agents') === 'blocked'
 
 // Dev-only amplification for the engine-cost probe (?perf=N). It gives the
 // shell a long session list, so the cost of the one-second clock can be
@@ -502,7 +510,35 @@ const capabilities = {
   strictMediumVerified: false,
 }
 
-const adapter = { executable: 'C:\\Program Files\\Codex\\codex.exe', warning: null, blocked: false }
+// Dev-only: the host the harness claims to be. The product is macOS first, and
+// the macOS admission gate has its own user copy, so the harness can be
+// pointed at the macOS host (?host=mac).
+const MAC_HOST = new URLSearchParams(window.location.search).get('host') === 'mac'
+const CODEX_EXECUTABLE = MAC_HOST || /Macintosh|Mac OS X/.test(navigator.userAgent)
+  ? '/usr/local/bin/codex'
+  : 'C:\\Program Files\\Codex\\codex.exe'
+const adapter = {
+  executable: CODEX_EXECUTABLE,
+  warning: null,
+  blocked: false,
+  ...(MAC_HOST ? { macHost: true } : {}),
+}
+
+// Dev-only: the state in which the environment admits no Agent at all
+// (?agents=blocked). Codex loses its chat admission and the preview agents
+// report no runtime, so the home surface shows the connect guide. That is
+// the first answer of a fresh install, and it has to be auditable too.
+if (AGENTS_BLOCKED) {
+  capabilities.profiles = capabilities.profiles.map(entry =>
+    entry.profile === 'chatOnly' ? { ...entry, available: false } : entry)
+  preview.agents.dsh.connected = false
+  preview.agents.dsh.blocked = true
+  preview.agents.dsh.safeToStart = false
+  preview.agents.dsh.sendBlockedReason = '尚未在本机确认 DeepSeek Harness 的运行时。'
+  preview.agents.antigravity.connected = false
+  preview.agents.antigravity.blocked = true
+  preview.agents.antigravity.safeToStart = false
+}
 
 function applyEdit(edit) {
   if (!edit) return
