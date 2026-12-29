@@ -53,6 +53,7 @@ export type PreviewSession = {
   archived?: boolean
   lifecycleRevision?: number
   lifecycleBlocked?: boolean
+  localTitleSupported?: boolean
   configRecheckNeeded?: boolean
   id: string
   agent: PreviewAgent

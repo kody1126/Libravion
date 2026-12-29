@@ -117,6 +117,13 @@ globalThis.__TAURI_INTERNALS__ = {
     if (cmd === 'native_preview_request') {
       const op = args.request
       hostOps.push(op)
+      if (op.op === 'renameLocalSession') {
+        const item = preview.sessions.find(row => row.agent === op.agent && row.id === op.edit.id)
+        if (item.lifecycleRevision !== op.edit.expectedRevision || item.title !== op.edit.expectedTitle ||
+            item.projectId !== op.edit.expectedProjectId || item.history.length !== op.edit.expectedTurns) throw Error('stale')
+        item.title = op.edit.name
+        item.lifecycleRevision++
+      }
       if (op.op === 'sessionLifecycle') {
         const item = preview.sessions.find(row => row.agent === op.agent && row.id === op.id)
         item.lifecycleRevision++
@@ -136,7 +143,7 @@ afterEach(async () => {
   renderer = null
 })
 
-async function mount(reset = true) {
+async function mount(reset = true, localTitleSupported = false) {
   if (reset) {
     directory = fixture()
     project = selected = hold = null
@@ -144,7 +151,7 @@ async function mount(reset = true) {
     hostOps = []
     preview = { schema: 1, mode: 'persistent-preview', noProviderMode: true, autoStartDone: true, agents: {
       dsh: { connected: false, label: 'DeepSeek Harness', install: { available: false }, quota: { status: 'unknown', buckets: [] } }
-    }, sessions: [{ id: '1', title: '原生历史', agent: 'dsh', nativeSessionId: 'native', history: [], projectId: null,
+    }, sessions: [{ localTitleSupported, id: '1', title: '原生历史', agent: 'dsh', nativeSessionId: 'native', history: [], projectId: null,
       locked: false, open: false, archived: false, lifecycleRevision: 0, lifecycleBlocked: false }] }
   }
   await act(async () => {
@@ -287,6 +294,42 @@ test('actual search opens the correct collapsed project, archive hides it, resto
   await act(async () => renderer.unmount())
   await mount(false)
   assert.match(textOf(root), /回复-2/)
+})
+
+test('local rename targets exact preview owner without affecting a Codex draft of the same ID', async () => {
+  await mount(true, true)
+  await click('个人草稿')
+  await act(async () => input().onChange({ target: { value: '不发送' } }))
+  const afterStartup = hostOps.length
+  await press('管理会话 原生历史 · DeepSeek Harness')
+  await click('重命名')
+  const dialog = () => root.findByType('dialog')
+  assert.match(textOf(dialog()), /仅修改本机显示名称/)
+  await act(async () => dialog().findByType('input').props.onChange({ target: { value: '  资料核对  ' } }))
+  const save = buttonByText(dialog(), '保存名称').props.onClick
+  await act(async () => { save(); save() })
+  assert.deepEqual(hostOps.slice(afterStartup), [{
+    op: 'renameLocalSession', agent: 'dsh', edit: { id: '1', name: '资料核对', expectedTitle: '原生历史',
+      expectedProjectId: null, expectedRevision: 0, expectedTurns: 0 },
+  }])
+  assert.ok(byLabel('管理会话 资料核对 · DeepSeek Harness'))
+  assert.equal(directory[0].name, '个人草稿')
+  assert.equal(selected, 1)
+  assert.equal(input().value, '不发送')
+  assert.deepEqual(edits.map(e => e.kind), ['select'])
+  await act(async () => renderer.unmount())
+  await mount(false)
+  assert.ok(byLabel('管理会话 资料核对 · DeepSeek Harness'))
+  assert.equal(preview.sessions[0].nativeSessionId, 'native')
+})
+
+test('a stale or misrouted preview title can never request an implicit rename', () => {
+  const entry = { ...session, key: 'cursor-agent:1', agentId: 'grok-build', localTitleSupported: true }
+  assert.equal(prepareChange(entry, entry, { rename: '新名称' }, 2).action, 'rename')
+  for (const patch of [{ localTitleSupported: false }, { key: 'dsh:1' }, { title: 'changed' },
+    { lifecycle: { ...entry.lifecycle, turns: 3 } }]) {
+    assert.equal(prepareChange({ ...entry, ...patch }, entry, { rename: '新名称' }, 2), null)
+  }
 })
 
 test('Preview navigation and local moves keep the exact owner even when Codex shares a source id', async () => {

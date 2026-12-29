@@ -110,6 +110,7 @@ enum Operation {
     RecheckConfig {
         id: String,
     },
+    RenameLocalSession { edit: native_preview::LocalRename },
     SessionLifecycle {
         id: String,
         action: native_preview::LifecycleAction,
@@ -243,7 +244,8 @@ impl Request {
                     let handshake = cfg!(target_os = "macos") && matches!(op, Op::Connect {});
                     if !handshake && !matches!(
                         op,
-                        Op::SessionLifecycle { .. } | Op::Disconnect { .. } | Op::Cancel { .. }
+                        Op::SessionLifecycle { .. } | Op::RenameLocalSession { .. }
+                        | Op::Disconnect { .. } | Op::Cancel { .. }
                     ) {
                         return Err(UNSUPPORTED.into());
                     }
@@ -267,6 +269,7 @@ impl Request {
                     },
                     Op::RecheckConfig { id } => Acp::RecheckConfig { agent, id },
                     Op::Quota {} => Acp::Quota { agent },
+                    Op::RenameLocalSession { edit } => Acp::RenameLocalSession { agent, edit },
                     Op::SessionLifecycle {
                         id,
                         action,

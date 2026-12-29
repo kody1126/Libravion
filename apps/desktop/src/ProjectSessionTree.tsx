@@ -1,6 +1,7 @@
 import { memo, useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react'
 import { ChevronDown, ChevronRight, Ellipsis, Folder, MessageSquare, Plus } from 'lucide-react'
 import { AGENT_BADGE_CODES, AGENT_DISPLAY_NAMES } from './agentCapability'
+import { canRenameSession } from './sessionLifecycle'
 import { sessionBranches } from './projectSessionTreeModel'
 import { SESSION_STATUS_LABELS, type UnifiedSession } from './unifiedSession'
 import type { SearchProject } from './sessionSearch'
@@ -50,7 +51,7 @@ const SessionLeaf = memo(function SessionLeaf({
         <span className="sr-only">（{SESSION_STATUS_LABELS[session.status]}）</span>
       </button>
       <button tabIndex={0} className="icon" type="button" aria-label={'管理会话 ' + label + ' · ' + AGENT_DISPLAY_NAMES[session.agentId]}
-        title={session.agentId === 'codex' ? '重命名、移动或归档' : '移动或归档'} disabled={!available} onClick={() => onManage(session)}><Ellipsis /></button>
+        title={canRenameSession(session) ? '重命名、移动或归档' : '移动或归档'} disabled={!available} onClick={() => onManage(session)}><Ellipsis /></button>
     </div>
   )
 })

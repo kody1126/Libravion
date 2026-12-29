@@ -63,7 +63,7 @@ export const provider = {
     const { agent, op, ...params } = operation
     const id = Object.hasOwn(productByHost, agent) ? productByHost[agent] : null
     if (!id) return Promise.reject(new Error('未识别的 Agent。'))
-    if (id === 'grok-build' && !['connect', 'disconnect', 'cancel', 'sessionLifecycle'].includes(op)) {
+    if (id === 'grok-build' && !['connect', 'disconnect', 'cancel', 'sessionLifecycle', 'renameLocalSession'].includes(op)) {
       return Promise.reject(new Error('Grok Build 暂不支持该操作。'))
     }
     if (operation.op === 'send') {

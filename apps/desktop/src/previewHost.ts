@@ -39,6 +39,10 @@ export type PreviewOperation =
   | { op: 'new'; agent: PreviewAgent }
   | { op: 'newInProject'; agent: PreviewAgent; projectId: number }
   | { op: 'list'; agent: PreviewAgent }
+  | { op: 'renameLocalSession'; agent: PreviewAgent; edit: {
+      id: string; name: string; expectedTitle: string
+      expectedProjectId: number | null; expectedTurns: number; expectedRevision: number
+    } }
   | ({ op: 'sessionLifecycle'; agent: PreviewAgent; id: string } & import('./sessionLifecycle').LifecycleChange)
   | { op: 'resume'; agent: PreviewAgent; id: string }
   | { op: 'reconcile'; agent: PreviewAgent; id: string; request: string }

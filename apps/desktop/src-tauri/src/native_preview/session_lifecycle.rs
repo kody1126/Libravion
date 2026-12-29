@@ -25,6 +25,24 @@ pub enum Action {
     Move,
     Archive,
     Restore,
+    // Local-only. The generic lifecycle wire format cannot carry a title.
+    #[serde(skip)]
+    Rename {
+        expected_title: String,
+        name: String,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocalRename {
+    id: String,
+    name: String,
+    expected_title: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    expected_project_id: Option<i64>,
+    expected_turns: usize,
+    expected_revision: u64,
 }
 
 pub(super) fn validate_format(book: &Book) -> Result<(), String> {
@@ -131,19 +149,48 @@ fn backup_v1(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 impl Host {
-    pub(super) fn change_session(&self, request: Request, core: Option<&crate::Core>) -> Result<Value, String> {
-        let Request::SessionLifecycle {
-            agent,
-            id,
-            action,
-            expected_project_id,
-            project_id,
-            expected_turns,
-            expected_revision,
-        } = request
-        else {
-            unreachable!()
-        };
+    pub(super) fn change_session(
+        &self,
+        request: Request,
+        core: Option<&crate::Core>,
+    ) -> Result<Value, String> {
+        let (agent, id, action, expected_project_id, project_id, expected_turns, expected_revision) =
+            match request {
+                Request::SessionLifecycle {
+                    agent,
+                    id,
+                    action,
+                    expected_project_id,
+                    project_id,
+                    expected_turns,
+                    expected_revision,
+                } => (
+                    agent,
+                    id,
+                    action,
+                    expected_project_id,
+                    project_id,
+                    expected_turns,
+                    expected_revision,
+                ),
+                Request::RenameLocalSession { agent, edit } => {
+                    let project = edit.expected_project_id;
+                    let action = Action::Rename {
+                        expected_title: edit.expected_title,
+                        name: edit.name,
+                    };
+                    (
+                        agent,
+                        edit.id,
+                        action,
+                        project,
+                        project,
+                        edit.expected_turns,
+                        edit.expected_revision,
+                    )
+                }
+                _ => unreachable!(),
+            };
         // Never queue a change behind an active prompt. Recheck under the same
         // book lock used by send/resume so the observed ownership cannot race.
         let mut inner = self.inner.try_lock().map_err(|_| LOCKED)?;
@@ -185,7 +232,22 @@ impl Host {
         {
             return Err(LOCKED.into());
         }
+        let mut new_title = None;
         let archived = match action {
+            Action::Rename {
+                expected_title,
+                name,
+            } if !old.archived && expected_title == row.title => {
+                let name = name.trim();
+                if name == row.title
+                    || name.chars().any(char::is_control)
+                    || crate::project_context::safe_text(name, 240).is_err()
+                {
+                    return Err("请使用不含敏感信息或控制字符的新名称。".into());
+                }
+                new_title = Some(name.to_owned());
+                false
+            }
             Action::Move if !old.archived && project_id != row.project_id => false,
             Action::Archive if !old.archived && project_id == row.project_id => true,
             Action::Restore if old.archived && project_id == row.project_id => false,
@@ -213,6 +275,9 @@ impl Host {
             }
         }
         drop(bytes);
+        if let Some(title) = new_title {
+            next.sessions[index].title = title;
+        }
         next.sessions[index].project_id = project_id;
         next.sessions[index].lifecycle = Some(Lifecycle {
             archived,

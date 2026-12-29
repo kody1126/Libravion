@@ -1577,10 +1577,15 @@ export function Desktop() {
     changingSession.current = true
     try {
       if (host) {
-        if (change.action === 'rename') return false
-        const next = await preview.run({ op: 'sessionLifecycle', ...host, ...change })
+        const next = await preview.run(change.action === 'rename'
+          ? { op: 'renameLocalSession', agent: host.agent, edit: {
+            id: host.id, name: change.name, expectedTitle: target.title,
+            expectedProjectId: change.expectedProjectId, expectedTurns: change.expectedTurns,
+            expectedRevision: change.expectedRevision,
+          } }
+          : { op: 'sessionLifecycle', ...host, ...change })
         const receipt = next?.sessions.find(row => row.agent === host.agent && row.id === host.id)
-        if (!confirmsChange(receipt, change)) return false
+        if (!receipt || !confirmsChange({ ...receipt, name: receipt.title }, change)) return false
       } else {
         const id = Number(target.sourceId)
         const next = await queueSelection(() => {

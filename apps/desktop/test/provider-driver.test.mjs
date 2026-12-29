@@ -57,11 +57,14 @@ test('one reviewed workflow binding travels beside its turn and never inside pro
 test('a legacy session stays on the canonical Grok driver and cannot issue a turn or borrow stream frames', async () => {
   const n = calls.length
   const seen = []
+  const edit = { id: 'old', name: 'local', expectedTitle: 'original', expectedProjectId: 7, expectedRevision: 1, expectedTurns: 3 }
   await provider.acp({ op: 'connect', agent: 'cursor-agent' }, event => seen.push(event))
+  await provider.acp({ op: 'renameLocalSession', agent: 'cursor-agent', edit }, assert.fail)
   await provider.acp({ op: 'sessionLifecycle', agent: 'cursor-agent', id: 'old', action: 'archive',
     expectedProjectId: 7, projectId: 7, expectedRevision: 2, expectedTurns: 3 }, () => {})
   assert.deepEqual(calls.slice(n).map(c => c.request), [
     { provider: 'grok-build', action: { op: 'connect' } },
+    { provider: 'grok-build', action: { op: 'renameLocalSession', edit } },
     { provider: 'grok-build', action: { op: 'sessionLifecycle', id: 'old', action: 'archive',
       expectedProjectId: 7, projectId: 7, expectedRevision: 2, expectedTurns: 3 } },
   ])
@@ -75,5 +78,5 @@ test('a legacy session stays on the canonical Grok driver and cannot issue a tur
   for (const agent of ['cursor', 'grok-build', 'constructor', '__proto__']) {
     await assert.rejects(provider.acp({ op:'connect', agent }, assert.fail), /未识别/)
   }
-  assert.equal(calls.length, n + 2)
+  assert.equal(calls.length, n + 3)
 })

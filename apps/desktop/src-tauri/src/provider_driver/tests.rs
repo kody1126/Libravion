@@ -199,6 +199,13 @@ fn grok_uses_the_legacy_ledger_without_aliasing_credentials_or_dispatch() {
             native_preview::Request::SessionLifecycle {
                 agent: native_preview::PreviewAgent::CursorAgent, expected_project_id: Some(7), ..
             }))), name == "grok-build");
+        let rename = route(json!({"provider":name,"action":{"op":"renameLocalSession","edit":{
+            "id":"local","name":"new","expectedTitle":"old",
+            "expectedProjectId":7,"expectedTurns":1,"expectedRevision":0}}}));
+        assert_eq!(matches!(rename, Some(Route::Acp(Some(Provider::GrokBuild),
+            native_preview::Request::RenameLocalSession {
+                agent: native_preview::PreviewAgent::CursorAgent, ..
+            }))), name == "grok-build");
         let stop = route(json!({"provider":name,"action":{"op":"disconnect"}}));
         if name == "grok-build" {
             assert!(matches!(stop, Some(Route::Acp(Some(Provider::GrokBuild),

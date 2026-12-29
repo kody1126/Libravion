@@ -29,7 +29,7 @@ mod mac_antigravity;
 mod mac_observed_acp;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac_personal_acp;
-pub(crate) use session_lifecycle::Action as LifecycleAction;
+pub(crate) use session_lifecycle::{Action as LifecycleAction, LocalRename};
 mod session_lifecycle;
 use session_lifecycle::Lifecycle;
 
@@ -115,6 +115,7 @@ pub enum Request {
     Disconnect { agent: PreviewAgent },
     New { agent: PreviewAgent },
     NewInProject { agent: PreviewAgent, #[serde(rename = "projectId")] project_id: i64 },
+    RenameLocalSession { agent: PreviewAgent, edit: LocalRename },
     SessionLifecycle {
         agent: PreviewAgent,
         id: String,
@@ -2229,7 +2230,9 @@ impl Host {
                 self.detect_lost_connections(&mut inner);
                 Ok(self.snapshot(&inner))
             }
-            lifecycle @ Request::SessionLifecycle { .. } => self.change_session(lifecycle, core),
+            lifecycle @ (Request::SessionLifecycle { .. } | Request::RenameLocalSession { .. }) => {
+                self.change_session(lifecycle, core)
+            }
             other => {
                 let mut inner = self.inner.lock().map_err(|_| "Native Preview 状态已锁定".to_string())?;
                 if inner.closed {
@@ -2279,7 +2282,8 @@ impl Host {
                     Request::Send { agent, id, request, text, selection } => self.send(&mut inner, agent, &id, &request, &text, &selection, &mut emit, admission)?,
                     Request::Reconcile { agent, id, request } => self.reconcile(&mut inner, agent, &id, &request)?,
                     Request::Quota { agent } => self.read_quota(&mut inner, agent)?,
-                    Request::SessionLifecycle { .. } | Request::Cancel { .. } | Request::Connect { .. }
+                    Request::RenameLocalSession { .. } | Request::SessionLifecycle { .. }
+                    | Request::Cancel { .. } | Request::Connect { .. }
                     | Request::AutoStart {} | Request::Status {} => unreachable!(),
                 }
                 Ok(self.snapshot(&inner))
@@ -4394,6 +4398,7 @@ impl Host {
             "projectId": session.project_id,
             "archived": session.lifecycle().archived,
             "lifecycleRevision": session.lifecycle().revision,
+            "localTitleSupported": PreviewAgent::from_key(&session.agent).is_some(),
             "lifecycleBlocked": session.lifecycle_blocked(inner),
             "configRecheckNeeded": session.selection_drift.is_some(),
             "nativeSessionId": session.native_session_id,

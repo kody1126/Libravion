@@ -55,6 +55,7 @@ export type UnifiedSession = {
   /** Present only when the owning backend reports a cancellable turn identity. */
   stopToken?: string
   activity?: SessionActivity
+  localTitleSupported?: boolean
   lifecycle?: { archived: boolean; blocked: boolean; revision: number; turns: number }
 }
 
@@ -216,6 +217,7 @@ export function previewSessionsToUnified(
       agentId: productByHost[session.agent],
       sourceId: session.id,
       title: session.title,
+      ...(session.localTitleSupported === true ? { localTitleSupported: true } : {}),
       ...lifecycleField(session, session.history.length),
       ...activityField(previewActivity(session, matching, timings)),
       status: previewSessionStatus(session, active),
