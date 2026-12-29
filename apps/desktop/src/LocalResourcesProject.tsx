@@ -9,6 +9,7 @@ import {
 export type Project = { id: number; name: string }
 type Mutation =
   | { op: 'select' | 'remove'; item: ProjectResource }
+  | { op: 'importMcp'; id: string; revision: string; serverIds: string[] }
   | { op: 'update'; item: ProjectResource; expectedRevision: string }
 
 function matches(a: ProjectResource, b: ProjectResource) {
@@ -38,7 +39,13 @@ export function useProjectChoices(project: Project | null) {
         request: { projectId, ...(change ?? { op: 'list' }) },
       })
       result = parseProjectResources(raw, projectId)
-      if (result && change) {
+      if (result && items && change?.op === 'importMcp') {
+        const expected = items.concat(change.serverIds.map(serverId =>
+          ({ id: change.id, revision: change.revision, serverId })))
+        const rows = result
+        if (expected.length !== rows.length || expected.some(item =>
+          !rows.some(row => matches(row, item) && row.revision === item.revision))) result = null
+      } else if (result && change && change.op !== 'importMcp') {
         const same = result.find(row => matches(row, change.item))
         if (change.op === 'remove' ? same !== undefined : same?.revision !== change.item.revision) result = null
       }
@@ -64,6 +71,65 @@ export function useProjectChoices(project: Project | null) {
 }
 
 type Choices = ReturnType<typeof useProjectChoices>
+
+// The only portable part is a revision-bound reference. An import never
+// writes a provider file or opens a transport. A new project, scan or
+// bookmark change discards the review, including detached event handlers.
+export function McpImport({ choices, file, preview }: {
+  choices: Choices; file: LocalResource; preview: Extract<ResourcePreview, { kind: 'mcp' }>
+}) {
+  const [picked, setPicked] = useState<string[]>([])
+  const [reviewing, setReviewing] = useState(false)
+  const { project, items, busy } = choices
+  let current = false
+  useLayoutEffect(() => {
+    current = true
+    return () => { current = false }
+  })
+  useLayoutEffect(() => {
+    setPicked([])
+    setReviewing(false)
+  }, [items, project?.id, file.id, file.revision])
+  if (!project || !items || preview.partial || preview.id !== file.id || preview.revision !== file.revision) return null
+  const eligible = preview.servers.filter(server => !server.disabled && server.transport !== 'unknown' &&
+    !items.some(mark => mark.id === file.id && mark.serverId === server.id))
+  if (eligible.length < 2) return null
+  const selected = eligible.filter(row => picked.includes(row.id))
+  const complete = selected.length > 0 && selected.length === picked.length
+  const target = project.name
+  return <div className="local-public-preview" role="group" aria-label="迁移 MCP 引用">
+    <strong>{sources[file.source]} · 批量选入 {target}</strong>
+    <p>只保存所选服务器的版本引用，不复制密钥或厂商配置，不授权连接或调用工具。</p>
+    {reviewing ? <>
+      <p>确认迁移到 {target} · {selected.map(row => row.name).join('、')}</p>
+      <div className="local-resource-actions">
+        <button tabIndex={0} type="button" className="control-chip" disabled={busy} onClick={() => {
+          if (current && !busy) setReviewing(false)
+        }}>返回选择</button>
+        <button tabIndex={0} type="button" className="control-chip" disabled={busy || !complete}
+          aria-label={'确认迁移 MCP 引用到 ' + target} onClick={() => {
+            if (!current || !complete || busy) return
+            void choices.refresh({ op: 'importMcp', id: file.id, revision: file.revision,
+              serverIds: selected.map(row => row.id) })
+          }}>确认保存 {selected.length} 项</button>
+      </div>
+    </> : <>
+      {eligible.map(row => <label key={row.id}>
+        <input type="checkbox" disabled={busy} checked={picked.includes(row.id)} aria-label={'迁移引用 ' + row.name}
+          onChange={event => {
+            if (!current || busy) return
+            const checked = event.currentTarget.checked
+            setPicked(previous => checked ? [...new Set([...previous, row.id])] : previous.filter(id => id !== row.id))
+          }} />
+        {row.name}
+      </label>)}
+      <button tabIndex={0} type="button" className="control-chip" disabled={busy || !complete}
+        aria-label="预览迁移引用" onClick={() => { if (current && complete && !busy) setReviewing(true) }}>
+        预览迁移引用（{selected.length}）
+      </button>
+    </>}
+  </div>
+}
 
 export function ProjectChoice({ choices, item, label, removeOnly = false }: {
   choices: Choices; item: ProjectResource; label: string; removeOnly?: boolean

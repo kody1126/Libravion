@@ -33,6 +33,34 @@ pub(crate) enum Preview {
 }
 
 impl Preview {
+    // Import only explicitly selected declarations from one complete,
+    // re-read configuration. No caller-provided names or execution settings.
+    pub(super) fn mcp_references(&self, server_ids: Vec<String>) -> Result<Vec<Binding>, &'static str> {
+        let Self::Mcp { id, revision, servers, partial: false } = self else {
+            return Err("unavailable");
+        };
+        if server_ids.is_empty() || server_ids.len() > servers.len() {
+            return Err("unavailable");
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut refs = Vec::with_capacity(server_ids.len());
+        for key in server_ids {
+            if !super::digest(&key) || !seen.insert(key.clone()) {
+                return Err("unavailable");
+            }
+            let selection = Binding {
+                id: id.clone(),
+                revision: revision.clone(),
+                server_id: Some(key),
+            };
+            if !self.allows(&selection) {
+                return Err("unavailable");
+            }
+            refs.push(selection);
+        }
+        Ok(refs)
+    }
+
     pub(super) fn allows(&self, binding: &Binding) -> bool {
         match self {
             Self::Skill { id, revision, .. } => {

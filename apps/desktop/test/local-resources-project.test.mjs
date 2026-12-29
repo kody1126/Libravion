@@ -313,6 +313,84 @@ const inspect = '核对工具列表 notes'
 const report = { projectId:7, item:serverChoice, server:'notes', protocol:'2025-06-18', tools:['read_notes'], partial:false }
 const catalog = { ...publicMcp, partial:false, servers:[server] }
 
+const researchServer = { ...server, id: 'b'.repeat(64), name: 'research', transport: 'endpoint' }
+const researchChoice = { ...serverChoice, serverId: researchServer.id }
+const batchPreview = { ...catalog, servers: [...publicMcp.servers, researchServer] }
+const pickImport = name => act(async () => byLabel('迁移引用 ' + name).props.onChange({ currentTarget: { checked: true } }))
+
+async function reviewReferences(respond) {
+  snapshot = { items: [codexMcp], partial: false }
+  intercept = (cmd, args) => {
+    const request = args?.request
+    if (request?.op === 'preview') return batchPreview
+    if (request?.op === 'importMcp') return respond(request)
+  }
+  await mount()
+  await click(byLabel(peek))
+  assert.equal(byLabel('预览迁移引用').props.disabled, true)
+  assert.equal(labelled('迁移引用 inactive').length, 0)
+  assert.equal(labelled('迁移引用 other').length, 0)
+  await pickImport('notes')
+  await pickImport('research')
+  await click(byLabel('预览迁移引用'))
+  assert.match(text(), /确认迁移到 文档 · notes、research/)
+  assert.deepEqual(requests().map(r => r.op), ['list', 'preview'])
+  return byLabel('确认迁移 MCP 引用到 文档')
+}
+
+test('MCP migration confirms just the selected references once and never authorizes a transport', async () => {
+  selections.set(7, [skillChoice])
+  const trigger = await reviewReferences(() => ({ projectId: 7, items: [researchChoice, skillChoice, serverChoice] }))
+  await act(async () => { trigger.props.onClick(); trigger.props.onClick() })
+  assert.deepEqual(requests().filter(r => r.op === 'importMcp'), [{ op: 'importMcp', projectId: 7,
+    id: codexMcp.id, revision: codexMcp.revision, serverIds: [server.id, researchServer.id] }])
+  assert.equal(labelled('迁移 MCP 引用').length, 0)
+  assert.match(text(), /本项目已选 2 个服务器/)
+  assert.doesNotMatch(JSON.stringify(calls), /notes|research|inspect_local_mcp|github_mcp_call|headers|command|secret/)
+  assert.equal(byLabel(inspect).props.disabled, false)
+})
+
+test('an old import review cannot cross a project change or act after the preview closes', async () => {
+  const trigger = await reviewReferences(() => assert.fail('stale import'))
+  const old = trigger.props.onClick
+  await switchProject(9)
+  await act(async () => old())
+  await switchProject(7)
+  await act(async () => old())
+  await click(byLabel(peek))
+  assert.equal(byLabel('迁移引用 notes').props.checked, false)
+  assert.equal(requests().some(r => r.op === 'importMcp'), false)
+})
+
+test('incomplete, replaced or lost migration receipts require a read, never an automatic retry', async () => {
+  for (const response of [
+    { projectId: 9, items: [serverChoice, researchChoice] },
+    { projectId: 7, items: [serverChoice] },
+    { projectId: 7, items: [serverChoice, { ...researchChoice, revision: 'a'.repeat(64) }] },
+    { projectId: 7, items: [serverChoice, researchChoice, skillChoice] },
+    null,
+  ]) {
+    calls.length = 0
+    const trigger = await reviewReferences(() => response ?? Promise.reject('PRIVATE_RAW_ERROR'))
+    await click(trigger)
+    assert.match(text(), /未能确认项目选择/)
+    assert.doesNotMatch(text(), /PRIVATE_RAW_ERROR/)
+    await click(buttonByText(root(), '重新读取'))
+    assert.deepEqual(requests().map(r => r.op), ['list', 'preview', 'importMcp', 'list'])
+    await act(async () => screen.unmount())
+    screen = null
+  }
+})
+
+test('a partial source is never offered for batch import', async () => {
+  snapshot = { items: [codexMcp], partial: false }
+  intercept = (_, args) => args?.request?.op === 'preview' ? { ...batchPreview, partial: true } : undefined
+  await mount()
+  await click(byLabel(peek))
+  assert.equal(labelled('迁移 MCP 引用').length, 0)
+  assert.equal(requests().some(r => r.op === 'importMcp'), false)
+})
+
 test('inspection receipts require an exact resource, server, protocol and project with only safe tool names', () => {
   const parse = reply => parseMcpInventory(reply, 7, serverChoice, server)
   assert.deepEqual(parse(report), { protocol:report.protocol, tools:report.tools, partial:false })

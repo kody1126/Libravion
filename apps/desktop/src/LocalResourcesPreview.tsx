@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { parseResourcePreview, sources, type LocalResource, type ResourcePreview } from './localResourcesModel'
 import { LocalMcpCheck } from './LocalMcpCheck'
-import { ProjectChoice, type useProjectChoices } from './LocalResourcesProject'
+import { McpImport, ProjectChoice, type useProjectChoices } from './LocalResourcesProject'
 
 const transport = { command: '本地命令', endpoint: '服务地址', unknown: '连接方式未知' }
 
@@ -71,12 +71,14 @@ export function LocalResourcePreview({ item, label, preview, onPreview, choices,
       {preview.partial && <p role="status">部分服务器或工具名无法安全列出，结果不完整。</p>}
       {preview.servers.length === 0 ? <p>没有可显示的服务器。</p>
         : <p>以下为配置声明。预览不启动服务，实际工具需另行核对。</p>}
+      <McpImport choices={choices} file={item} preview={preview} />
       {preview.servers.map(server => {
         const disabled = server.disabled === true
         const state = disabled ? '配置已停用' : server.disabled === false ? '配置已启用' : '配置未注明开关'
         return <div className="local-public-preview" key={server.id}>
           <strong>{server.name}</strong>
           <p>{transport[server.transport]} · {state} · 运行状态未知</p>
+          <p>{disabled || server.transport === 'unknown' ? '暂不可选入' : '可引用声明'} · 未授予 Agent 调用权限</p>
           <p>{server.tools.length ? '声明工具　' + server.tools.join('、') : '未列出工具名称'}</p>
           {server.excludedTools.length > 0 && <p>排除工具　{server.excludedTools.join('、')}</p>}
           {!disabled && server.transport !== 'unknown' &&

@@ -333,6 +333,12 @@ pub(crate) enum Request {
     Preview { id: String, revision: String },
     List { project_id: i64 },
     Select { project_id: i64, item: Binding },
+    ImportMcp {
+        project_id: i64,
+        id: String,
+        revision: String,
+        server_ids: Vec<String>,
+    },
     Update {
         project_id: i64,
         item: Binding,
@@ -377,7 +383,13 @@ pub(crate) async fn local_resource_request(
                 .ok_or("missing")?;
             preview::inspect(&home, id, revision)
         };
-        let (project_id, change) = match request {
+        let checked = |item: Binding| {
+            if !inspect(&item.id, &item.revision)?.allows(&item) {
+                return Err("unavailable");
+            }
+            Ok(item)
+        };
+        let (project_id, changes) = match request {
             Request::Preview { id, revision } => {
                 let preview = inspect(&id, &revision)?;
                 if !permitted() {
@@ -385,25 +397,22 @@ pub(crate) async fn local_resource_request(
                 }
                 return Ok(Reply::Preview(preview));
             }
-            Request::List { project_id } => (project_id, None),
-            Request::Select { project_id, item } => (project_id, Some(Change::Select(item))),
+            Request::List { project_id } => (project_id, Vec::new()),
+            Request::Select { project_id, item } => (project_id, vec![Change::Select(checked(item)?)]),
+            Request::ImportMcp { project_id, id, revision, server_ids } => {
+                let selected = inspect(&id, &revision)?.mcp_references(server_ids)?;
+                (project_id, selected.into_iter().map(Change::Select).collect())
+            }
             Request::Update { project_id, item, expected_revision } => {
-                (project_id, Some(Change::Update { item, expected_revision }))
+                (project_id, vec![Change::Update { item: checked(item)?, expected_revision }])
             }
-            Request::Remove { project_id, item } => (project_id, Some(Change::Remove(item))),
+            Request::Remove { project_id, item } => (project_id, vec![Change::Remove(item)]),
         };
-        // Selecting a newer revision needs exactly the same verification as
-        // a first selection. Neither a stale id nor a preview is authority.
-        if let Some(Change::Select(item) | Change::Update { item, .. }) = &change {
-            if !inspect(&item.id, &item.revision)?.allows(item) {
-                return Err("unavailable".into());
-            }
-        }
         let mut store = core.db().map_err(|_| "busy")?;
         if !permitted() {
             return Err("restricted".into());
         }
-        if change.is_some() {
+        if !changes.is_empty() {
             // Revoke before mutation. A removal followed by selecting the same
             // revision must not resurrect an earlier grant, on either host.
             crate::project_context::revoke_for_binding(
@@ -413,7 +422,7 @@ pub(crate) async fn local_resource_request(
             )
             .map_err(|_| "busy")?;
         }
-        let items = projects::apply(&mut store, project_id, change).map_err(|_| "project")?;
+        let items = projects::apply(&mut store, project_id, changes).map_err(|_| "project")?;
         Ok(Reply::Project { project_id, items })
     })
     .await
@@ -846,6 +855,81 @@ mod tests {
             preview::inspect(&home.0, &item.id, &item.revision).unwrap_err(),
             "limit"
         );
+    }
+
+    #[test]
+    fn migrate_only_reviewed_declarations_from_one_complete_codex_config() -> crate::Result<()> {
+        use crate::store::Edit;
+        use serde_json::{json, to_value};
+        let home = Fixture::new();
+        let content = r#"
+            model = "not-exported"
+            [mcp_servers.docs]
+            command = "not-an-executable"
+            enabled_tools = ["list", "save"]
+            disabled_tools = ["save"]
+            [mcp_servers.docs.env]
+            LOCAL = "PRIVATE_VALUE"
+            [mcp_servers.research]
+            url = "https://example.invalid/PRIVATE"
+            [mcp_servers.pause]
+            enabled = false
+            command = "disabled"
+        "#;
+        let file = home.write(".codex/config.toml", content);
+        let item = home.single();
+        let preview = preview::inspect(&home.0, &item.id, &item.revision)?;
+        let visible = to_value(&preview)?;
+        assert_eq!(visible["partial"], false);
+        let key = |name: &str| {
+            visible["servers"].as_array().unwrap().iter()
+                .find(|row| row["name"] == name).unwrap()["id"].as_str().unwrap().to_string()
+        };
+        let docs = key("docs");
+        let research = key("research");
+        let chosen = vec![docs.clone(), research.clone()];
+        let payload = json!({"op":"importMcp","projectId":1,"id":item.id,"revision":item.revision,
+            "serverIds":chosen});
+        assert!(serde_json::from_value::<Request>(payload.clone()).is_ok());
+        for name in ["path", "env", "headers", "command", "execute", "authorization", "sourceProject"] {
+            let mut forged = payload.clone();
+            forged[name] = json!("unreviewed");
+            assert!(serde_json::from_value::<Request>(forged).is_err());
+        }
+        for ids in [vec![], vec![key("pause")], vec![docs.clone(), docs.clone()],
+            vec![docs.clone(), "1".repeat(64)], vec!["research".into()]] {
+            assert!(preview.mcp_references(ids).is_err());
+        }
+        let marks = preview.mcp_references(chosen.clone())?;
+        let bytes = fs::read(&file)?;
+        let mut store = crate::Store::open(&home.0.join("offline.sqlite"))?;
+        for name in ["One", "Two"] {
+            store.edit(Edit::Project { name: name.into() })?;
+        }
+        let batch = || marks.clone().into_iter().map(Change::Select);
+        let selected = projects::apply(&mut store, 1, batch())?;
+        assert_eq!(selected.len(), 2);
+        assert!(marks.iter().all(|item| selected.contains(item)));
+        assert!(projects::apply(&mut store, 1, batch()).is_err());
+        assert!(projects::apply(&mut store, 2, None)?.is_empty());
+        // The second insert collides. The first one must also roll back.
+        let previous = projects::apply(&mut store, 2, Some(Change::Select(marks[1].clone())))?;
+        assert!(projects::apply(&mut store, 2, batch()).is_err());
+        assert_eq!(projects::apply(&mut store, 2, None)?, previous);
+        let stored = to_value(&selected)?.to_string();
+        for secret in ["PRIVATE", "not-exported", "not-an-executable", "example.invalid", "research", "docs"] {
+            assert!(!visible.to_string().contains(secret) || ["docs", "research"].contains(&secret));
+            assert!(!stored.contains(secret));
+        }
+        assert_eq!(bytes, fs::read(&file)?);
+        home.write(".codex/config.toml", format!("{content}\n[mcp_servers.api_key]\ncommand = 'x'\n"));
+        assert!(preview::inspect(&home.0, &item.id, &item.revision).is_err());
+        let new = home.single();
+        let partial = preview::inspect(&home.0, &new.id, &new.revision)?;
+        assert_eq!(to_value(&partial)?["partial"], true);
+        assert!(partial.mcp_references(chosen).is_err());
+        assert_eq!(projects::apply(&mut store, 1, None)?, selected);
+        Ok(())
     }
 
     #[test]

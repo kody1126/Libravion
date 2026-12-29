@@ -33,14 +33,16 @@ pub(super) enum Change {
 pub(super) fn apply(
     store: &mut Store,
     project: i64,
-    change: Option<Change>,
+    changes: impl IntoIterator<Item = Change>,
 ) -> Result<Vec<Binding>> {
     if !(1..=9_007_199_254_740_991).contains(&project) {
         return Err("project".into());
     }
     store.require_project(project)?;
     let tx = store.0.transaction()?;
-    if let Some(change) = change {
+    // Import is one transaction. An overlapping bookmark or invalid
+    // revision rolls back every earlier row in this batch.
+    for change in changes {
         // A preference can only move from the revision reviewed by the
         // caller. Never delete and reinsert or silently follow a new file.
         let item = match &change {
