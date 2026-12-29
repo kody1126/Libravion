@@ -1,3 +1,4 @@
+import { antigravityRestriction } from '../antigravityQuota.ts'
 import { productForDisplay } from '../productAgents.ts'
 import { routable } from './model.ts'
 import type { AgentCapabilityManifest } from '../agentCapability'
@@ -39,7 +40,7 @@ export function destinations(scope: Scope): SessionChoice[] {
         !routable(row.agentId)) continue
     const { sourceId: id, agentId: agent, title } = row
     const manifest = scope.manifests.find(item => item.agentId === agent)
-    const unavailable = scope.blocked(row) ||
+    let unavailable = scope.blocked(row) ||
       (row.status === 'running' || row.status === 'needs_human' || row.lifecycle?.blocked
         ? '请先核对这段会话中未完成的操作。' : '') ||
       (manifest?.availability !== 'ready' || !manifest.capabilities.plainTextChat
@@ -60,7 +61,8 @@ export function destinations(scope: Scope): SessionChoice[] {
           session.agent === host && session.nativeSessionId && session.open && session.locked === false &&
           !session.archived && !session.configRecheckNeeded && session.model &&
           session.config?.currentModel === session.model && session.config.currentEffort === session.effort) {
-        target = { runtimeId: active.runtime, catalogEpoch: null, model: session.model, effort: session.effort }
+        if (agent === 'antigravity') unavailable = antigravityRestriction(active, session.model, Date.now())
+        if (!unavailable) target = { runtimeId: active.runtime, catalogEpoch: null, model: session.model, effort: session.effort }
       }
     }
     choices.push(target ? { id, agent, title, available: true, reason: '', target }

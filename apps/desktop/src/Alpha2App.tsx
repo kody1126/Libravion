@@ -61,6 +61,7 @@ export type CodexSessionViewModel = {
   thinking: string
   canSend: boolean
   sendHint: string
+  quotaRestricted?: boolean
   streamingText: string | null
   /** True while the Agent is producing an answer. */
   streaming: boolean
@@ -84,6 +85,7 @@ export type PreviewSessionViewModel = {
   thinking: string
   canSend: boolean
   sendHint: string
+  quotaRestricted?: boolean
   streamingText: string | null
   /** True while the Agent is producing an answer. */
   streaming: boolean
@@ -105,7 +107,7 @@ export type Alpha2AppProps = {
   light: boolean
   onToggleTheme: () => void
   manifests: readonly AgentCapabilityManifest[]
-  composerBlock?: (agent: AgentId) => string
+  composerBlock?: (agent: AgentId, model?: string) => string
   googleIdentity?: GoogleIdentityControls
   macConnectionPrompt?: ReactNode
   codexAccountRequired?: boolean
@@ -473,12 +475,47 @@ export function Alpha2App(props: Alpha2AppProps) {
   }, [composerDraft, composerScope, view])
   const projectTargetValid = projectSelectionMatches && (targetProjectId === null ? !projectComposer :
     Number.isSafeInteger(targetProjectId) && targetProjectId > 0 && props.projects.some(project => project.id === targetProjectId))
-  const blockedReason = composerAgentId && props.composerBlock?.(composerAgentId)
+  const blockedReason = composerAgentId && props.composerBlock?.(composerAgentId, composerModelId)
   // An existing conversation may collect facts but never silently inherit
   // a selection, a draft or a one-shot handoff intended for a new session.
   const sessionProject = view === 'session' && !props.switching && !props.navigationError &&
     activeSession?.projectId != null && activeSession.projectId === props.activeProjectId &&
     projects.some(project => project.id === activeSession.projectId) ? activeSession.projectId : null
+  // Only offer a new draft. No text, pending turn, tool result, account
+  // choice or one-shot context ticket can change recipients here.
+  const origin = props.codexView ?? previewView
+  const settledQuota = view === 'session' && origin?.quotaRestricted && activeSession &&
+    activeSession.agentId === origin.manifest.agentId &&
+    (props.codexView ? !props.codexView.processExit : activeSession.sourceId === previewView?.id &&
+      !previewView.needsReconcile && !previewView.lockedNotice && !previewView.cancelPending) &&
+    !props.switching && !props.navigationError && !origin.streaming && !origin.unknownOutcome &&
+    !activeSession.lifecycle?.blocked && !activeSession.lifecycle?.archived && !isActive(activeSession) &&
+    !pendingKeys.has(activeSession.key) && activeSession.status !== 'needs_human' && !sending.size &&
+    (sessionProject !== null || (activeSession.projectId === null && props.activeProjectId === null))
+  const alternatives = settledQuota ? availableAgents.filter(m => m.agentId !== activeSession.agentId &&
+    !props.composerBlock?.(m.agentId)) : []
+  let liveQuotaChoice = false
+  useLayoutEffect(() => {
+    liveQuotaChoice = true
+    return () => { liveQuotaChoice = false }
+  })
+  const quotaChoice = alternatives.length > 0 ? <details className="alpha2-quota-choice">
+    <summary>改用其他 Agent 新建会话</summary>
+    <small>{sessionProject === null ? '新会话不属于项目。' : '保留当前项目。需要交接时，请在新会话里选择项目记录并预览。'}
+      原会话和草稿保留，不会复制内容或自动发送。</small>
+    <div>{alternatives.map(m => <button tabIndex={0} className="control-chip" type="button" key={m.agentId}
+      onClick={() => {
+        if (!liveQuotaChoice || sendingRef.current.size || props.composerBlock?.(m.agentId)) return
+        liveQuotaChoice = false
+        if (sessionProject === null) openHome()
+        else {
+          setRequestedProjectId(sessionProject)
+          props.onSelectProject(sessionProject)
+          setView('project')
+        }
+        pickAgent(m.agentId)
+      }}>{m.displayName} · 新会话</button>)}</div>
+  </details> : null
   const context = useProjectContext(sessionProject !== null ? {
     projectId: sessionProject, scope: 'session:' + props.activeSessionKey, agentId: null, modelId: '', text: '',
   } : {
@@ -737,6 +774,7 @@ export function Alpha2App(props: Alpha2AppProps) {
             {view === 'session' && props.codexView && (
               <UnifiedSessionView
                 projectRecords={context.control}
+                actions={quotaChoice}
                 key={props.activeSessionKey}
                 manifest={props.codexView.manifest}
                 title={props.codexView.title}
@@ -819,6 +857,7 @@ export function Alpha2App(props: Alpha2AppProps) {
                 selectionDisabled={!previewView.controls?.select}
                 actions={
                   <>
+                    {quotaChoice}
                     {!previewView.connected && (
                       <button tabIndex={0}
                         type="button"

@@ -1,4 +1,4 @@
-import { antigravityWindows } from './antigravityQuota.ts'
+import { antigravityWindows, QUOTA_LIVE_MS } from './antigravityQuota.ts'
 import { grokRuntimeVerified, isLegacyGrok } from './productAgents.ts'
 // Read-only projections. Provider units and model buckets are never pooled.
 // Source of truth is a native account read on the current connection. The
@@ -23,7 +23,7 @@ export type QuotaHost = AccountHost & { manifests: readonly AgentCapabilityManif
 export type QuotaState = 'offline' | 'disconnected' | 'unavailable' | 'unsupported' | 'unread' |
   'failed' | 'cached' | 'live' | 'expired'
 export const AUTO_REFRESH_MS = 10 * 60_000
-export const LIVE_MS = 60_000
+export const LIVE_MS = QUOTA_LIVE_MS
 
 type Snapshot = CodexAccountSnapshot
 type Auth = AgentAuthSnapshot | null

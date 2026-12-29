@@ -1,3 +1,4 @@
+import { antigravityRestriction } from './antigravityQuota'
 import { productByHost } from './productAgents.ts'
 import { streamingContextUsage } from './providers/contextUsage'
 import { invoke } from '@tauri-apps/api/core'
@@ -1358,9 +1359,11 @@ export function Desktop() {
     : noProviderMode === null ? '尚未确认本机连接权限，暂时无法发送。' : ''
   const previewHostHint = modeHint || (!preview.snapshot || preview.snapshot.closed || preview.snapshot.storeError
     ? '暂时无法核对本机会话，请检查连接。' : '')
-  function composerBlock(agent: AgentId) {
+  const codexQuotaLimited = needsCodexAccount && readiness.quota === 'exhausted'
+  const codexQuotaHint = codexQuotaLimited ? 'Codex 普通额度受限。请刷新额度或手动选择其他 Agent。' : ''
+  function composerBlock(agent: AgentId, selectedModel?: string) {
     if (agent === 'grok-build') return grokManifest.blockReasonUserCopy ?? 'Grok Build 暂不可发送。'
-    if (agent === 'codex') return modeHint || (needsCodexAccount ? '请先核对 Codex 账号与额度。' : '') || (busy || stopBlocked || !profileAdmitted ||
+    if (agent === 'codex') return modeHint || codexQuotaHint || (needsCodexAccount ? '请先核对 Codex 账号与额度。' : '') || (busy || stopBlocked || !profileAdmitted ||
       activityState.phase === 'process_unknown' ? 'Codex 暂时无法开始新会话。' : '')
     const state = preview.snapshot?.agents[hostAgentOf(agent)]
     if (previewHostHint) return previewHostHint
@@ -1368,7 +1371,8 @@ export function Desktop() {
     if (state?.authState === 'needsLogin') return '请先在「Agent 与账户」中核对登录。'
     if (state?.safeToStart === true && !state.connected && !state.connecting)
       return '请先在「Agent 与账户」连接该 Agent 运行时。'
-    return state?.blocked === false && !state.connecting ? '' : '暂时无法开始新会话，请检查连接。'
+    if (state?.blocked !== false || state.connecting) return '暂时无法开始新会话，请检查连接。'
+    return agent === 'antigravity' ? antigravityRestriction(state, selectedModel, Date.now()) : ''
   }
   const activeSessionKey = activePreviewSession
     ? activePreviewSession.agent + ':' + activePreviewSession.id
@@ -1453,9 +1457,11 @@ export function Desktop() {
     select: editable && !!activePreviewSession?.open,
   }
 
+  const agyQuotaHint = activePreviewSession?.agent === 'antigravity'
+    ? antigravityRestriction(previewState, activePreviewSession.model, nowMs) : ''
   function codexSendHint(): string {
     if (modeHint) return modeHint
-    if (needsCodexAccount && !unresolved && !stopBlocked) return '请在「Agent 与账户」核对 Codex 连接、账号与额度。'
+    if (needsCodexAccount && !unresolved && !stopBlocked) return codexQuotaHint || '请在「Agent 与账户」核对 Codex 连接、账号与额度。'
     if (receiptMissing) return '请重新打开这段会话核对记录，确认前无法再次发送。'
     if (!profileAdmitted) return '当前仅准入纯文本对话模式，发送入口保持关闭。'
     if (stopBlocked) return '停止状态尚未确认，禁止发送。'
@@ -1477,6 +1483,7 @@ export function Desktop() {
     if (previewStreaming && preview.stream?.permissionDenied) return '本轮已拒绝工具权限请求。'
     if (preview.busy) return previewAgentName + ' 正在执行另一轮，请等待其完成。'
     if (!previewControls.select || !previewState?.next) return '暂时无法发送，请检查连接和模型设置。'
+    if (agyQuotaHint) return agyQuotaHint
     if (lastPermissionDenied(activePreviewSession)) return '上一轮已拒绝工具权限请求。'
     return ''
   }
@@ -1509,6 +1516,8 @@ export function Desktop() {
             !unresolved &&
             profileAdmitted &&
             !stopBlocked,
+          quotaRestricted: codexQuotaLimited && !modeHint && !unresolved && !stopBlocked && !receiptMissing &&
+            activityState.phase !== 'process_unknown',
           sendHint: codexSendHint(),
           notice: unresolved || !issue ? '' : issue.kind === 'preflight'
             ? issue.detail ?? '消息未发送，请核对连接与模型设置。'
@@ -1549,7 +1558,8 @@ export function Desktop() {
           '',
         thinking: unboundProduct ? '' : activePreviewSession.effort ?? '',
         controls: previewControls,
-        canSend: previewControls.select && previewDraft.trim().length > 0 &&
+        quotaRestricted: !!agyQuotaHint && previewControls.select,
+        canSend: previewControls.select && !agyQuotaHint && previewDraft.trim().length > 0 &&
           Boolean(previewState?.next) && !previewStreaming,
         sendHint: previewSendHint(),
         streaming: previewStreamTargetsSession(preview.stream, activePreviewSession.agent, activePreviewSession.id),
@@ -1871,7 +1881,7 @@ export function Desktop() {
     handoff?: ProjectHandoff,
   ): Promise<boolean | 'unknown'> {
     const prompt = text.trim()
-    if (!prompt || !validComposerProject(projectId) || composerBlock(previewAgentId(agent))) return false
+    if (!prompt || !validComposerProject(projectId) || composerBlock(previewAgentId(agent), modelOverride)) return false
     const start = ++latestComposerStart.current
     const navigation = projectNavigationVersion.current
     const agentName = previewAgentLabel(agent)
@@ -1984,6 +1994,7 @@ export function Desktop() {
     if (agent === 'cursor-agent' && !grokManifest.capabilities.plainTextChat) return false
     const agentName = previewAgentLabel(agent)
     const state = preview.snapshot?.agents?.[agent]
+    if (agent === 'antigravity' && antigravityRestriction(state, modelOverride || target.model, Date.now())) return false
     const request = state?.next ?? null
     const decision = decidePreviewTurn({
       agentName,

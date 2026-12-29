@@ -1,3 +1,4 @@
+import { antigravityRestriction } from '../src/antigravityQuota.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -315,4 +316,26 @@ test('previewQuota surfaces opted-in live AGY quota and verified handshake witho
     manifests: [],
   }, null, nowMs)
   assert.equal(cursorLegacy.connection, '未确认独立连接')
+})
+test('a zero, disabled or stale model group is local to its runtime, window and exact model family', () => {
+  const bucket = { group: 'Claude and GPT models', bucketId: 'weekly', window: 'weekly',
+    disabled: false, remainingPercent: 0, usedPercent: 100, resetTime: new Date(nowMs + 9000).toISOString() }
+  const state = { connected: true, connecting: false, blocked: false, safeToStart: true, runtime: 'one',
+    install: { isolation: { quotaAllowed: true } },
+    quota: { status: 'ok', runtimeId: 'one', sampledAt: at, buckets: [bucket] } }
+  const hint = (model = 'gpt-sample', time = nowMs) => antigravityRestriction(state, model, time)
+  assert.match(hint(), /额度已耗尽/)
+  assert.match(hint('claude-sample'), /额度已耗尽/)
+  assert.equal(hint('gemini-sample'), '')
+  assert.equal(hint('claude'), '')
+  assert.equal(hint(undefined, nowMs + 9000), '')
+  assert.equal(hint(undefined, nowMs - 1), '')
+  state.quota.runtimeId = 'other'
+  assert.equal(hint(), '')
+  state.quota.runtimeId = 'one'
+  Object.assign(bucket, { disabled: true, usedPercent: null, remainingPercent: null, resetTime: null })
+  assert.match(hint(), /已禁用/)
+  assert.equal(hint(undefined, nowMs + LIVE_MS), '')
+  state.install.isolation.quotaAllowed = false
+  assert.equal(hint(), '')
 })

@@ -1407,3 +1407,48 @@ test('the session status actions are one labelled group, not a send control', as
     await act(async () => { r.unmount() })
   }
 })
+test('quota handoff chooses another Agent in the same project without copying or submitting a draft', async () => {
+  const calls = []
+  const sessions = [{ ...codexSession, projectId: 41 }]
+  const props = baseProps({ activeSessionKey: codexSession.key, sessions, groups: groupUnifiedSessions(sessions),
+    projects: [{ id: 41, name: 'Cedar' }], activeProjectId: 41, codexAccountRequired: true,
+    onSelectProject: id => calls.push(id), onStartPreviewSession: async (...args) => { calls.push(args); return false },
+    onCodexDraftChange: () => calls.push('edited'), onSendCodex: async () => calls.push('sent'),
+    composerBlock: agent => agent === 'deepseek-harness' ? '未连接' : '' })
+  props.codexView = { manifest: props.manifests[0], title: codexSession.title, messages: [],
+    modelId: codexModel.id, draft: '原会话未发送内容', canSend: false, quotaRestricted: true,
+    thinking: 'high', streaming: false, sendHint: '普通额度受限' }
+  const r = await mount(props)
+  try {
+    await openSession(r, 0)
+    const buttons = label => r.root.findAllByType('button').filter(b => textOf(b) === label)
+    assert.equal(buttons('Codex · 新会话').length, 0)
+    assert.equal(buttons('DeepSeek Harness · 新会话').length, 0)
+    const pick = () => buttons('Antigravity · 新会话')[0].props.onClick
+    const stale = pick()
+    for (const changes of [
+      { activeProjectId: 42 }, { switching: true }, { noProviderMode: true },
+      { codexView: { ...props.codexView, streaming: true } },
+      { codexView: { ...props.codexView, unknownOutcome: { detail: '待核对' } } },
+      { codexView: { ...props.codexView, quotaRestricted: false } },
+    ]) {
+      await act(async () => r.update(React.createElement(Alpha2App, { ...props, ...changes })))
+      assert.equal(buttons('Antigravity · 新会话').length, 0)
+    }
+    await act(async () => r.update(React.createElement(Alpha2App, props)))
+    await act(async () => stale())
+    assert.deepEqual(calls, [])
+    const fresh = pick()
+    await act(async () => { fresh(); fresh() })
+    assert.deepEqual(calls, [41])
+    const input = () => r.root.findAllByType('textarea')[0]
+    assert.equal(input().props.value, '')
+    await act(async () => input().props.onChange({ target: { value: '新会话内容' } }))
+    await act(async () => input().props.onKeyDown(enterEvent()))
+    assert.equal(calls.length, 2)
+    assert.equal(calls[1][0], '新会话内容')
+    assert.equal(calls[1][3], 'antigravity')
+    assert.equal(calls[1][4], 41)
+    assert.equal(calls[1][6], undefined)
+  } finally { await act(async () => r.unmount()) }
+})
