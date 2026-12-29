@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { relayEvidence } from './evidence'
 import { conversationText } from '../conversationText'
 
 export type Topic = {
@@ -83,7 +84,7 @@ function checkStop(check: StopCheck) {
       (check.instance === 'neverStarted' && check.source === 'noLaunch' && check.downstream === 'none' && check.effects === 'none')))
 }
 
-function event(e: Event) {
+function event(e: Event, issue: string) {
   const a = e.action
   valid(login(e.actor) && positive(e.at) && exact(e.previous) && Object.hasOwn(operations, a.kind))
   switch (a.kind) {
@@ -96,7 +97,7 @@ function event(e: Event) {
     case 'deliver':
       if (a.check !== undefined) checkStop(a.check)
       return valid([a.summary, a.effects, a.stopped].every(plain) && typeof a.complete === 'boolean' &&
-      Array.isArray(a.evidence) && a.evidence.length && a.evidence.length <= 4 && a.evidence.every(plain))
+        Array.isArray(a.evidence) && a.evidence.every(plain) && relayEvidence(issue, a.evidence))
     case 'return': return valid(login(a.receiver) && plain(a.next))
     case 'close': return valid(plain(a.reason))
   }
@@ -111,7 +112,7 @@ function overview(view: Overview, repo: string) {
     [t.goal,t.criteria,t.next,t.limits].every(plain) && positive(t.ttlMinutes) && t.ttlMinutes >= 5 && t.ttlMinutes <= 10080 &&
     positive(card.created) && info.status.until === card.created + t.ttlMinutes * 60_000 &&
     Array.isArray(card.events) && card.events.length + 1 === info.revision)
-  card.events.forEach(event)
+  card.events.forEach(e => event(e, t.issue))
 }
 
 function same(a: unknown, b: unknown): boolean {

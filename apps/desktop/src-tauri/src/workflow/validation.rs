@@ -24,6 +24,24 @@ fn sha(value: &str) -> bool {
     value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+fn positive_number(id: &str) -> bool {
+    !id.starts_with('0')
+        && id.bytes().all(|b| b.is_ascii_digit())
+        && id
+            .parse::<u64>()
+            .is_ok_and(|n| n > 0 && n <= 9_007_199_254_740_991)
+}
+
+// Only an unescaped, single segment tag. A link records a manual reference,
+// not a successful CI conclusion, a signature, or permission to publish.
+fn release_tag(tag: &str) -> bool {
+    slug(tag, 96, true)
+        && tag.as_bytes()[0].is_ascii_alphanumeric()
+        && !tag.contains("..")
+        && !tag.ends_with('.')
+        && !tag.to_ascii_lowercase().ends_with(".lock")
+}
+
 pub(super) fn valid_link(value: &str) -> bool {
     if sha(value) {
         return true;
@@ -38,20 +56,15 @@ pub(super) fn valid_link(value: &str) -> bool {
         return false;
     }
     let parts = link.split('/').collect::<Vec<_>>();
-    let [owner, repo, kind, id] = parts.as_slice() else {
+    let [owner, repo, reference @ ..] = parts.as_slice() else {
         return false;
     };
     slug(owner, 39, false)
         && slug(repo, 100, true)
-        && match *kind {
-            "commit" => sha(id),
-            "issues" | "pull" => {
-                !id.starts_with('0')
-                    && id.bytes().all(|b| b.is_ascii_digit())
-                    && id
-                        .parse::<u64>()
-                        .is_ok_and(|n| n > 0 && n <= 9_007_199_254_740_991)
-            }
+        && match reference {
+            ["commit", id] => sha(id),
+            ["issues" | "pull", id] | ["actions", "runs", id] => positive_number(id),
+            ["releases", "tag", tag] => release_tag(tag),
             _ => false,
         }
 }
@@ -63,7 +76,7 @@ pub(super) fn links(values: &[String]) -> Ipc<()> {
             .iter()
             .any(|v| !valid_link(v) || text(v, 224, false).is_err() || !found.insert(v))
     {
-        Err("至多 8 条不重复的 GitHub Issue、PR、提交地址、40 位提交号或 worktree:标签。".into())
+        Err("至多 8 条不重复的 GitHub Issue、PR、提交、Actions 运行或 Release 地址、40 位提交号或 worktree:标签。".into())
     } else {
         Ok(())
     }

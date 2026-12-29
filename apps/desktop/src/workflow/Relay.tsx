@@ -3,6 +3,7 @@ import * as api from './relayProtocol'
 import { StopReceipt } from './StopReview'
 import { Decision, Offer } from './RelayForms'
 import { Stamp, TextField } from './Parts'
+import { githubKind } from './evidence'
 import { problem } from './host'
 
 function Detail({ view }: { view: api.Preview | api.RecordView }) {
@@ -30,7 +31,10 @@ function Detail({ view }: { view: api.Preview | api.RecordView }) {
           {a.check ? <StopReceipt check={a.check} /> : <small>旧版文字记录，未包含分项停止核对。</small>}
           <p className="wf-text">已发生的操作 · {a.effects}</p>
           <p className="wf-text">停止依据 · {a.stopped}</p>
-          {a.kind === 'deliver' && a.evidence.map(url => <code key={url}>{url}</code>)}
+          {a.kind === 'deliver' && <>
+            <small>手工关联，未核验远端状态</small>
+            {a.evidence.map(url => <span key={url}>{githubKind(url) ?? 'Issue 评论'} · <code>{url}</code></span>)}
+          </>}
         </>}
         {a.kind === 'return' && <p className="wf-text">改派给 @{a.receiver} · {a.next}</p>}
         {a.kind === 'close' && <p className="wf-text">{a.reason}</p>}

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { checkedStop, StopReview, type DraftCheck } from './StopReview'
 import { TextField } from './Parts'
+import { normalizeEvidence, relayEvidence } from './evidence'
 import { lengthOf, lines } from './model'
 import { operations, type Change, type Operation, type RecordView, type Topic } from './relayProtocol'
 
@@ -69,7 +70,8 @@ export function Decision({ view, kind, disabled, onSave, back }: {
   const labels = { claim:'', verifyStop:'', confirm:'领取登记评论地址', accept:'验收评论地址', uncertain:'未核清的事项',
     deliver:'交付摘要与未解决问题', return:'下一步与整改要求', close:'关闭原因' }
   const limit = kind === 'deliver' ? 512 : 256
-  const evidence = lines(links.split('\n')).map(normalize)
+  const evidence = lines(links.split('\n')).map(normalizeEvidence)
+  const validEvidence = relayEvidence(view.card.topic.issue, evidence)
   function value(): Change | null {
     if (kind === 'claim') return { kind, nonce: '' }
     const text = main.trim()
@@ -86,7 +88,7 @@ export function Decision({ view, kind, disabled, onSave, back }: {
     const check = checkedStop(view, form, stopped, effects)
     if (!check || ![effects, stopped].every(s => !!s.trim() && lengthOf(s) <= 256)) return null
     if (kind === 'verifyStop') return { kind, check, effects: effects.trim(), stopped: stopped.trim() }
-    if (!evidence.length || evidence.length > 4 || evidence.includes(check.comment) ||
+    if (!validEvidence || evidence.includes(check.comment) ||
         (check.instance === 'neverStarted' && complete)) return null
     return { kind, check, summary: text, effects: effects.trim(), stopped: stopped.trim(), evidence, complete }
   }
@@ -105,7 +107,9 @@ export function Decision({ view, kind, disabled, onSave, back }: {
       {!data && <small>请核对三项状态和证据类型，提供单独的停止核对评论及明确说明。未启动的任务只能交还。</small>}
     </>}
     {kind === 'deliver' && <>
-      <TextField label="同库证据（每行一个）" value={links} onChange={revise(setLinks)} rows={3} hint="1–4 条 PR、提交、其他 Issue 或原 Issue 的评论地址" />
+      <TextField label="同库证据（每行一个）" value={links} onChange={revise(setLinks)} rows={3} hint="1–4 条 PR、提交、Actions 运行、Release 标签、其他 Issue 或原 Issue 的评论地址" />
+      {links.trim() && !validEvidence && <small role="status">请填写同一仓库的完整地址，去掉重复项、查询参数和原 Issue 本身。</small>}
+      <small>手工关联，未核验远端状态。请在摘要中说明实际结果。</small>
       <label className="wf-line"><input type="checkbox" checked={complete} onChange={e => revise(setComplete)(e.target.checked)} />
         已完成，提交验收（不选则交还未完成的任务）</label>
     </>}

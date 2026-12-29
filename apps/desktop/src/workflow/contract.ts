@@ -30,7 +30,7 @@ export type NodeSpec = {
   projectNotes?: NotePick[] | undefined
   acceptance: string
   priority: number // 0..9
-  links: string[] // GitHub issue, PR, commit URL, 40-hex commit or worktree:<safe label>
+  links: string[] // GitHub issue, PR, commit, Actions run or release tag URL, 40-hex commit or worktree:<safe label>
 }
 export type Policy = {
   parallel: number // 1..4

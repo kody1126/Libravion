@@ -82,6 +82,48 @@ fn count(st: &Store, table: &str) -> Result<i64> {
 }
 
 #[test]
+fn manual_run_and_release_references_survive_exchange_without_advancing_acceptance() -> Result<()> {
+    let a = desk()?;
+    let b = desk()?;
+    let received = sync(&b, &offer(&a, topic())?, T)?;
+    let claimed = advance(&b, &a, &received, claim(), T + 1)?;
+    let confirmed = advance(&a, &b, &claimed, confirm(120), T + 2)?;
+    let mut handoff = delivery(&confirmed, true);
+    for bad in [
+        "other/repo/actions/runs/123",
+        "example/else/releases/tag/v1",
+        "example/repo/actions/runs/0",
+        "example/repo/actions/runs/012",
+        "example/repo/actions/runs/9007199254740992",
+        "example/repo/actions/runs/32?token=ignored",
+        "example/repo/actions/runs/32/job/17",
+        "example/repo/releases/latest",
+        "example/repo/releases/tag/",
+        "example/repo/releases/tag/../etc",
+        "example/repo/releases/tag/v1..0",
+        "example/repo/releases/tag/v1%2Fother",
+        "example/repo/releases/tag/.hidden",
+        "example/repo/releases/tag/v1.lock",
+        "example/repo/releases/tag/v1#fragment",
+    ] {
+        handoff["evidence"] = json!([format!("https://github.com/{bad}")]);
+        assert!(edit(&b, &confirmed, handoff.clone(), T + 3).is_err(), "{bad}");
+    }
+    let links = json!([
+        "https://github.com/example/repo/pull/23",
+        format!("https://github.com/example/repo/commit/{}", "a".repeat(40)),
+        "https://github.com/example/repo/actions/runs/52471203437",
+        "https://github.com/example/repo/releases/tag/v0.2.0-Preview.13"
+    ]);
+    handoff["evidence"] = links.clone();
+    let received = advance(&b, &a, &confirmed, handoff, T + 4)?;
+    assert_eq!(received["info"]["status"]["state"], "delivered");
+    assert_eq!(get(&a, &received, T + 5)?["card"]["events"][2]["action"]["evidence"], links);
+    assert!(edit(&a, &received, json!({"kind":"accept","comment":links[2]}), T + 6).is_err());
+    Ok(())
+}
+
+#[test]
 fn exchange_scopes_roles_keeps_all_attempts_and_never_issues_permissions() -> Result<()> {
     let a = desk()?;
     let b = desk()?;

@@ -2,6 +2,7 @@ import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { act, closeComponentServer, loadDesktopModule, React, TestRenderer, textOf } from './componentHarness.mjs'
 import { templates } from '../src/workflow/templates.ts'
+import { githubKind, normalizeEvidence, relayEvidence } from '../src/workflow/evidence.ts'
 import { issue, layers, linkProblem } from '../src/workflow/model.ts'
 
 globalThis.window = globalThis
@@ -875,6 +876,67 @@ async function stopReview(ui) {
   await ui.input('停止证据类型','hostExit')
   await ui.input('本次停止核对评论地址',issueUrl+'#issuecomment-60')
 }
+
+test('manual references support a run and a case-sensitive tag, never a branch, query or foreign receipt', () => {
+  const root = 'https://github.com/example/demo/'
+  const release = root + 'releases/tag/Preview-13.1'
+  const run = root + 'actions/runs/52471203437'
+  assert.equal(normalizeEvidence('https://github.com/Example/Demo/releases/tag/Preview-13.1'), release)
+  assert.equal(githubKind(run), 'Actions 运行')
+  assert.equal(githubKind(release), 'Release')
+  assert.equal(linkProblem([run, release, commit]), '')
+  assert.ok(relayEvidence(issueUrl, [run, release, issueUrl + '#issuecomment-11', root + 'pull/14']))
+  for (const tail of ['actions/runs/0','actions/runs/01','actions/runs/123?token=x','actions/runs/9007199254740992',
+    'actions/runs/123/job/456','releases/latest','releases/tag/./more','releases/tag/%2F','releases/tag/test..a',
+    'releases/tag/one.lock','releases/tag/v1#fragment','tree/main']) {
+    assert.ok(linkProblem([root + tail]), tail)
+    assert.equal(relayEvidence(issueUrl, [root + tail]), false)
+  }
+  for (const values of [[issueUrl], [run, run], [run.replace('demo', 'external')], [release.replace('demo', 'demo2')],
+    [root + 'issues/45#issuecomment-50'], [issueUrl + '#issuecomment-18446744073709551616']]) {
+    assert.equal(relayEvidence(issueUrl, values), false)
+  }
+})
+
+test('the delivery form keeps a release tag intact and labels a manual run as unverified', async t => {
+  const { list, pending } = pendingReceipt()
+  const run = 'https://github.com/example/demo/actions/runs/124'
+  const tag = 'https://github.com/example/demo/releases/tag/v1.0.1-RC'
+  let change
+  const ui = await mount(t, req => {
+    if (req.op === 'list') return []
+    if (req.request.op === 'list') return { ...list, items: [pending.info] }
+    if (req.request.op === 'read') return pending
+    assert.equal(req.request.op, 'change')
+    change = req.request.action
+    const card = { ...pending.card, events: [...pending.card.events,
+      { actor:'bob', at:time, previous:pending.digest, action:change }] }
+    const digest = '2'.repeat(64)
+    return { ...pending, card, digest, version:'7'.repeat(64), allowed:[],
+      packet: JSON.stringify({protocol:'libravion.task.v2',card,digest}),
+      info: { ...pending.info,revision:4,status:{...pending.info.status,state:'delivered'} } }
+  })
+  await ui.click(/^工作流/)
+  await ui.click('任务接续卡')
+  await ui.click(/^核对布局/)
+  await ui.click('交付或交还')
+  await ui.input('交付摘要与未解决问题', '构建记录已登记')
+  await ui.input('已经发生的操作','未写入')
+  await ui.input('原实例和下游停止依据','已核对退出回执，无下游任务')
+  await stopReview(ui)
+  const ack = ui.all('input').filter(n => n.props.type === 'checkbox')[1]
+  await ui.input('同库证据（每行一个）', run.replace('demo','another'))
+  await ui.input(ack,true)
+  assert.ok(ui.button('保存本次记录').props.disabled)
+  await ui.input('同库证据（每行一个）', run + '\n' + tag.replace('demo','Demo'))
+  await ui.input(ack,true)
+  assert.equal(ui.button('保存本次记录').props.disabled,false)
+  await ui.click('保存本次记录')
+  assert.deepEqual(change.evidence, [run,tag])
+  assert.equal(change.complete,false)
+  assert.match(ui.text(), /手工关联，未核验远端状态/)
+  assert.match(ui.text(), /Actions 运行.*Release.*v1\.0\.1-RC/s)
+})
 
 test('an edit after confirming a handoff invalidates the acknowledgment and cannot mark completion by default', async t => {
   const {list,pending}=pendingReceipt()

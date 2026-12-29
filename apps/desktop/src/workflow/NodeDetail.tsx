@@ -1,3 +1,4 @@
+import { githubKind } from './evidence'
 import { linkedSession } from './destination'
 import { useState } from 'react'
 import { conversationText } from '../conversationText'
@@ -22,7 +23,13 @@ type Args = Pick<WorkflowPanelProps, 'onOpenSession' | 'sessions'> & {
 }
 
 export function Evidence({ items }: { items: string[] }) {
-  return <ul className="wf-evidence">{items.map((item, index) => <li key={index}><code>{conversationText(item)}</code></li>)}</ul>
+  return <ul className="wf-evidence">{items.map((item, index) => {
+    const kind = githubKind(item)
+    return <li key={index}>
+      {kind && <small>{kind} · 未核验远端状态　</small>}
+      <code>{conversationText(item)}</code>
+    </li>
+  })}</ul>
 }
 
 function Isolation({ flow, run, disabled, change }: Pick<Args, 'flow' | 'run' | 'disabled' | 'change'>) {
