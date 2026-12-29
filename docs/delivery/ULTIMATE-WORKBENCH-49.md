@@ -139,6 +139,16 @@ git diff --check ab6aa0d5..HEAD
 - 真实 Provider 发送、Antigravity 连接与计费未授权，仍为 BLOCKED。
 - 浅色主题此前从未被本审计真正测量，本轮首次；首页、设置与会话面的浅色覆盖仍依赖视觉矩阵。
 
+### 原生引擎复验与探针修正（续）
+
+原生 WKWebView 探针只依赖 Xcode 命令行工具，不需要安装、签名或屏幕录制，因此它此前被 471 暂停挡住并不成立。本轮实跑：
+
+- `webkit-matrix` 原 17 个状态全过：dpr=2、无横向溢出、滚动条占位 0、rail / conversation / activity 三个面板键盘可达、字体栈为系统栈。
+- **探针从未真正写入主题偏好。** Swift 多行字符串里的 `+ jsonLiteral(theme) +` 是纯文本，页面存进去的偏好就是这段文字，于是所有真实 shell 的原生截图都是系统外观。fixture 状态从 URL 取主题，所以一直没暴露；新加的入口状态第一个依赖偏好，六个状态里连声称浅色的三个都渲染成深色。已改为 Swift 插值，探针回报读到的偏好，矩阵新增「截图主题必须等于请求主题」的判据；把坏写法放回去，该判据在浅色入口状态上让整轮变红。
+- 入口状态进入原生矩阵：`/harness/index.html?agents=blocked`，深浅各三档宽度，共 23 个状态全过。
+
+界面另在内置后台浏览器复验（不占用前台窗口）：入口态显示引导、无 composer、三张卡片、主操作可达、无内部术语；首页无横向溢出，发送按钮右边缘与控制条右边缘重合；Agent 选择器为五个入口（Codex、DeepSeek Harness、Antigravity、MiniMax Code、Grok Build），三个锁定项各带真实原因，无独立 Cursor 项。
+
 ### 下一步
 
 - 把 `--state firstrun|mac` 纳入常规视觉矩阵运行，并把窄窗矩阵与 ws03b 的主题断言收进同一条命令。
