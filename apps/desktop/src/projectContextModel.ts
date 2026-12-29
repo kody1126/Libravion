@@ -66,12 +66,16 @@ type ImportChange = {
   local: ContextRef | null
   localBody: string | null
 }
+export type PickedFile = FilePreview & { relative: string; stamp: string; content: string | null }
 export type TransferPreview =
+  | { kind: 'file'; data: PickedFile }
   | { kind: 'import'; data: FilePreview & { digest: string; changes: ImportChange[] } }
   | { kind: 'export'; items: ContextRef[]; data: FilePreview & { existing: string | null; backup?: string } }
   | { kind: 'git'; data: FilePreview }
 export type SourceSelection = { snapshot: string; needle: string; hit: number }
 type TransferRequests = {
+  previewFile: [Record<string, never>, PickedFile | null]
+  confirmFile: [{ review: Review; relative: string; stamp: string; lines: [number, number] | null; body: string }, ContextRef]
   previewGitExcerpt: [{ selection: SourceSelection }, FilePreview]
   confirmGitExcerpt: [{ selection: SourceSelection; review: Review }, ContextRef]
   previewImport: [object, Extract<TransferPreview, { kind: 'import' }>['data']]

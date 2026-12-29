@@ -109,6 +109,7 @@
 }
 .pc-empty span, .pc-dialog small, .pc-metadata { font-size: var(--lr-type-12); color: var(--sub); }
 .pc-dialog .pc-foot small { flex: 1 1 156px; }
+.pc-dialog .pc-actions input[type="number"],
 .pc-dialog .pc-field :is(select, textarea), .pc-dialog .pc-actions select {
   padding: 8px 10px;
   color: var(--ink);
@@ -123,6 +124,8 @@
 }
 .pc-dialog .pc-field :is(select, textarea) { width: 100%; }
 .pc-dialog .pc-actions select { width: auto; }
+.pc-dialog .pc-actions input[type="number"] { width: 8em; user-select: text; }
+.pc-dialog .pc-file-lines { max-height: 14em; overflow: auto; }
 .pc-dialog textarea { user-select: text; }
 .pc-row, .pc-preview {
   border: 1px solid var(--border);

@@ -37,7 +37,7 @@ const titles = {
   list: '项目上下文', edit: '项目记录', delete: '删除记录', history: '版本历史', origins: '生成摘要时的记录',
   source: '从会话摘录', summary: '确认交接摘要', preview: '交接预览', attached: '本次交接', transfer: '文件预览',
 }
-const transferTitles = { import: '导入 Markdown', export: '导出 Markdown', git: '预览 Git 引用' }
+const transferTitles = { file: '核对项目文件引用', import: '导入 Markdown', export: '导出 Markdown', git: '预览 Git 引用' }
 
 function originText(row: Entry) {
   const origin = row.origin
@@ -228,8 +228,9 @@ export function ProjectContextDialog({ projectId, destination: base, attached, o
 
   function reviewFile(kind: TransferPreview['kind']) {
     const folder = records?.folder
-    if (!folder || !records.transfers) return
+    if (!records?.transfers || !folder?.current) return
     void run(() => reviewTransfer(projectId, folder, kind, selected), preview => {
+      if (!preview) return
       setTransferChoice(noTransferChoice)
       setPage({ type: 'transfer', folder, preview })
     })

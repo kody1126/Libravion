@@ -1045,6 +1045,9 @@ pub(crate) async fn project_context_request(
             action,
         } = &request
         {
+            if matches!(action, transfer::Action::PreviewFile {}) {
+                return transfer::file_reference::pick(&window, project_id, *bound_at_ms);
+            }
             transfer::confirm_write(&window, project_id, *bound_at_ms, action)?;
         }
         let _registry = if matches!(
@@ -1134,6 +1137,7 @@ mod tests {
     mod transfers {
         use super::*;
         include!("project_context/transfer_tests.rs");
+        include!("project_context/file_reference_tests.rs");
     }
 
     mod dispatch {

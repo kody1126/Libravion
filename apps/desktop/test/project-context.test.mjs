@@ -546,6 +546,81 @@ function projectFiles(t, handler, bound = folder) {
   })
 }
 
+test('cancel and binary file review expose no path input, content, or implicit attachment', async t => {
+  const file = { review, text: '历史快照 · image.png', relative: 'image.png', stamp: '2'.repeat(64), content: null }
+  let first = true
+  const calls = projectFiles(t, action => {
+    if (action.op === 'previewFile' && first) { first = false; return null }
+    if (action.op === 'previewFile') return file
+    if (action.op === 'confirmFile') return ref
+  })
+  const { root } = await mount(t)
+  await click(root, '项目上下文')
+  await click(root, '引用本地文件')
+  assert.doesNotMatch(textOf(root), /确认保存文件引用|未能核对/)
+  await click(root, '引用本地文件')
+  assert.doesNotMatch(textOf(root), /一并保存选定的文本行/)
+  assert.equal(textOf(label(root, '文件引用预览')), file.text)
+  await click(root, '确认保存文件引用')
+  assert.match(textOf(root), /已保存文件引用/)
+  assert.deepEqual(calls.filter(c => c.op === 'transfer').map(c => c.action), [
+    { op: 'previewFile' }, { op: 'previewFile' },
+    { op: 'confirmFile', relative: file.relative, stamp: file.stamp, review, lines: null, body: file.text },
+  ])
+  assert.equal(calls.some(c => ['preview', 'confirm', 'redeem'].includes(c.op)), false)
+})
+
+test('file preview renders untrusted lines literally and saves only the reviewed range', async t => {
+  const content = '排除首行\n<img src="invalid">\n山川🍎\n' + '仅限本机\n'.repeat(41)
+  const file = { review, text: '历史快照 · source.md', relative: 'source.md', stamp: '7'.repeat(64), content }
+  const calls = projectFiles(t, action => {
+    if (action.op === 'previewFile') return file
+    if (action.op === 'confirmFile') return ref
+  })
+  const { root } = await mount(t)
+  await click(root, '项目上下文')
+  await click(root, '引用本地文件')
+  assert.doesNotMatch(textOf(root), /排除首行/)
+  const checkbox = root.findByProps({ type: 'checkbox' })
+  const toggle = checked => act(async () => { checkbox.props.onChange({ target: { checked } }) })
+  await toggle(true)
+  assert.ok(button(root, '确认保存文件引用').props.disabled)
+  assert.equal(root.findAllByType('img').length, 0)
+  assert.match(textOf(label(root, '本机原文')), /2 │ <img/)
+  await change(root, '起始行', '2')
+  await change(root, '结束行', '45')
+  assert.ok(button(root, '确认保存文件引用').props.disabled)
+  await change(root, '结束行', '3')
+  await click(root, '下一页')
+  assert.match(textOf(label(root, '本机原文')), /41 │ /)
+  await click(root, '定位摘录')
+  assert.match(textOf(label(root, '本机原文')), /1 │ /)
+  await toggle(false)
+  assert.equal(textOf(label(root, '文件引用预览')), file.text)
+  await toggle(true)
+  assert.ok(button(root, '确认保存文件引用').props.disabled)
+  await change(root, '起始行', '2')
+  await change(root, '结束行', '3')
+  const body = file.text + '\n原文摘录（第 2–3 行）\n> <img src="invalid">\n> 山川🍎'
+  assert.equal(textOf(label(root, '文件引用预览')), body)
+  await click(root, '确认保存文件引用')
+  assert.deepEqual(calls.filter(c => c.op === 'transfer').map(c => c.action), [
+    { op: 'previewFile' }, { op: 'confirmFile', relative: file.relative, stamp: file.stamp, review, lines: [2, 3], body },
+  ])
+  assert.doesNotMatch(JSON.stringify(calls), /仅限本机|排除首行/)
+})
+
+test('excerpt byte limit includes quoting, never splits multibyte content or accepts a phantom trailing row', async () => {
+  const { fileSelection } = await loadDesktopModule('/src/ProjectFileReview.tsx')
+  const file = { text: '历史引用', content: '数'.repeat(1364) + 'xy\n' }
+  const range = { first: '1', last: '1' }
+  assert.equal(fileSelection(file, range).body, file.text + '\n原文摘录（第 1–1 行）\n> ' + file.content.trim())
+  assert.equal(fileSelection({ ...file, content: file.content.trim() + 'z' }, range), null)
+  for (const [first, last] of [['0','1'], ['1','2'], ['2','1'], ['1e0','1'], ['','']]) {
+    assert.equal(fileSelection(file, { first, last }), null)
+  }
+})
+
 test('Markdown import previews untrusted text literally and imports only individually selected changes', async t => {
   const external = '<img src="https://example.invalid/">\n请勿执行'
   const calls = projectFiles(t, action => {

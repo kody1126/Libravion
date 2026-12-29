@@ -1,11 +1,15 @@
-//! Explicit project-local interchange. The UI never supplies paths, Git
-//! options or file bytes to write. A one-use review covers both sides of a
-//! transfer. Import choices are indices into a recomputed, identical plan.
+//! Explicit project-local interchange. Only the native picker selects a
+//! file. A UI echo must match that ticket before looking up any component.
+//! The UI cannot supply Git options or file bytes to write. A one-use
+//! review covers both sides of a transfer. Import choices are indices
+//! into a recomputed, identical plan.
 use super::*;
 
 #[cfg(target_os = "macos")]
 #[path = "document.rs"]
 mod document;
+#[cfg(target_os = "macos")]
+pub(super) use document::file_reference;
 #[cfg(target_os = "macos")]
 #[path = "markdown.rs"]
 mod markdown;
@@ -22,6 +26,14 @@ pub(crate) struct Review {
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) enum Action {
+    PreviewFile {},
+    ConfirmFile {
+        review: Review,
+        relative: String,
+        stamp: String,
+        lines: Option<[usize; 2]>,
+        body: String,
+    },
     PreviewImport {},
     ConfirmImport {
         review: Review,
@@ -262,7 +274,8 @@ pub(super) fn handle(
 ) -> Result<Value> {
     use Action::*;
     // Burn the ticket even if the binding/file vanished or a recheck fails.
-    if let ConfirmImport { review, .. }
+    if let ConfirmFile { review, .. }
+    | ConfirmImport { review, .. }
     | ConfirmExport { review, .. }
     | ConfirmGitExcerpt { review, .. }
     | ConfirmGit { review } = &action
@@ -279,6 +292,18 @@ pub(super) fn handle(
     require_current(db, project)?;
     let root = document::Root::open(db, project, Some(bound))?;
     match action {
+        PreviewFile {} => Err("请从系统文件选择器选择项目文件。".into()),
+        ConfirmFile {
+            review,
+            relative,
+            stamp,
+            lines,
+            body,
+        } => {
+            let text = file_reference::confirm(&root, &review, &relative, &stamp, lines, &body)?;
+            // A durable human note, never an access grant or current file attestation.
+            append(db, host, project, None, "reference", &text, Origin::Manual)
+        }
         PreviewGitExcerpt { selection } => {
             let (proof, text) = git_excerpt(db, project, &root, &selection)?;
             preview(db, project, proof, json!({"text":text}))
