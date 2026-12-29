@@ -13,12 +13,153 @@ pub(crate) struct WorkspaceOwner {
     // Keep this descriptor until AFTER SQLite closes. On Unix, closing even a
     // second descriptor to the inode can release the process's SQLite locks.
     pub(super) database: File,
-    pub(super) _lease: File,
+    _lease: File,
+    path: std::path::PathBuf,
 }
 
-fn regular(path: &Path) -> Result<Option<fs::Metadata>, String> {
+#[cfg(unix)]
+fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    (a.dev(), a.ino()) == (b.dev(), b.ino())
+}
+
+// Use stat on Unix until the SQLite lock has actually been granted. Dropping
+// a second descriptor on BUSY must not unlock an older, same-process writer.
+// A Windows handle without FILE_SHARE_DELETE pins the original name.
+pub(super) struct DatabaseIdentity {
+    #[cfg(unix)]
+    before: fs::Metadata,
+    #[cfg(windows)]
+    pinned: File,
+}
+
+impl DatabaseIdentity {
+    pub(super) fn capture(path: &Path, fresh: bool) -> Result<Self, String> {
+        if regular(path)?.is_none() {
+            if !fresh {
+                return Err(CHANGED.into());
+            }
+            fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(path)
+                .map_err(|_| CHANGED)?;
+        }
+        #[cfg(unix)]
+        let before = regular(path)?.ok_or(CHANGED)?;
+        #[cfg(windows)]
+        let pinned = {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::*;
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(path)
+                .map_err(|_| CHANGED)?;
+            single_file(&file)?;
+            file
+        };
+        Ok(Self {
+            #[cfg(unix)]
+            before,
+            #[cfg(windows)]
+            pinned,
+        })
+    }
+
+    pub(super) fn check(&self, path: &Path) -> Result<(), String> {
+        let current = regular(path)?.ok_or(CHANGED)?;
+        #[cfg(unix)]
+        if !same_file(&self.before, &current) {
+            return Err(CHANGED.into());
+        }
+        #[cfg(windows)]
+        {
+            let _ = current;
+            single_file(&self.pinned)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn bind(self, path: &Path, lease: File) -> Result<WorkspaceOwner, String> {
+        self.check(path)?;
+        #[cfg(unix)]
+        let database = File::open(path).map_err(|_| CHANGED)?;
+        #[cfg(unix)]
+        if !same_file(&self.before, &database.metadata().map_err(|_| CHANGED)?) {
+            return Err(CHANGED.into());
+        }
+        #[cfg(windows)]
+        let database = self.pinned;
+        Ok(WorkspaceOwner {
+            database,
+            _lease: lease,
+            path: path.into(),
+        })
+    }
+}
+
+#[cfg(windows)]
+fn single_file(file: &File) -> Result<(), String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::*;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the File owns the live handle and info is writable for this call.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0
+        || info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) != 0
+        || info.nNumberOfLinks != 1
+    {
+        return Err(CHANGED.into());
+    }
+    Ok(())
+}
+
+impl WorkspaceOwner {
+    pub(crate) fn verify(&self) -> Result<(), String> {
+        let dir = self.path.parent().ok_or(CHANGED)?;
+        let parent = dir.symlink_metadata().map_err(|_| CHANGED)?;
+        if !parent.is_dir() {
+            return Err(CHANGED.into());
+        }
+        let current = regular(&self.path)?.ok_or(CHANGED)?;
+        #[cfg(unix)]
+        if !same_file(&parent, &self._lease.metadata().map_err(|_| CHANGED)?)
+            || !same_file(&current, &self.database.metadata().map_err(|_| CHANGED)?)
+        {
+            return Err(CHANGED.into());
+        }
+        #[cfg(windows)]
+        {
+            let _ = current;
+            single_file(&self.database)?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn compare_state(dir: &Path, expected: &State) -> Result<bool, String> {
+    let disk = read_state(&state_path(dir))?;
+    let exists = disk.is_some();
+    if disk.unwrap_or_default() != *expected {
+        return Err(CHANGED.into());
+    }
+    Ok(exists)
+}
+
+pub(super) fn regular(path: &Path) -> Result<Option<fs::Metadata>, String> {
     match path.symlink_metadata() {
         Ok(meta) if meta.is_file() => {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if meta.file_attributes()
+                    & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+                    != 0
+                {
+                    return Err(CHANGED.into());
+                }
+            }
             #[cfg(unix)]
             {
                 use std::os::unix::fs::MetadataExt;
@@ -47,16 +188,11 @@ pub(super) fn read_state(path: &Path) -> Result<Option<State>, String> {
 
 impl Service {
     pub(super) fn check_startup_state(&self) -> Result<bool, String> {
-        let disk = read_state(&state_path(&self.updater_dir))?;
-        let exists = disk.is_some();
         let loaded = self.inner.lock().map_err(|_| BUSY)?;
-        if disk.unwrap_or_default() != loaded.state {
-            return Err(CHANGED.into());
-        }
-        Ok(exists)
+        compare_state(&self.updater_dir, &loaded.state)
     }
 
-    pub(super) fn claim_workspace(&self, path: &Path) -> Result<File, String> {
+    pub(super) fn claim_workspace(&self, path: &Path) -> Result<(File, bool), String> {
         if path != self.workspace_dir.join("workspace.sqlite3")
             || self.workspace_dir != self.data_root.join("workspace-v1")
             || !self
@@ -108,7 +244,7 @@ impl Service {
                 "已有工作区的数据库为空或缺失，已停止创建新库。请保留现场并核对备份。".into(),
             );
         }
-        Ok(lease)
+        Ok((lease, file.is_none() && !recorded))
     }
 }
 

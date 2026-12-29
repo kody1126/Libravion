@@ -77,6 +77,7 @@ impl Core {
         self.updates.check_workspace()?;
         let store = self.db.lock().map_err(|_| "工作区已锁定".to_owned())?;
         self.updates.admit_workspace()?;
+        store.verify_owner()?;
         Ok(store)
     }
 }
@@ -606,6 +607,12 @@ async fn download_and_launch(
             .create_snapshot(kind, &from, &info.version, &core.db)
             .map_err(|e| format!("创建更新前快照失败，已取消更新：{e}"))?
     };
+    // Copying the workspace can take time. Keep a newly busy or detached
+    // database out of the pending transition, even after snapshot publication.
+    let active = collect_update_tasks(app);
+    if !active.is_empty() {
+        return Ok(blocked_update(active));
+    }
     updates::mark_update_pending(service, kind, &from, &info.version, &snapshot)
         .map_err(|e| format!("保存更新恢复状态失败，已取消更新：{e}"))?;
     let _ = events.send(json!({ "phase": "installing", "version": info.version }));

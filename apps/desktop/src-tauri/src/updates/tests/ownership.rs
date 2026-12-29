@@ -197,3 +197,155 @@ fn prepared_restore_cannot_overwrite_an_unrelated_healthy_workspace() {
     assert!(service.pending_install().unwrap().is_some());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn swap_between_sqlite_open_and_settlement_keeps_the_pending_update() {
+    let root = temp_root("swapped-open");
+    let (data, _, image) = seed_install(&root);
+    let path = with_later_session(&data);
+    let service = Service::load(&data, "2.0.0").unwrap();
+    let state = state_path(&service.updater_dir);
+    let before = fs::read(&state).unwrap();
+    let moved = root.join("original.sqlite3");
+    let result = open_workspace_with_recovery_inner(&service, &path, None, |p| {
+        let store = Store::open(p)?;
+        fs::rename(p, &moved)?;
+        fs::write(p, &image)?;
+        Ok(store)
+    });
+    assert!(result.is_err(), "settled the wrong live file");
+    assert_eq!(fs::read(&state).unwrap(), before);
+    assert_eq!(fs::read(&path).unwrap(), image);
+    assert_eq!(
+        snapshot_names(&Store::open(&moved).unwrap()).1[0],
+        "after snapshot"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_detached_writer_cannot_publish_a_new_backup_or_admit_edits() {
+    let root = temp_root("detached-snapshot");
+    let (data, _, image) = seed_install(&root);
+    let path = with_later_session(&data);
+    let service = Service::load(&data, "2.0.0").unwrap();
+    let (store, _) = open_workspace_with_recovery(&service, &path).unwrap();
+    let moved = root.join("original.sqlite3");
+    fs::rename(&path, &moved).unwrap();
+    fs::write(&path, &image).unwrap();
+    let db = Mutex::new(store);
+    assert!(service
+        .create_snapshot("install", "2.0.0", "3.0.0", &db)
+        .is_err());
+    assert!(!persisted_store_tasks(&db.lock().unwrap()).is_empty());
+    assert!(db
+        .lock()
+        .unwrap()
+        .edit(Edit::Project {
+            name: "foreign".into()
+        })
+        .is_err());
+    assert_eq!(fs::read(&path).unwrap(), image);
+    drop(db);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn stale_updater_cannot_clear_a_different_pending_transition() {
+    let root = temp_root("stale-clear");
+    let (data, _, _) = seed_install(&root);
+    let service = Service::load(&data, "1.0.0").unwrap();
+    let state = state_path(&service.updater_dir);
+    let mut other = service.inner.lock().unwrap().state.clone();
+    other.pending.as_mut().unwrap().started_at += 1;
+    write_json(&state, &other).unwrap();
+    let before = fs::read(&state).unwrap();
+    assert!(service.clear_pending().is_err());
+    assert_eq!(fs::read(&state).unwrap(), before);
+    assert!(service.pending_install().unwrap().is_some());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn stale_updater_cannot_replace_an_unseen_pending_transition() {
+    let root = temp_root("stale-mark");
+    let data = app_data(&root);
+    let current = Service::load(&data, "1.0.0").unwrap();
+    let stale = Service::load(&data, "1.0.0").unwrap();
+    current
+        .mark_pending("install", "1.0.0", "2.0.0", "original")
+        .unwrap();
+    let state = state_path(&current.updater_dir);
+    let before = fs::read(&state).unwrap();
+    assert!(stale
+        .mark_pending("install", "1.0.0", "3.0.0", "replacement")
+        .is_err());
+    assert_eq!(fs::read(&state).unwrap(), before);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn valid_but_empty_sqlite_is_not_an_upgrade_success() {
+    let root = temp_root("empty-sqlite");
+    let (data, _, _) = seed_install(&root);
+    let path = data.workspace_dir.join("workspace.sqlite3");
+    fs::rename(&path, root.join("original.sqlite3")).unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("VACUUM")
+        .unwrap();
+    let before = fs::read(&path).unwrap();
+    assert!(before.len() >= 100);
+    let service = Service::load(&data, "2.0.0").unwrap();
+    let state = state_path(&service.updater_dir);
+    let pending = fs::read(&state).unwrap();
+    assert!(open_workspace_with_recovery(&service, &path).is_err());
+    assert_eq!(fs::read(&state).unwrap(), pending);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert!(!service.recovery_dir().exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn launch_requires_the_published_database_and_same_non_sqlite_payload() {
+    for kind in ["install", "rollback"] {
+        for change in ["database", "staged", "live", "extra", "omitted", "none"] {
+            let root = temp_root(change);
+            let data = app_data(&root);
+            let (from, to) = if kind == "install" {
+                ("1.0.0", "2.0.0")
+            } else {
+                ("2.0.0", "1.0.0")
+            };
+            let service = Service::load(&data, from).unwrap();
+            let db =
+                Mutex::new(Store::open(&data.workspace_dir.join("workspace.sqlite3")).unwrap());
+            let msg = data.workspace_dir.join("native-preview/preview.json");
+            fs::create_dir_all(msg.parent().unwrap()).unwrap();
+            fs::write(&msg, PREVIEW_FIXTURE).unwrap();
+            let snapshot = service.create_snapshot(kind, from, to, &db).unwrap();
+            let copy = service
+                .updater_dir
+                .join("snapshots")
+                .join(&snapshot)
+                .join("workspace-v1");
+            let staged = copy.join("native-preview/preview.json");
+            match change {
+                "database" => fs::write(copy.join("workspace.sqlite3"), b"damaged").unwrap(),
+                "staged" => fs::write(&staged, b"altered").unwrap(),
+                "live" => fs::write(&msg, b"late write").unwrap(),
+                "extra" => fs::write(copy.join("not-in-original"), b"unexpected").unwrap(),
+                "omitted" => fs::remove_file(&staged).unwrap(),
+                _ => {}
+            }
+            let permitted = mark_update_pending(&service, kind, from, to, &snapshot).is_ok();
+            assert_eq!(permitted, change == "none", "{kind} {change}");
+            assert_eq!(service.pending_install().unwrap().is_some(), permitted);
+            assert!(copy.is_dir());
+            drop(db);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+}

@@ -126,6 +126,13 @@ pub(crate) fn copy_database(db: &Connection, destination: &Path) -> Result<()> {
 }
 
 impl Store {
+    pub(crate) fn verify_owner(&self) -> std::result::Result<(),String> {
+        if let Some(owner) = &self.1 {
+            owner.verify()?;
+        }
+        Ok(())
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         Self::open_with_backup_sync(path, crate::native_preview::sync_parent_dir)
     }
@@ -134,13 +141,25 @@ impl Store {
         path: &Path,
         sync_parent: fn(&Path) -> std::io::Result<()>,
     ) -> Result<Self> {
-        let db = Connection::open(path)?;
+        // A nonempty SQLite file with no workspace schema is not a
+        // first launch. In particular VACUUM can produce a valid empty
+        // database which must not settle a pending upgrade.
+        let existing = path != Path::new(":memory:") && path.try_exists()?;
+        let nonempty = existing && path.metadata()?.len() > 0;
+        let db = if existing {
+            Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?
+        } else {
+            Connection::open(path)?
+        };
         db.busy_timeout(std::time::Duration::from_millis(500))?;
         // Only the owner may reconcile interrupted turns. Keep this lock for the window lifetime.
         db.execute_batch(
             "PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE;",
         )?;
         let version = db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
+        if version == 0 && nonempty {
+            return Err("现有数据库缺少工作区版本，已保留原文件，请核对备份。".into());
+        }
         if (1..WORKSPACE_SCHEMA_VERSION_I64).contains(&version) && path != Path::new(":memory:") {
             #[cfg(target_os = "macos")]
             crate::mac_desktop::check_upgrade(path, version)
@@ -256,6 +275,7 @@ impl Store {
     /// Create a consistent SQLite snapshot while the live connection keeps
     /// its exclusive lock. Used immediately before launching an installer.
     pub fn backup_to(&self, destination: &Path) -> Result<()> {
+        self.verify_owner()?;
         if destination.exists() {
             return Err("备份目标已存在，拒绝覆盖".into());
         }
@@ -326,6 +346,7 @@ impl Store {
     }
 
     pub fn edit(&mut self, edit: Edit) -> Result<Value> {
+        self.verify_owner()?;
         let tx = self.0.transaction()?;
         use Edit::*;
         let selecting = matches!(&edit, Select { .. } | Project { .. } | Session { .. });
