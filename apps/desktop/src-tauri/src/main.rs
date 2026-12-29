@@ -1030,7 +1030,12 @@ fn main() {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::ExitRequested { api, .. } = &_event {
                 if let Some(window) = _app.get_webview_window("main") {
-                    if !close_workspace(&window) { api.prevent_exit(); }
+                    if !close_workspace(&window) {
+                        api.prevent_exit();
+                        if window.is_visible().unwrap_or(false) {
+                            mac_desktop::close_refused();
+                        }
+                    }
                 } else if let Some(host) = _app.try_state::<local_resources::mcp_inspect::Host>() {
                     if !host.begin_close() { api.prevent_exit(); }
                 }
