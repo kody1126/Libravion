@@ -1,5 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import katex from 'katex'
 import { act, closeComponentServer, loadDesktopModule, React, TestRenderer, textOf } from './componentHarness.mjs'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -189,4 +191,29 @@ test('a quote inside a quote is still read as a quote', () => {
 test('an answer with a deep quote still renders in the conversation', () => {
   const renderer = render('> '.repeat(8000) + 'text')
   assert.match(textOf(renderer.root), /text/)
+})
+
+test('KaTeX rendering options enforce trust false, maxSize 10, maxExpand 1000, and safe error fallback', () => {
+  const src = readFileSync(new URL('../src/Markdown.tsx', import.meta.url), 'utf8')
+  assert.match(src, /trust:\s*false/)
+  assert.match(src, /maxSize:\s*10/)
+  assert.match(src, /maxExpand:\s*1000/)
+  assert.match(src, /throwOnError:\s*false/)
+
+  const options = { displayMode: false, throwOnError: false, strict: false, trust: false, maxSize: 10, maxExpand: 1000 }
+  const hrefHtml = katex.renderToString('\\href{https://example.com}{click} \\url{https://example.com}', options)
+  assert.equal(/<a\b/i.test(hrefHtml), false, 'trust:false must not emit anchor tags')
+  assert.equal(/href=/i.test(hrefHtml), false, 'trust:false must not emit href attributes')
+
+  const imgHtml = katex.renderToString('\\includegraphics{https://example.com/a.png}', options)
+  assert.equal(/<img\b/i.test(imgHtml), false, 'trust:false must not emit img tags')
+
+  const bombHtml = katex.renderToString('\\def\\a{\\a\\a}\\a', options)
+  assert.match(bombHtml, /katex-error/, 'macro expansion bomb must stop at maxExpand and fall back safely')
+
+  const ruleHtml = katex.renderToString('\\rule{999em}{999em}', options)
+  assert.equal(/999em/.test(ruleHtml), false, 'maxSize must clamp oversized rules')
+
+  const badHtml = katex.renderToString('\\frac{1}{', options)
+  assert.match(badHtml, /katex-error/, 'malformed TeX must render safe fallback without throwing')
 })

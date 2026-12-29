@@ -20,7 +20,14 @@ function MathFormula({ value, display }: { value: string; display: boolean }) {
     const node = ref.current
     if (!node) return
     try {
-      katex.render(value, node, { displayMode: display, throwOnError: false, strict: false })
+      katex.render(value, node, {
+        displayMode: display,
+        throwOnError: false,
+        strict: false,
+        trust: false,
+        maxSize: 10,
+        maxExpand: 1000,
+      })
     } catch {
       node.textContent = value
     }
