@@ -9,7 +9,7 @@ import { transportFixture } from './providerFixture.mjs'
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { closeComponentServer, loadDesktopModule, textOf, React, TestRenderer, act } from './componentHarness.mjs'
+import { buttonByText, closeComponentServer, loadDesktopModule, textOf, React, TestRenderer, act } from './componentHarness.mjs'
 import {
   AGENT_BADGE_CODES,
   AGY_BLOCK_REASON,
@@ -317,6 +317,44 @@ test('a Quick Start draft stays assigned to the Agent the card explicitly select
   assert.deepEqual(destinations, ['codex'])
   await act(async () => { r.unmount() })
 })
+test('the search overlay opens a project with no sessions and never restores or sends implicitly', async () => {
+  const picked = []
+  const props = { ...baseProps(), sessions: [], groups: [],
+    projects: [{ id: 9, name: '实验 数据', archived: true }, { id: 4, name: '实验 数据' }, { id: 3, name: 'Café' }],
+    onSelectProject: id => picked.push(id), onSelectSession: () => assert.fail(),
+    onStartCodexSession: () => assert.fail(), onStartPreviewSession: () => assert.fail(),
+  }
+  const r = await mount(props)
+  try {
+    const root = r.root
+    const input = () => root.findByProps({ role: 'combobox' })
+    const options = () => root.findAllByProps({ role: 'option' })
+    await act(async () => root.findAllByType('button').find(n => textOf(n).includes('搜索')).props.onClick())
+    await act(async () => input().props.onChange({ target: { value: '数据 实验' } }))
+    assert.equal(options().length, 0)
+    await act(async () => buttonByText(root.findByType('dialog'), '项目').props.onClick())
+    assert.equal(input().props['aria-label'], '搜索项目')
+    assert.equal(options().length, 2)
+    assert.match(textOf(options()[0]), /实验 数据 · 2已归档项目/)
+    assert.match(textOf(options()[1]), /实验 数据 · 1项目/)
+    const enter = extra => act(async () => input().props.onKeyDown({
+      key: 'Enter', nativeEvent: {}, currentTarget: { value: '数据 实验' }, preventDefault() {}, ...extra,
+    }))
+    await enter({ nativeEvent: { isComposing: true } })
+    assert.deepEqual(picked, [])
+    await act(async () => r.update(React.createElement(Alpha2App, { ...props, projects: [...props.projects].reverse() })))
+    assert.equal(options()[1].props['aria-selected'], true)
+    await act(async () => r.update(React.createElement(Alpha2App, { ...props, projects: props.projects.slice(1) })))
+    await enter({})
+    assert.deepEqual(picked, [])
+    await act(async () => options()[0].props.onClick())
+    assert.deepEqual(picked, [4])
+    assert.equal(root.findAllByType('dialog').length, 0)
+  } finally {
+    await act(async () => r.unmount())
+  }
+})
+
 test('search and inbox are one viewport overlay at a time and Escape dismisses it', async () => {
   const css = readFileSync(new URL('../src/alpha2.css', import.meta.url), 'utf8')
   assert.match(css, /\.alpha2-overlay\s*\{[^}]*position:\s*fixed;[^}]*inset:\s*0;/s)

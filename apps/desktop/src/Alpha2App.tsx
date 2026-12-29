@@ -298,6 +298,16 @@ export function Alpha2App(props: Alpha2AppProps) {
     setInboxOpen(false)
   }
 
+  function openProject(projectId: number | null) {
+    if (projectId === null) {
+      openHome()
+      return
+    }
+    setRequestedProjectId(projectId)
+    props.onSelectProject(projectId)
+    setView('project')
+  }
+
   const [sending, setSending] = useState<ReadonlySet<AgentId>>(() => new Set())
   const sendingRef = useRef(sending)
   // Reserve synchronously: two Enter/click handlers may run before a render.
@@ -660,15 +670,7 @@ export function Alpha2App(props: Alpha2AppProps) {
         inboxCount={props.pendingDecisions.length}
         projects={projects}
         activeProjectId={props.activeProjectId}
-        onSelectProject={projectId => {
-          if (projectId === null) {
-            openHome()
-            return
-          }
-          setRequestedProjectId(projectId)
-          props.onSelectProject(projectId)
-          setView('project')
-        }}
+        onSelectProject={openProject}
         onCreateProject={props.onCreateProject}
       />
 
@@ -982,7 +984,7 @@ export function Alpha2App(props: Alpha2AppProps) {
 
       {searchOpen && (
         <SessionSearchDialog sessions={props.sessions} projects={projects}
-          onSelectSession={openSession} onClose={closeSearchOverlay} />
+          onSelectSession={openSession} onSelectProject={openProject} onClose={closeSearchOverlay} />
       )}
       {manage && (
         <SessionOrganization target={manage} archived={props.archivedSessions ?? []} projects={projects}
