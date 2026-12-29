@@ -17,7 +17,7 @@ export function macRecovery(state?: PreviewAgentState): Recovery | null {
   }
   if (!status) {
     // Stale snapshots from earlier hosts had only a blocking reason.
-    if (state?.reason?.startsWith('无法确认 ACP 进程已退出')) return unknown
+    if (typeof state?.reason === 'string' && state.reason.startsWith('无法确认 ACP 进程已退出')) return unknown
     return null
   }
   const ticket = typeof status.ticket === 'string' && /^[a-f0-9]{64}$/.test(status.ticket) ? status.ticket : ''
@@ -73,9 +73,13 @@ export function macRecovery(state?: PreviewAgentState): Recovery | null {
   }
 }
 
-export function macConnectionIssue(state?: PreviewAgentState): string {
+export function macConnectionWarning(state?: PreviewAgentState) {
   const recovery = macRecovery(state)
-  if (recovery) return recovery.label + '。请在「Agent 与账户」核对本机运行时。'
-  if (state?.macLifecycle?.phase === 'failed') return '上次连接失败。请在「Agent 与账户」查看原因。'
-  return ''
+  if (recovery) return { label: recovery.label, reason: recovery.label + '。请在「Agent 与账户」核对本机运行时。' }
+  return state?.macLifecycle?.phase === 'failed'
+    ? { label: '连接失败', reason: '上次连接失败。请在「Agent 与账户」查看原因。' } : null
+}
+
+export function macConnectionIssue(state?: PreviewAgentState): string {
+  return macConnectionWarning(state)?.reason ?? ''
 }

@@ -4,9 +4,16 @@
     await until('desktop', () => one('.mac-shell'))
     await until('local', () => button('暂时跳过'))
     await click('skip', () => button('暂时跳过'))
-    window.dispatchEvent(new Event('libravion:open-agent-settings'))
-    const card = await until('agent', () => one('article[aria-label="Antigravity 连接管理"]'))
     const waiting = innerWidth === 1024
+    const state = waiting ? '退出待核对' : '进程仍在运行'
+    const chip = await until('chip', () => one('#agent-dock-antigravity')?.title.includes(state) &&
+      one('#agent-dock-antigravity'))
+    expect('noQuota', chip.title.includes('额度未知') && !chip.querySelector('.status-dot.is-ready'))
+    await click('details', () => chip)
+    const popover = await until('detailsOpen', () => one('#agent-dock-details'))
+    expect('sameStatus', popover.textContent.includes(state) && !popover.textContent.includes('检查安装'))
+    await click('manage', () => button('管理 Agent 与账户', popover))
+    const card = await until('agent', () => one('article[aria-label="Antigravity 连接管理"]'))
     const seen = () => card.textContent
     const privateUi = /RAW_SHOULD|启用本机运行|连接运行时|对话未启用|读取模型与额度|可对话|已授权 · 可连接/
     await until('receipt', () => seen().includes(waiting ? '退出待核对' : '进程仍在运行'))

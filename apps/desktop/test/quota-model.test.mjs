@@ -339,3 +339,21 @@ test('a zero, disabled or stale model group is local to its runtime, window and 
   state.install.isolation.quotaAllowed = false
   assert.equal(hint(), '')
 })
+
+test('unresolved personal ACP owners quarantine even a stale ready receipt across all four slots', () => {
+  for (const [id,key] of [['antigravity','antigravity'],['minimax-code','minimax-code'],
+    ['deepseek-harness','dsh'],['grok-build','cursor-agent']]) {
+    const previewSnapshot = { sessions:[], agents:{ [key]: {
+      connected:true, connecting:false, blocked:false, safeToStart:true, authState:'verified',
+      runtime:'old', install:{ available:true, isolation:{ quotaAllowed:true } },
+      macLifecycle:{ authorized:true, phase:'unconfirmed' },
+    } } }
+    const view = previewQuota(id, { noProviderMode:false, previewSnapshot, manifests }, null, nowMs)
+    assert.equal(view.connection, '退出待核对')
+    assert.equal(view.allowed, null)
+    assert.equal(view.status, '额度未知')
+    assert.match(view.readBlock, /Agent 与账户/)
+    assert.deepEqual(view.models, [])
+    assert.equal(previewQuota(id, { noProviderMode:true, previewSnapshot, manifests }, null, nowMs).connection, '离线')
+  }
+})

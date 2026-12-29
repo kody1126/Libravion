@@ -1,3 +1,4 @@
+import { macConnectionWarning } from './macRuntimeRecovery.ts'
 import { antigravityWindows, QUOTA_LIVE_MS } from './antigravityQuota.ts'
 import { grokRuntimeVerified, isLegacyGrok } from './productAgents.ts'
 // Read-only projections. Provider units and model buckets are never pooled.
@@ -131,6 +132,12 @@ export function previewQuota(id: Exclude<QuotaAgent, 'codex'>, host: QuotaHost, 
   const preview = host.previewSnapshot
   const offline = hostUnavailable(host, auth)
   const pending = host.noProviderMode == null
+  const slot = id === 'deepseek-harness' ? 'dsh' : id === 'grok-build' ? 'cursor-agent' : id
+  const warning = offline ? null : macConnectionWarning(preview?.agents?.[slot])
+  if (warning) {
+    return { ...view, state: 'unavailable', connection: warning.label, status: '额度未知',
+      title: '没有可核对的当前额度', hint: warning.reason, readBlock: warning.reason }
+  }
   // The old preview slot did not bind the launched product to its receipt.
   // Neither a historical Cursor/Grok login nor IDE detection identifies it.
   if (id === 'grok-build') {
