@@ -124,7 +124,7 @@ export type Alpha2AppProps = {
   onChangeSession?: ChangeSession
   onNewConversation?: () => void
   onSelectSession: (session: UnifiedSession) => void
-  projects: readonly { id: number; name: string }[]
+  projects: readonly import('./sessionSearch').SearchProject[]
   activeProjectId: number | null
   onSelectProject: (projectId: number | null) => void
   onCreateProject: () => void

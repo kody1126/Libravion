@@ -3,6 +3,7 @@ import { streamingContextUsage } from './providers/contextUsage'
 import { invoke } from '@tauri-apps/api/core'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Check, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ProjectArchiveControl, type ArchiveProject, type ProjectFiling } from './ProjectArchiveControl'
 import { ActivityPanel } from './ActivityPanel'
 import { useAutomaticConnection, useProviderAccess } from './providers/useProviderAccess'
 import { ContinuityPanel } from './ContinuityPanel'
@@ -211,7 +212,7 @@ function previewDraftKey(session: PreviewSession) {
 type Item = { id: number; name: string }
 type Resource = Item & { text: string }
 type Snapshot = {
-  projects: Item[]
+  projects: ArchiveProject[]
   sessions: Item[]
   sessionDirectory?: (Item & {
     projectId: number | null
@@ -1016,6 +1017,29 @@ export function Desktop() {
       }
     })
 
+  // Archive changes only affect filing. Neither a late receipt nor a refresh
+  // should replace an intervening transcript or change the active project.
+  function fileProject(edit: ProjectFiling) {
+    const version = projectNavigationVersion.current
+    return run('正在整理项目', async () => {
+      const next = await queueSelection(async () => {
+        if (version !== projectNavigationVersion.current || project?.id !== edit.id) throw new Error('项目已切换。')
+        try {
+          return await read(edit)
+        } catch {
+          // A reply can be lost after commit. Read once without resubmitting.
+          return read()
+        }
+      })
+      if (version !== projectNavigationVersion.current) return
+      if (next.project !== edit.id) throw new Error('项目已切换，请重新打开。')
+      setData(previous => previous ? { ...previous, projects: next.projects } : previous)
+      const row = next.projects.find(item => item.id === edit.id)
+      if (!row || row.name !== edit.expectedName || row.archived !== edit.archived ||
+          row.archiveRevision !== edit.expectedRevision + 1) throw new Error('请核对项目当前的归档状态。')
+    })
+  }
+
   // Selection writes are ordered independently of sends. Superseded responses
   // must not paint an old transcript or redirect an editor to another project.
   function select(projectId: number | null, sessionId: number | null = null, host: HostSelection | null = null) {
@@ -1307,7 +1331,7 @@ export function Desktop() {
   // The project labels reach the sidebar rows. A fresh array every render
   // would rebuild the whole tree, so they follow the workspace snapshot.
   const projectLabels = useMemo(
-    () => data?.projects.map(item => ({ id: item.id, name: item.name })) ?? [],
+    () => data?.projects.map(({ id, name, archived }) => ({ id, name, ...(archived === true ? { archived } : {}) })) ?? [],
     [data?.projects],
   )
 
@@ -2511,6 +2535,8 @@ export function Desktop() {
             <Pencil />
           </button>
         </div>
+        <ProjectArchiveControl key={JSON.stringify([project.id, project.name, project.archiveRevision])}
+          project={project} disabled={!!busy || switching} change={fileProject} />
       </div>
 
       <ProjectFolderCard projectId={project.id} />

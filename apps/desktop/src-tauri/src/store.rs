@@ -41,6 +41,7 @@ pub(crate) fn prior_fixture(db: &Connection, version: u32) -> Result<()> {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Edit {
     SessionLifecycle(crate::session_lifecycle::Change),
+    ProjectArchive(crate::project_archive::Change),
     Project {
         name: String,
     },
@@ -329,6 +330,7 @@ impl Store {
         }
         match edit {
             SessionLifecycle(change) => crate::session_lifecycle::apply(&tx, change)?,
+            ProjectArchive(change) => crate::project_archive::apply(&tx, change)?,
             Project { name } => {
                 tx.execute(
                     "INSERT INTO projects(name) VALUES (?)",
@@ -408,7 +410,7 @@ impl Store {
         };
         Ok(json!({
             "project":project,"session":session,
-            "projects":list("SELECT json_object('id',id,'name',name) FROM projects WHERE ?1 IS NULL ORDER BY id DESC",None)?,
+            "projects":crate::project_archive::directory(db)?,
             // Navigation across projects needs identity and attention, never other transcripts.
             "sessionDirectory":crate::session_lifecycle::directory(db)?,
             "sessions":list("SELECT json_object('id',id,'name',name) FROM sessions s WHERE project IS ?

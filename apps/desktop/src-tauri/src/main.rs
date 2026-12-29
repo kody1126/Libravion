@@ -45,6 +45,7 @@ mod stop;
 mod store;
 mod tier1a_ipc;
 mod session_lifecycle;
+mod project_archive;
 mod project_folder;
 mod project_git;
 mod workflow;
@@ -79,6 +80,9 @@ impl Core {
 fn workspace(window: tauri::WebviewWindow, core: State<'_, Core>, edit: Option<Edit>) -> Ipc<Value> {
     // Keep the same registry → DB order as execute/reconcile, including the
     // gap before a live turn has acquired a SQLite reservation.
+    if matches!(&edit, Some(Edit::ProjectArchive(_))) {
+        only_main_window(&window)?;
+    }
     let _lifecycle = if matches!(
         &edit,
         Some(Edit::SessionLifecycle(_) | Edit::RenameSession { .. })

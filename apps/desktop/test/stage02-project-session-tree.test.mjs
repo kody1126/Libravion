@@ -71,9 +71,11 @@ test('reload accepts only the selected project and local identity, never replays
 
 const { Desktop } = await loadDesktopModule('/src/Desktop.tsx')
 let root, renderer, directory, project, selected, edits, hold, preview, hostOps
+let filing = null
 function snapshot() {
   return structuredClone({
-    projects, project, session: selected, sessionDirectory: directory, resources: [],
+    projects: projects.map(item => filing && item.id === 1 ? { ...item, ...filing.row } : item),
+    project, session: selected, sessionDirectory: directory, resources: [],
     sessions: directory.filter(s => s.projectId === project && !s.archived),
     turns: selected ? [{ id: selected, prompt: '消息-' + selected, state: 'completed', reply: '回复-' + selected }] : [],
   })
@@ -92,6 +94,12 @@ globalThis.__TAURI_INTERNALS__ = {
         if (waiting) await waiting.promise
         selected = edit.session
         project = edit.project
+      } else if (edit.kind === 'projectArchive') {
+        if (edit.id !== project || edit.expectedRevision !== filing.row.archiveRevision) throw Error('stale')
+        filing.row.archived = edit.archived
+        filing.row.archiveRevision++
+        if (filing.gate) await filing.gate.promise
+        if (filing.drop) throw Error('lost after commit')
       } else if (edit.kind === 'renameSession') {
         const original = directory.find(row => row.id === edit.id)
         if (edit.expected.revision !== original.lifecycleRevision || edit.expected.projectId !== original.projectId ||
@@ -138,6 +146,7 @@ globalThis.__TAURI_INTERNALS__ = {
 
 after(closeComponentServer)
 afterEach(async () => {
+  filing = null
   storage.clear()
   if (renderer) await act(async () => renderer.unmount())
   renderer = null
@@ -188,6 +197,64 @@ test('project selection queues in order, a late receipt never paints or sends in
   await click('个人草稿')
   assert.equal(input().value, '未发草稿')
   assert.equal(hostOps.some(op => op.op === 'send'), false)
+})
+
+test('project filing needs confirmation and readback, survives restart and never reparents a conversation', async () => {
+  filing = { row: { archived: false, archiveRevision: 0 }, drop: true }
+  await mount()
+  const before = structuredClone(directory)
+  await click('周报 · 1')
+  await click('归档项目')
+  assert.match(textOf(root), /保留会话、文件夹和授权/)
+  await click('取消')
+  assert.deepEqual(edits.map(edit => edit.kind), ['select'])
+  await click('归档项目')
+  const confirm = buttonByText(root, '确认归档项目').props.onClick
+  await act(async () => { confirm(); confirm() })
+  assert.deepEqual(edits.slice(1), [{ kind: 'projectArchive', id: 1, expectedName: '周报',
+    expectedRevision: 0, archived: true }])
+  assert.equal(project, 1)
+  assert.match(textOf(root), /项目已归档/)
+  assert.match(textOf(root), /已归档项目/)
+  assert.ok(byLabel('管理会话 讨论 · Codex'))
+  assert.deepEqual(directory, before)
+  await click('周报 · 2')
+  await act(async () => renderer.unmount())
+  await mount(false)
+  assert.equal(project, 2)
+  assert.equal(byLabel('展开周报 · 1'), undefined)
+  const group = root.findByProps({ className: 'project-archive-group' })
+  const toggle = group.findByType('button')
+  assert.equal(toggle.props['aria-expanded'], false)
+  await act(async () => { toggle.props.onClick() })
+  assert.ok(byLabel('展开周报 · 1'))
+  await click('周报 · 1')
+  filing.drop = false
+  await click('恢复项目')
+  assert.deepEqual(edits.at(-1), { kind: 'projectArchive', id: 1, expectedName: '周报',
+    expectedRevision: 1, archived: false })
+  assert.doesNotMatch(textOf(root), /已归档项目/)
+  assert.deepEqual(directory, before)
+  assert.equal(hostOps.some(op => ['connect', 'send', 'sessionLifecycle'].includes(op.op)), false)
+})
+
+test('a late project archive receipt cannot redirect a selection or replace a draft', async () => {
+  const gate = Promise.withResolvers()
+  filing = { row: { archived: false, archiveRevision: 0 }, gate }
+  await mount()
+  await click('个人草稿')
+  await act(async () => input().onChange({ target: { value: '保留本地草稿' } }))
+  await click('周报 · 1')
+  await click('归档项目')
+  await click('确认归档项目')
+  assert.equal(edits.at(-1).kind, 'projectArchive')
+  await click('个人草稿')
+  await act(async () => { gate.resolve(); await gate.promise })
+  assert.equal(selected, 1)
+  assert.equal(project, null)
+  assert.equal(input().value, '保留本地草稿')
+  assert.match(textOf(root), /已归档项目/)
+  assert.equal(edits.filter(edit => edit.kind === 'projectArchive').length, 1)
 })
 
 test('only the exact idle Codex snapshot can be renamed and a receipt must confirm the new title', () => {
