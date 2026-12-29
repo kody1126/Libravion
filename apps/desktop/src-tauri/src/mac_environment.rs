@@ -824,7 +824,11 @@ mod tests {
         let data = snapshot(None);
         assert_eq!(before, crate::provider_stats::start_counts());
         assert_eq!(data["offline"], false);
-        assert_eq!(data["tools"]["agents"].as_array().unwrap().len(), 6);
+        // Compatibility aliases must never create a sixth product entry.
+        let ids = data["tools"]["agents"].as_array().unwrap().iter()
+            .map(|row| row["id"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, ["codex", "antigravity", "deepseek-harness", "minimax-code", "grok-build"]);
         assert!(!data.to_string().contains("/Users/"));
         println!("LOCAL_INVENTORY={data}");
     }

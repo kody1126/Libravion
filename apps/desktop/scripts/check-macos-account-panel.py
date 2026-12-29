@@ -69,7 +69,7 @@ if __name__ == "__main__":
         end = source.index("    assert!(matches!(round, 1..=5));", begin)
         preflight = r'''    let round = 2u32;
     let width: u32 = std::env::var("LAYOUT_WIDTH").unwrap().parse().unwrap();
-    assert!(matches!(width, 800 | 1024 | 1280));
+    assert!(matches!(width, 800 | 1024 | 1152 | 1280));
     let home = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join(format!("home-{width}"));
     assert_eq!(std::env::home_dir().unwrap(), home);
     assert!(std::env::var_os("LIBRAVION_DATA_ROOT").is_none());
@@ -93,6 +93,17 @@ if __name__ == "__main__":
                          "if narrow { 560.0 } else { 800.0 })",
                          ".inner_size(width as f64, if width == 800 { 560.0 } else { 720.0 })")
         if exit_cases:
+            # At 1024 inject a failed signal in the disposable crate only.
+            # Otherwise the verified group kill can clear the real helper
+            # before the first frame. 1152 exercises that normal fast path.
+            darwin = crate / "src/native/darwin_session.rs"
+            signal = "let rc = unsafe { kill(-pinned.pgid, SIGKILL) };"
+            darwin.write_text(replace(darwin.read_text(), signal, r"""
+    if include_zombie && std::env::var("LAYOUT_WIDTH").as_deref() == Ok("1024") {
+        println!("S02_STEP=signalDenied");
+        return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into());
+    }
+    """ + signal))
             # Leave production registration, window ACLs, auth aborts and the
             # status/disconnect handlers intact. Only the disposable crate
             # receives a local peer, before the WebView exists.
@@ -158,7 +169,7 @@ if __name__ == "__main__":
         binary.parent.mkdir(parents=True)
         shutil.copyfile(build / "debug/Stage02OfflineSmoke", binary)
         binary.chmod(0o700)
-        for width in ((1024, 1280) if exit_cases else (800, 1024, 1280)):
+        for width in ((1024, 1152, 1280) if exit_cases else (800, 1024, 1280)):
             # Each width must start empty. Chat restoration has its own
             # three-launch test in stage02-macos-smoke.py.
             home = root / f"home-{width}"
@@ -184,6 +195,8 @@ if __name__ == "__main__":
             reports = [line for line in result.stdout.splitlines() if line.startswith("S02_RESULT=")]
             starts = [json.loads(line.split("=", 1)[1]) for line in result.stdout.splitlines()
                       if line.startswith("S02_STARTS=")]
+            if exit_cases:
+                assert result.stdout.splitlines().count("S02_STEP=signalDenied") == int(width == 1024)
             if result.returncode:
                 print([line for line in result.stdout.splitlines() if line.startswith("S02_STEP=")][-8:])
             print("width", width, "exit", result.returncode, *reports, "providerStarts", starts, flush=True)

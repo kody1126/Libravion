@@ -3,7 +3,7 @@
 impl Host {
     pub(crate) fn seed_synthetic_acp_exit_check(&self, width: u32, expected: &Path) {
         use crate::native::darwin_session::ObserveOnlySession;
-        assert!(matches!(width, 1024 | 1280));
+        assert!(matches!(width, 1024 | 1152 | 1280));
         assert_eq!(self.root, expected.join("workspace-v1/native-preview"));
         std::fs::create_dir_all(&self.root).unwrap();
         let agent = PreviewAgent::Antigravity;
