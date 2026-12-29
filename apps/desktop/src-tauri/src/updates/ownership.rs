@@ -101,7 +101,7 @@ impl DatabaseIdentity {
 }
 
 #[cfg(windows)]
-fn single_file(file: &File) -> Result<(), String> {
+pub(crate) fn single_file(file: &File) -> Result<(u32, u32, u32), String> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::*;
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
@@ -112,7 +112,7 @@ fn single_file(file: &File) -> Result<(), String> {
     {
         return Err(CHANGED.into());
     }
-    Ok(())
+    Ok((info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow))
 }
 
 impl WorkspaceOwner {
@@ -147,7 +147,7 @@ pub(super) fn compare_state(dir: &Path, expected: &State) -> Result<bool, String
     Ok(exists)
 }
 
-pub(super) fn regular(path: &Path) -> Result<Option<fs::Metadata>, String> {
+pub(crate) fn regular(path: &Path) -> Result<Option<fs::Metadata>, String> {
     match path.symlink_metadata() {
         Ok(meta) if meta.is_file() => {
             #[cfg(windows)]

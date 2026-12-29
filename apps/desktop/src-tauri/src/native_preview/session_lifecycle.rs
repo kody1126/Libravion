@@ -261,7 +261,10 @@ impl Host {
         if is_reparse(&tmp) || tmp.try_exists().map_err(|_| STALE)? {
             return Err("有未确认的暂存记录，请先核对会话存储。".into());
         }
-        let bytes = fs::read(&self.book_path).map_err(|_| STALE)?;
+        if !self.book_current() {
+            return Err(STALE.into());
+        }
+        let bytes = book_store::read(&self.book_path).map_err(|_| STALE)?.ok_or(STALE)?;
         let disk = parse_book(&bytes).map_err(|_| STALE)?;
         if disk != inner.book {
             return Err(STALE.into());

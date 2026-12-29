@@ -164,6 +164,9 @@ impl Host {
         fresh: bool,
     ) -> crate::Result<String> {
         let inner = self.inner.try_lock().map_err(|_| UNAVAILABLE)?;
+        if !self.book_current() {
+            return Err(UNAVAILABLE.into());
+        }
         let row = session(&inner, project, agent, id).ok_or(UNAVAILABLE)?;
         if fresh && !row.turns.is_empty() {
             return Err("复核或独立复算须使用本项目中全新的会话。".into());
@@ -183,6 +186,9 @@ impl Host {
     }
     pub(crate) fn workflow_source(&self, target: Target<'_>) -> crate::Result<Receipt> {
         let inner = self.inner.try_lock().map_err(|_| UNAVAILABLE)?;
+        if !self.book_current() {
+            return Err(UNAVAILABLE.into());
+        }
         let row =
             session(&inner, target.project, target.agent, target.session).ok_or(UNAVAILABLE)?;
         let (_, saved) = super::workflow_barrier::durable(&self.book_path).ok_or(UNAVAILABLE)?;

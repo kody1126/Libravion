@@ -146,7 +146,7 @@ import {
 } from './messageDerivation'
 import type { PendingDecision } from './GlobalActivityDrawer'
 import { macConnectionIssue } from './macRuntimeRecovery'
-import { lastPermissionDenied, matchesPreviewTurn, previewNotSentUserCopy, type PreviewAgent, type PreviewSession } from './nativePreviewModel'
+import { lastPermissionDenied, matchesPreviewTurn, PREVIEW_STORAGE_NOTICE, previewNotSentUserCopy, type PreviewAgent, type PreviewSession } from './nativePreviewModel'
 import {
   decidePreviewTurn,
   preparePreviewSelection,
@@ -1368,8 +1368,8 @@ export function Desktop() {
   const offline = noProviderMode || agentAuth?.noProviderMode || preview.snapshot?.noProviderMode
   const modeHint = offline ? '离线模式下可查看记录和编辑草稿。'
     : noProviderMode === null ? '尚未确认本机连接权限，暂时无法发送。' : ''
-  const previewHostHint = modeHint || (!preview.snapshot || preview.snapshot.closed || preview.snapshot.storeError
-    ? '暂时无法核对本机会话，请检查连接。' : '')
+  const previewHostHint = preview.snapshot?.storeError ? PREVIEW_STORAGE_NOTICE
+    : modeHint || (!preview.snapshot || preview.snapshot.closed ? '暂时无法核对本机会话，请检查连接。' : '')
   const codexQuotaLimited = needsCodexAccount && readiness.quota === 'exhausted'
   const codexQuotaHint = codexQuotaLimited ? 'Codex 普通额度受限。请刷新额度或手动选择其他 Agent。' : ''
   function composerBlock(agent: AgentId, selectedModel?: string) {

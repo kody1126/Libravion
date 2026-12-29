@@ -75,7 +75,7 @@ impl Host {
         choices: &mut Vec<Value>,
     ) -> Result<(), String> {
         let inner = self.inner.try_lock().map_err(|_| CHANGED)?;
-        if inner.closed || inner.store_error.is_some() {
+        if inner.closed || inner.store_error.is_some() || !self.book_current() {
             return Err(CHANGED.into());
         }
         for row in inner
@@ -106,7 +106,7 @@ impl Host {
         source: &Source,
     ) -> Result<String, String> {
         let inner = self.inner.try_lock().map_err(|_| CHANGED)?;
-        if inner.closed || inner.store_error.is_some() {
+        if inner.closed || inner.store_error.is_some() || !self.book_current() {
             return Err(CHANGED.into());
         }
         let mut matches = inner
@@ -179,6 +179,7 @@ impl Host {
         let connection = inner.connections.get(key).ok_or(HANDOFF_INVALID)?;
         if inner.closed
             || inner.store_error.is_some()
+            || !self.book_current()
             || connection.blocked
             || connection.auth_state == PreviewAuthState::NeedsLogin
             || connection.client.runtime_id() != route.runtime_id
@@ -192,7 +193,7 @@ impl Host {
 
     pub(crate) fn context_session_count(&self) -> Result<i64, String> {
         let inner = self.inner.try_lock().map_err(|_| HANDOFF_INVALID)?;
-        if inner.closed || inner.store_error.is_some() {
+        if inner.closed || inner.store_error.is_some() || !self.book_current() {
             return Err(CHANGED.into());
         }
         i64::try_from(inner.book.sessions.len()).map_err(|_| CHANGED.into())
@@ -212,6 +213,9 @@ impl Host {
         resource_check: Option<Vec<u8>>,
     ) -> Result<(), String> {
         let inner = self.inner.try_lock().map_err(|_| HANDOFF_INVALID)?;
+        if !self.book_current() {
+            return Err(HANDOFF_INVALID.into());
+        }
         let row = fresh(&inner, project, agent, session, model)?;
         if !inner
             .book

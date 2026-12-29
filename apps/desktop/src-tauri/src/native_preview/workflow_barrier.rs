@@ -24,7 +24,7 @@ pub(super) fn durable(path: &Path) -> Option<(Book, Book)> {
     if !std::fs::symlink_metadata(path).ok()?.is_file() {
         return None;
     }
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = book_store::read(path).ok()??;
     let raw: Book = serde_json::from_slice(&bytes).ok()?;
     if serde_json::to_vec_pretty(&raw).ok()? != bytes {
         return None;

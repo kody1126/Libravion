@@ -11,7 +11,9 @@
 mod closing;
 mod ownership;
 mod snapshot_files;
-pub(crate) use ownership::WorkspaceOwner;
+pub(crate) use ownership::{regular, WorkspaceOwner};
+#[cfg(windows)]
+pub(crate) use ownership::single_file;
 use crate::app_data::AppData;
 use crate::store::Store;
 use rusqlite::{Connection, OpenFlags};

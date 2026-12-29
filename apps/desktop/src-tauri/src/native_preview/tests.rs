@@ -9,6 +9,9 @@ use std::sync::Arc;
 #[path = "mac_antigravity_tests.rs"]
 mod mac_antigravity_tests;
 
+#[path = "book_tests.rs"]
+mod book_tests;
+
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 fn temp_root(name: &str) -> PathBuf {
