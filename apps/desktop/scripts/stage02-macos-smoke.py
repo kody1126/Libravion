@@ -144,6 +144,9 @@ def check_store(root, round_number):
             if (len(excerpts) != 1 or excerpts[0][0] != 1 or not excerpts[0][1].startswith("工作树摘录 · ")
                     or "private marker" in excerpts[0][1]):
                 raise RuntimeError("Expected one explicitly saved source excerpt")
+            bindings = conn.execute("SELECT project_id, repository, read_only_enabled FROM project_github_mcp").fetchall()
+            if bindings != [(1, "cedar-lab/field-notes", 0)]:
+                raise RuntimeError("Local binding changed project or granted remote access")
             projects = conn.execute("SELECT project, archived, revision FROM project_sidebar_v1").fetchall()
             if projects != [(1, 1, 1) if round_number == 4 else (1, 0, 2)]:
                 raise RuntimeError("Project archive or restore did not persist across launches")

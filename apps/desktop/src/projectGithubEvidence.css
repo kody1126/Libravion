@@ -1,3 +1,8 @@
+/* The status label shares a flex row with the repository description. */
+.alpha2-github-card .alpha2-card-row > span.control-chip {
+  flex-shrink: 0;
+}
+
 .alpha2-github-card .github-evidence {
   min-width: 0;
   max-width: 100%;

@@ -714,10 +714,10 @@ function ProjectGithubMcpSelection({ projectId }: { projectId: number }) {
       </div>
 
       {binding && savedMatchesInput &&
-        <ProjectGithubNote key={binding.repository} binding={binding} disabled={operation !== null}
+        <ProjectGithubNote key={'note:' + binding.repository} binding={binding} disabled={operation !== null}
           match={result && 'target' in result.data && result.data.data ? result.data.target : null} />}
       {binding?.readOnlyEnabled && savedMatchesInput && operation !== 'disable' &&
-        <GithubEvidenceLookup key={binding.repository} repository={binding.repository} disabled={!canRead}
+        <GithubEvidenceLookup key={'lookup:' + binding.repository} repository={binding.repository} disabled={!canRead}
           read={target => void loadResource(target.resource, target)}
           clear={() => { setResult(null); setError('') }} />}
       {error && <p className="alpha2-github-error" role="status">{error}</p>}

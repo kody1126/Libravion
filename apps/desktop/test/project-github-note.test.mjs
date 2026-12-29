@@ -103,7 +103,8 @@ test('switching back to the same repository ignores a late preview and discards 
   }, () => new Promise(resolve => { finish = resolve }))
 })
 
-test('a read-only switch preserves the draft but invalidates an earlier review', async () => {
+test('a read-only switch preserves the draft but invalidates an earlier review', async t => {
+  const errors = t.mock.method(console, 'error')
   await usingCard(async ({ fill, click, field, calls, root }) => {
     await fill()
     await click('预览项目记录')
@@ -113,6 +114,9 @@ test('a read-only switch preserves the draft but invalidates an earlier review',
     assert.equal(calls.at(-1).request.op, 'discard')
     await click('预览项目记录')
     assert.equal(calls.at(-1).request.note.updatedAtMs, 9)
+    assert.equal(field('同仓库证据').props.value, '')
+    assert.equal(errors.mock.calls.some(call => String(call.arguments[0]).includes('same key')), false,
+      'local note and live lookup must have distinct component identities')
   }, (_, command, args) => command === 'set_project_github_mcp_enabled'
     ? { projectId: args.projectId, repository: args.repository, readOnlyEnabled: true, updatedAtMs: 9 }
     : preview)

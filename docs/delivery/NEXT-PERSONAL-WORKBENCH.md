@@ -13,26 +13,28 @@
 | #69 接收三项回移 · 530 | `3a9fd350c124a4d613ed3bc9f3f71940e42a9752` | `d168575cd9f31909a66ea6ed7c4b67b0035f5bbb` |
 | #71 整套离线回归 · 536 | `67abb1f4438795eb069594c71793463b0e6830fe` | `56fca53474465a5d8661ef9e5b9753f4f2cc18f7` |
 
-研发分支为 `kody1126:collab/next-personal-workbench-49`，唯一比较目标为 `waynewayne893:integration/personal-mvp-s01-s02`。建 PR 时目标在 `a96aa91b`，所以 GitHub 总差异含尚未集成的历史工作。#65 的 `d8f3e97` 和 Astra 已交接的 `6eec749` 在启动输入的历史中。[MiniMax #68](https://github.com/waynewayne893/Libravion/pull/68) 的视觉门禁、布局、键盘与公式增量经 `65d44c3`、`10bf426`、`e7fee48` 分批引入，`a8f522b` 本身不在祖先链。保留 Preview.14 的公开版本号。验收用分支、完整提交和树区分同号构建。最后的说明提交、双平台任务和本机包的精确身份以 #71 和 #49 的固定回执为准。
+研发分支为 `kody1126:collab/next-personal-workbench-49`，唯一比较目标为 `waynewayne893:integration/personal-mvp-s01-s02`。建 PR 时目标在 `a96aa91b`，所以 GitHub 总差异含尚未集成的历史工作。#65 的 `d8f3e97` 和 Astra 已交接的 `6eec749` 在启动输入的历史中。[MiniMax #68](https://github.com/waynewayne893/Libravion/pull/68) 的视觉门禁、布局、键盘与公式增量经 `65d44c3`、`10bf426`、`e7fee48` 分批引入，`a8f522b` 本身不在祖先链。保留 Preview.14 的公开版本号。验收用分支、完整提交和树区分同号构建。后续 GitHub 卡片修复、双平台任务和本机包的精确身份以 #71 和 #49 的固定回执为准。
 
-在同时有两条历史的副本中用两个端点比较。以下命令只读。桌面子树应为 `1bdfdc66978ef20a4160942e7762d29d0bdac224`。如 HEAD 有后续产品变化，请重新验证变化部分。
+在同时有两条历史的副本中用两个端点比较。以下命令只读。请先检出本次回执对应的 #71 固定 Head。桌面子树应为 `6f719692d1c9475bfe063df9172ac13ad04227a5`。536 的 `1bdfdc66978ef20a4160942e7762d29d0bdac224` 用于核对 Rust 源码和此前回归。
 
 ```sh
 current=3a9fd350c124a4d613ed3bc9f3f71940e42a9752
-candidate=67abb1f4438795eb069594c71793463b0e6830fe
-git rev-parse "$candidate^{tree}" "$candidate:apps/desktop" HEAD:apps/desktop
+tested=67abb1f4438795eb069594c71793463b0e6830fe
+candidate=$(git rev-parse HEAD)
+git rev-parse "$candidate^{tree}" "$candidate:apps/desktop" "$tested:apps/desktop"
 git diff --stat "$current" "$candidate" -- apps/desktop/src apps/desktop/src-tauri/src
 git diff --stat "$current" "$candidate" -- apps/desktop/test apps/desktop/src-tauri/tests
-git diff --exit-code "$candidate" HEAD -- apps/desktop
+git diff --exit-code "$tested" "$candidate" -- apps/desktop/src-tauri
+git diff --stat "$tested" "$candidate" -- apps/desktop
 git diff --check 27160bf39f611a91f857220048b19504be357234 HEAD
 ```
 
-相对 530，两个源码目录共 46 文件，增加 2359 行，删除 127 行，含 Rust 内联回归。两个测试目录共 11 文件，增加 688 行，删除 1 行。计入原生窗口验证脚本和 NATIVE_PREVIEW 说明共 59 个文件，增加 3059 行，删除 129 行。分支专属的签发工作流、预览说明及配套工具不在上述统计内。
+相对 530，两个源码目录共 46 文件，增加 2365 行，删除 128 行，含 Rust 内联回归。两个测试目录共 11 文件，增加 692 行，删除 1 行。计入两个原生窗口验证脚本和 NATIVE_PREVIEW 说明共 60 个文件，增加 3092 行，删除 130 行。分支专属的签发工作流、预览说明及配套工具不在上述统计内。
 
 - 继承 506 的公式和包内许可证修正，509 的历史回滚与字体声明。509 → 527 的 18 个提交有 13 个补丁等价。另 5 个分别处理目录准入差异、无界面依赖的额度身份核验、空模型控件、签发前检查和退出夹具。保留下一版的能力卡、精确摘要映射与独立界面，退出夹具已按 Astra 原文同步。工作流、公式解析器、模型控件和该夹具与 527 逐文件比对相同。
 - 已在 537 的只读副本用 530 原版 `verify-mac-signing-input.py check-archive` 复现旧说明标题为 Preview.12、应用为 Preview.14 的冲突，退出 1。#71 仅修正本分支 `.github/mac-preview-request.md` 的版本及候选说明。未改动工作流文件。复验需对实际产物同时校验 Git、许可证、二进制、公钥和结构，不可跳过来源检查。
 - 保留 #69 的签发职责。正式集成时须保留当前版完整的签前来源检查、严格解压、原生安装解析和签名验证。**禁止用本分支的历史签发流程发布**。#71 在运行时补了边界回归。没有改写 #69、分发密钥或启动签发。
-- [#72](https://github.com/waynewayne893/Libravion/pull/72) 在 509 上独立开发。核对 `32cb808` 的 50 个改动路径后，项目查找独立为 `projectSearch.ts`，会话排序文件保持不变。536 与 530 的产品增量未占用该 50 文件中的源码或测试。尚未合并运行 #72。没有引入新的前端依赖、数据库版本、常驻调度器或终端权限。
+- [#72](https://github.com/waynewayne893/Libravion/pull/72) 在 509 上独立开发。核对 `32cb808` 的 50 个改动路径后，项目查找独立为 `projectSearch.ts`，会话排序文件保持不变。本次候选与 530 的产品增量未占用该 50 文件中的源码或测试。尚未合并运行 #72。没有引入新的前端依赖、数据库版本、常驻调度器或终端权限。
 - 共同修复见 [历史回执和退出复现](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8197202901)。530 已接收 `92559a2`、`9a87aa8`、`a554b5e`，对应 `fc334e7`、`f8d8e33`、`3a9fd35`。`git cherry -v HEAD 3a9fd35 e0d13d3` 三项均等价。请勿重复应用。
 
 ## 公开缺陷核销矩阵
@@ -93,7 +95,7 @@ git diff --check 27160bf39f611a91f857220048b19504be357234 HEAD
 
 ## 复验命令与结果
 
-以下为 536 本机结果，所有列出的命令均退出 0。先在一次性副本离线备齐锁文件对应依赖，使用独立 HOME、空数据目录、无账户环境。Mac 启动检查串行运行。真实客户端用例保持排除，不设置启用实机测试的变量。
+以下为 536 本机回归与后续卡片增量验证，所有列出的命令均退出 0。先在一次性副本离线备齐锁文件对应依赖，使用独立 HOME、空数据目录、无账户环境。Mac 启动检查串行运行。真实客户端用例保持排除，不设置启用实机测试的变量。
 
 ```sh
 npm run typecheck
@@ -113,6 +115,12 @@ python3 -B apps/desktop/scripts/test-alpha-package.py
 | Rust 主程序 | 996 通过、0 失败、10 忽略、2 个实机用例过滤。含恢复故障、工作流、更新互锁、进程和历史回执 |
 | 隔离 Tauri 窗口 | 5 次启动。设置页宽度 800、1024、1280，覆盖四个分区、独立窗口、账户与额度卡、拒绝的 IPC、主题和弹层。合成 ACP 退出宽度 1024、1152、1280。所有窗口的客户端启动计数均为零 |
 | 包配置 | 2 项通过。正式核验前先检查缓存，旧宿主缺少本次源码身份，发布边界检查如期拒绝。全新副本构建、映像及迁移复验以交付回执为准 |
+
+本次卡片增量仅涉及 `ProjectGithubMcpCard.tsx`、`projectGithubEvidence.css`、`project-github-note.test.mjs`、`stage02-macos-ui.js` 和 `stage02-macos-smoke.py`。其余桌面源码与 536 相同。
+
+- 实测 800 像素窗口，GitHub 状态标签挤压后导致 506 像素容器溢出至 511。只修正该标签的伸缩。原有五次启动增加了合成仓库本地绑定、重启保留、窄宽两种窗口及只读开关始终关闭的校验。
+- 启用只读时，本地证据和远端查找两个子组件共享 React 标识。专项断言修复前退出 1。拆开标识后，保留草稿并重新预览，完整前端 785 和契约 3 项通过，相关警告由 113 条降为零。
+- 另在临时副本中用固定的合成文件选择结果替代系统面板。首轮混合场景超过 150 秒，拆分后定位到标签溢出。修复后两次启动验证 CSV 第 42–43 行、预览分页、指纹、手工 Issue / PR / CI / 提交关联和重新打开。数据库只含两条明确确认的记录，默认不选中，无消息、无 MCP 授权。未点击真实文件选择框。
 
 GitHub Actions 与本机回归分列。以 [#71 的 Checks](https://github.com/waynewayne893/Libravion/pull/71/checks) 核对固定 Head、实际比较树和各平台步骤。排队、跳过或未运行的项目均不能算作通过。测试修正的来源包括 前端失效的界面断言及 macOS 上依赖调度延迟的退出测试。未放宽产品等待时限。
 

@@ -93,6 +93,25 @@
     expect('finalFlow', !action('批准') && fits())
   }
 
+  // Only bind a synthetic repository locally. No tool permission or live reads.
+  async function checkRepository() {
+    const card = () => one('.project-repository .alpha2-github-card')
+    const name = 'cedar-lab/field-notes'
+    await click('repository', () => one('.project-repository > summary'))
+    if (stage02Round === 4) {
+      const repo = await until('repoInput', () => card()?.textContent.includes('尚未绑定 GitHub 仓库') &&
+        card().querySelector('input[aria-label="GitHub 仓库 owner/repo"]'))
+      edit(repo, name)
+      await click('bindLocal', () => button('保存仓库', card()))
+    }
+    const status = await until('repoOff', () => card()?.textContent.includes('已绑定 ' + name) &&
+      button('开启只读', card())?.getAttribute('aria-pressed') === 'false' &&
+      card().querySelector('.alpha2-card-row > span.control-chip'))
+    expect('repoWidth', checkWidth() && status.scrollWidth <= status.clientWidth + 1 &&
+      card().scrollWidth <= card().clientWidth + 1)
+    await click('foldRepo', () => one('.project-repository > summary'))
+  }
+
   async function checkLocalReview() {
     const git = () => one('.project-git')
     const fits = () => checkWidth() && git().scrollWidth <= git().clientWidth + 1
@@ -293,6 +312,7 @@
       await until('reopened', answer)
       await checkManualWorkflow()
       await checkLocalReview()
+      await checkRepository()
       const group = () => one('.project-archive-group')
       const filed = () => group()?.querySelector('.alpha2-project-row[title=Cedar]') &&
         group()?.querySelector('.alpha2-session-row[title="兰花手记"]') && button('恢复项目')
