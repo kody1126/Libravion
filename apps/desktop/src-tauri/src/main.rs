@@ -829,8 +829,7 @@ fn main() {
             native_preview::mac_personal_acp::enable_mac_agent_runtime,
             #[cfg(target_os = "macos")]
             native_preview::mac_personal_acp::disable_mac_agent_runtime,
-            #[cfg(target_os = "macos")]
-            native_preview::mac_personal_acp::mac_personal_acp_request,
+            // The main native_preview Host is the sole production ACP dispatch.
             #[cfg(target_os = "macos")]
             local_resources::mcp_inspect::inspect_local_mcp,
             #[cfg(target_os = "macos")]

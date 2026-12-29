@@ -22,3 +22,11 @@ test('five product rows reuse cursor-agent only, without deriving a Grok account
   assert.match(view.source,/Cursor/)
   assert.doesNotMatch(view.source,/Grok/)
 })
+
+test('production handler does not admit a second ACP runtime owner', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const main = await readFile(new URL('../src-tauri/src/main.rs',import.meta.url),'utf8')
+  assert.doesNotMatch(main,/mac_personal_acp::mac_personal_acp_request,/, 'main workspace must be the sole production dispatch entry')
+  assert.match(main,/mac_personal_acp::enable_mac_agent_runtime,/)
+  assert.match(main,/mac_personal_acp::disable_mac_agent_runtime,/)
+})

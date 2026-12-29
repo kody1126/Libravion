@@ -1520,6 +1520,12 @@ impl Host {
         }
         #[cfg(target_os = "macos")]
         if let Some(agent) = PreviewAgent::from_key(key) {
+            // An earlier build could admit the same CLI under a second IPC owner.
+            // A legacy marker is unresolved evidence, never silently cleared or ignored.
+            if self.mac_opt_in_root().is_some_and(|root|
+                mac_personal_acp::marker_exists(&root.join("mac-personal-acp"), agent)) {
+                return true;
+            }
             if !inner.connections.contains_key(key) && !inner.connecting.contains(key)
                 && mac_personal_acp::marker_exists(&self.root, agent)
             {

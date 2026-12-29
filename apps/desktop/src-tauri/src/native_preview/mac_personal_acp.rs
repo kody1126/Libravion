@@ -1142,6 +1142,23 @@ mod tests {
     }
 
     #[test]
+    fn legacy_direct_owner_marker_blocks_main_host_and_update() {
+        use crate::native_preview::{Host, Request};
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let data = dir.path();
+        let agent = PreviewAgent::CursorAgent;
+        let marker = acquire_marker(&data.join("mac-personal-acp"), agent).unwrap();
+        let host = Host::new(data.join("native-preview")).with_mac_opt_in_root(data.to_path_buf());
+        let snap = host.handle(Request::Status {}, |_| {}).unwrap();
+        assert_eq!(snap["agents"][agent.key()]["blocked"], true);
+        assert_eq!(snap["agents"][agent.key()]["reason"], super::super::EXIT_UNKNOWN);
+        assert!(!host.active_tasks().is_empty());
+        assert!(host.handle(Request::Connect { agent }, |_| {}).is_err());
+        assert!(marker_exists(&data.join("mac-personal-acp"), agent));
+        drop(marker);
+    }
+
+    #[test]
     fn mac_preview_host_stays_closed_when_unopted_or_tampered() {
         use crate::native_preview::{Host, Request, ALL_PREVIEW_AGENTS, MAC_PREVIEW_CLOSED};
         let data = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
