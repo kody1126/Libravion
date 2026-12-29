@@ -289,14 +289,15 @@ async fn github_mcp_call(
     window: tauri::WebviewWindow,
     core: State<'_, Core>,
     request: github_mcp::ToolCallRequest,
-) -> Ipc<github_mcp::GithubReadResult> {
+    expected_revision: i64,
+) -> Ipc<github_mcp::VerifiedRead> {
     only_main_window(&window)?;
     if provider_stats::no_provider_mode() {
         return Err("offline".into());
     }
     let authorized = {
         let db = core.db()?;
-        github_mcp::authorize_call(&db, &request).map_err(|e| e.code.to_owned())?
+        github_mcp::authorize_revision(&db, &request, expected_revision).map_err(|e| e.code.to_owned())?
     };
     let hold = core.updates.begin_agent_operation().map_err(|_| "busy")?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -313,14 +314,16 @@ async fn github_mcp_call(
         {
             recheck().map_err(|e| e.code.to_owned())?;
             let message = format!(
-                "使用本机 GitHub CLI 登录，通过官方 GitHub MCP 只读端点读取 {}。\n本次操作为 {}。{}不会上传工作区文件。",
+                "使用本机 GitHub CLI 登录，通过官方 GitHub MCP 只读端点读取 {}。\n先核对工具列表，再调用一次 {}。{}不会上传工作区文件。",
                 authorized.repository, authorized.tool, authorized.read_scope(),
             );
             let (send, receive) = std::sync::mpsc::sync_channel(1);
             window.run_on_main_thread(move || {
                 let _ = send.send(mac_desktop::dialog("允许本次 GitHub 读取？", &message, Some("读取一次")));
             }).map_err(|_| "busy")?;
-            if !receive.recv().unwrap_or(false) { return Err("cancelled".to_string()) }
+            if !receive.recv_timeout(std::time::Duration::from_secs(120)).unwrap_or(false) {
+                return Err("cancelled".to_string());
+            }
         }
         github_mcp::call_live_guarded(&authorized, recheck).map_err(|e| e.code.to_owned())
     })

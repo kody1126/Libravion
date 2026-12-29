@@ -243,7 +243,9 @@ test('the existing GitHub card reads a local binding only on expansion and calls
     }
     if (command === 'github_mcp_call') {
       assert.deepEqual(args.request, { projectId: 7, repository, tool: 'list_issues', arguments: { owner: 'fixture', repo: 'docs' } })
+      assert.equal(args.expectedRevision, 123)
       return { source: 'github_mcp', live: true, repository, notice: '合成只读结果', totalCount: 0,
+        discovery: { projectId: 7, revision: 123, tool: 'list_issues', protocol: '2025-06-18', pages: 1 },
         endpoint: 'https://api.githubcopilot.com/mcp/x/issues/readonly', issues: [] }
     }
   }
