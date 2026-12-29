@@ -219,6 +219,24 @@ test('malformed or incomplete values cannot appear as money, a free plan, an unk
   assert.equal(codexFailureDetail({ kind: '__proto__' }), '未取得结果')
 })
 
+test('AGY quota needs a current personal connection, timestamp and unexpired window', () => {
+  const data = { ...host, previewSnapshot: { sessions: [], agents: { antigravity: {
+    connected: true, blocked: false, safeToStart: true, install: { isolation: { quotaAllowed: true } },
+    quota: { status: 'ok', sampledAt: at, detail: 'Weekly 60%', buckets: [
+      { group: 'Gemini', window: 'weekly', resetTime: new Date(nowMs + 20000).toISOString() },
+    ] },
+  } } } }
+  const project = (offset = 0) => previewQuota('antigravity', data, null, nowMs + offset)
+  assert.match(project().hint, /weekly 重置于/)
+  for (const offset of [-1, 20000, LIVE_MS]) {
+    assert.equal(project(offset).state, 'expired')
+    assert.doesNotMatch(project(offset).title, /60%/)
+  }
+  data.previewSnapshot.agents.antigravity.install.isolation.quotaAllowed = false
+  assert.equal(project().state, 'unavailable')
+  assert.ok(project().readBlock)
+})
+
 test('previewQuota surfaces opted-in live AGY quota and verified Cursor connection honestly', () => {
   const agyLive = previewQuota('antigravity', {
     ...host,
@@ -227,7 +245,8 @@ test('previewQuota surfaces opted-in live AGY quota and verified Cursor connecti
       agents: {
         antigravity: {
           label: 'Antigravity', connected: true, connecting: false, blocked: false, safeToStart: true,
-          quota: { status: 'ok', detail: 'Gemini Models: Weekly 75% / 5h 58%', buckets: [] },
+          install: { isolation: { quotaAllowed: true } },
+          quota: { status: 'ok', sampledAt: at, detail: 'Gemini Models: Weekly 75% / 5h 58%', buckets: [] },
         },
       },
       sessions: [],

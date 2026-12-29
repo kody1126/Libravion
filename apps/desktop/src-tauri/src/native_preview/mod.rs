@@ -1099,6 +1099,7 @@ enum OwnedProcess {
     #[cfg(target_os = "macos")]
     MacObserved {
         marker: Option<std::fs::File>,
+        consent: mac_personal_acp::OptInEntry,
     },
 }
 
@@ -1545,7 +1546,7 @@ impl Host {
 
     fn stop_connection(&self, key: &str, conn: &mut Connection) -> bool {
         #[cfg(target_os = "macos")]
-        if let OwnedProcess::MacObserved { marker } = &mut conn.job {
+        if let OwnedProcess::MacObserved { marker, .. } = &mut conn.job {
             if !conn.blocked && conn.hello.session_close {
                 let open_ids: Vec<String> = conn.open.iter().cloned().collect();
                 for sid in open_ids {
@@ -1943,6 +1944,24 @@ impl Host {
         Ok(())
     }
 
+    #[cfg(target_os = "macos")]
+    fn check_mac_consent(&self, agent: PreviewAgent, conn: &Connection) -> Result<(), String> {
+        if let OwnedProcess::MacObserved { consent, .. } = &conn.job {
+            if self.mac_personal_opt_in(agent).as_ref() != Some(consent) {
+                return Err("本机授权已撤销或变化，请断开并重新连接。".into());
+            }
+            self.agent_safe_to_start(agent)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn personal_quota_allowed(&self, conn: &Connection) -> bool {
+        matches!(&conn.job, OwnedProcess::MacObserved { consent, .. }
+            if consent.mode == "personal" && !conn.blocked
+            && self.mac_personal_opt_in(PreviewAgent::Antigravity).as_ref() == Some(consent))
+    }
+
     fn guard_antigravity(&self, agent: PreviewAgent) -> bool {
         if !cfg!(target_os = "macos") || agent != PreviewAgent::Antigravity { return false; }
         #[cfg(target_os = "macos")]
@@ -2324,9 +2343,8 @@ impl Host {
         }
         let result = self.open_connection(agent, manual);
         #[cfg(target_os = "macos")]
-        let initial_quota = if result.is_ok()
-            && agent == PreviewAgent::Antigravity
-            && self.is_mac_personal(agent)
+        let initial_quota = if agent == PreviewAgent::Antigravity
+            && result.as_ref().is_ok_and(|conn| self.personal_quota_allowed(conn))
         {
             mac_personal_acp::read_agy_quota_view().ok()
         } else {
@@ -2408,7 +2426,7 @@ impl Host {
             inner.unconfirmed_exits.insert(
                 key.clone(),
                 UnconfirmedExit {
-                    job: OwnedProcess::MacObserved { marker: Some(marker) },
+                    job: OwnedProcess::MacObserved { marker: Some(marker), consent: opt.clone() },
                     agy_lock: None,
                 },
             );
@@ -2461,7 +2479,7 @@ impl Host {
         };
         Ok(Connection {
             client,
-            job: OwnedProcess::MacObserved { marker: Some(marker) },
+            job: OwnedProcess::MacObserved { marker: Some(marker), consent: opt },
             agy_lock: None,
             hello,
             catalog,
@@ -3631,6 +3649,14 @@ impl Host {
         emit: &mut dyn FnMut(Value),
         mut admission: Option<&mut crate::workflow::Admission>,
     ) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        if let Some(conn) = inner.connections.get(agent.key()) {
+            self.check_mac_consent(agent, conn)?;
+            if agent == PreviewAgent::Antigravity && matches!(conn.job, OwnedProcess::MacObserved { .. })
+                && !self.personal_quota_allowed(conn) {
+                return Err("隔离连接不能使用个人账户额度，已阻止发送。".into());
+            }
+        }
         if text.trim().starts_with(crate::workflow::HEADER) != admission.is_some() {
             return Err(crate::workflow::CHANGED.into());
         }
@@ -3759,8 +3785,13 @@ impl Host {
         #[cfg(target_os = "macos")]
         if self.guard_antigravity(agent) { mac_antigravity::preflight(inner, Some(&selection.model))?; }
         #[cfg(target_os = "macos")]
-        if agent == PreviewAgent::Antigravity && self.is_mac_personal(agent) {
-            mac_personal_acp::verify_agy_live_quota(&selection.model).map_err(|e| e.to_string())?;
+        if agent == PreviewAgent::Antigravity && inner.connections.get(&key)
+            .is_some_and(|conn| matches!(conn.job, OwnedProcess::MacObserved { .. })) {
+            inner.quota.remove(&key);
+            let usage = mac_personal_acp::read_agy_quota_json().map_err(|e| e.to_string())?;
+            inner.quota.insert(key.clone(), mac_personal_acp::parse_agy_quota_view(&usage).map_err(|e| e.to_string())?);
+            mac_personal_acp::check_agy_quota_value(&usage, &selection.model).map_err(|e| e.to_string())?;
+            self.check_mac_consent(agent, inner.connections.get(&key).ok_or(UNKNOWN)?)?;
         }
         {
             let mut slot = self.active.lock().map_err(|_| UNKNOWN)?;
@@ -4025,7 +4056,16 @@ impl Host {
             PreviewAgent::Antigravity => {
                 #[cfg(target_os = "macos")]
                 if self.is_mac_personal(agent) {
-                    let view = mac_personal_acp::read_agy_quota_view().map_err(|e| e.to_string())?;
+                    inner.quota.remove(agent.key());
+                    let conn = inner.connections.get(agent.key()).ok_or("请先连接 Antigravity")?;
+                    self.check_mac_consent(agent, conn)?;
+                    if !self.personal_quota_allowed(conn) {
+                        return Err("隔离或受限连接不能查询个人额度。".into());
+                    }
+                    let view = mac_personal_acp::read_agy_quota_view().unwrap_or_else(|_| json!({
+                        "status":"unavailable", "buckets":[], "detail":"额度查询失败，请稍后重试。"
+                    }));
+                    self.check_mac_consent(agent, conn)?;
                     inner.quota.insert("antigravity".into(), view);
                     return Ok(());
                 }
@@ -4094,7 +4134,8 @@ impl Host {
                             "safe": available,
                             "proven": available,
                             "verifiedCliVersion": "1.6.4",
-                            "quotaAllowed": available,
+                            "quotaAllowed": available && inner.connections.get(agent.key())
+                                .is_some_and(|conn| self.personal_quota_allowed(conn)),
                             "stateFileContention": false,
                             "blockedReason": err_reason,
                             "note": "已由用户显式授权启用 macOS 本机 Antigravity ACP（发送前实时拦截 0%/受限分组，工具权限默认拒绝）。",

@@ -749,7 +749,7 @@ export function agyQuotaView(preview: PreviewSnapshot | null): PartView {
     return {
       state: 'not_read',
       label: QUOTA_STATE_LABELS.not_read,
-      detail: '安全门禁已允许额度查询，但本页尚未接入读取。',
+      detail: '请前往额度中心查看或刷新分组读数。发送时会重新核验。',
       tone: 'is-idle',
     }
   }

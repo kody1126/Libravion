@@ -2704,6 +2704,7 @@ export function Desktop() {
         : macLocal.report?.package === 'missing' || macLocal.report?.package === 'rejected' ? macLocal.report.package : 'restricted',
     }}>
       <QuotaCenter {...accountHost} codexBusy={Boolean(busy || unresolved || activityState.phase === 'process_unknown')}
+        refreshAgy={() => preview.run({ op: 'quota', agent: 'antigravity' })} acpBusy={Boolean(preview.busy || preview.stream)}
         previewSnapshot={preview.snapshot} manifests={manifests} light={light}>
       <Alpha2App
         googleIdentity={googleIdentity}

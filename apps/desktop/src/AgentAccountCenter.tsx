@@ -626,15 +626,12 @@ export function AgentAccountCenter(props: AgentAccountCenterProps) {
           const previewKey = previewKeyFor(agent)
           if (!previewKey) break
           await provider.acp({ op: 'connect', agent: previewKey }, () => {})
-          if (agent === 'antigravity') {
-            await provider.acp({ op: 'quota', agent: 'antigravity' }, () => {}).catch(() => {})
-          }
           await props.onAfterAuthProbe?.()
           if (generation === permissionGeneration.current) {
             setNotice(agent === 'minimax-code'
               ? '已连接 MiniMax Code 隔离运行时。如提示未登录，请在终端运行 mcode --profile libravion-iso login。'
               : agent === 'cursor'
-              ? '已连接 Cursor Agent 运行时。可在主工作台新建会话开始对话。'
+              ? 'Cursor 已连接。登录状态与计费仍须核对，暂不可发送。'
               : `已连接 ${agent === 'antigravity' ? 'Antigravity' : 'DeepSeek Harness'} 运行时，可在主工作台新建会话开始对话。`)
           }
           break

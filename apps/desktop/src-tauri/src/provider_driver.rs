@@ -232,7 +232,10 @@ impl Request {
             (Some(DeepSeekHarness), Op::WindowsDsh { request }) => Route::WindowsDsh(request),
             (Some(id), op) => {
                 let agent = id.acp()?;
-                if id == Cursor
+                // The macOS host checks explicit opt-in and the pinned CLI before
+                // handshake. A handshake does not attest billing or allow turns.
+                let cursor_probe = cfg!(target_os = "macos") && matches!(op, Op::Connect {});
+                if id == Cursor && !cursor_probe
                     && !matches!(
                         op,
                         Op::SessionLifecycle { .. } | Op::Disconnect { .. } | Op::Cancel { .. }

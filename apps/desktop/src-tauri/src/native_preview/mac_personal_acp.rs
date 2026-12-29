@@ -112,10 +112,11 @@ fn write_opt_in(data_root: &Path, ledger: &OptInLedger) -> Result<()> {
 }
 
 pub(super) fn opted_in_entry(data_root: &Path, agent: PreviewAgent) -> Option<OptInEntry> {
-    read_opt_in(data_root)
-        .agents
-        .remove(agent.key())
-        .filter(|entry| entry.enabled)
+    let mut ledger = read_opt_in(data_root);
+    if ledger.schema != 1 { return None; }
+    ledger.agents.remove(agent.key()).filter(|entry| {
+        entry.enabled && matches!(entry.mode.as_str(), "personal" | "isolated")
+    })
 }
 
 fn marker_path(root: &Path, agent: PreviewAgent) -> PathBuf {
@@ -320,17 +321,22 @@ pub(crate) fn check_agy_quota_value(usage: &Value, model_id: &str) -> Result<Str
         .pointer("/command/data/groups")
         .and_then(Value::as_array)
         .ok_or("Antigravity 额度分组格式无法识别，已阻止发送。")?;
-    let group = groups
-        .iter()
-        .find(|g| g["name"].as_str() == Some(target_group))
-        .ok_or("未找到对应模型分组额度，已阻止发送。")?;
+    let mut matching = groups.iter().filter(|g| g["name"].as_str() == Some(target_group));
+    let group = matching.next().ok_or("未找到对应模型分组额度，已阻止发送。")?;
+    if matching.next().is_some() || group.get("disabled").is_some_and(|v| v != false) {
+        return Err("额度分组重复、受限或状态未知，已阻止发送。".into());
+    }
     let buckets = group["buckets"]
         .as_array()
         .filter(|b| !b.is_empty())
         .ok_or("额度分桶缺失，已阻止发送。")?;
     let mut summary = Vec::new();
     for bucket in buckets {
-        let disabled = bucket["disabled"].as_bool().unwrap_or(false);
+        // agy 1.6.4 omits false. A present but malformed value is not false.
+        let disabled = match bucket.get("disabled") {
+            None => false,
+            Some(v) => v.as_bool().ok_or("额度状态未知，已阻止发送。")?,
+        };
         let remaining = bucket["remaining_fraction"].as_f64();
         let name = bucket["name"].as_str().unwrap_or("额度");
         if disabled {
@@ -342,7 +348,10 @@ pub(crate) fn check_agy_quota_value(usage: &Value, model_id: &str) -> Result<Str
         let Some(fraction) = remaining else {
             return Err("额度剩余比例缺失，已阻止发送。".into());
         };
-        if !fraction.is_finite() || fraction <= 0.0 {
+        if !fraction.is_finite() || !(0.0..=1.0).contains(&fraction) {
+            return Err("额度比例异常，已阻止发送。".into());
+        }
+        if fraction == 0.0 {
             return Err(format!(
                 "{target_group} 额度已耗尽（{name} 剩余 0%），已阻止发送以免动用额外 AI Credits。"
             )
@@ -356,6 +365,7 @@ pub(crate) fn check_agy_quota_value(usage: &Value, model_id: &str) -> Result<Str
 pub(super) fn read_agy_quota_json() -> Result<Value> {
     let home = user_home()?;
     let exe = home.join(".local/bin/agy");
+    verify_runtime(PreviewAgent::Antigravity)?;
     let dir = tempfile::Builder::new()
         .prefix("lv-agy-quota-")
         .tempdir_in("/private/tmp")?;
@@ -412,13 +422,17 @@ pub(super) fn parse_agy_quota_view(usage: &Value) -> Result<Value> {
         };
         let mut parts = Vec::new();
         for bucket in buckets {
-            let disabled = bucket["disabled"].as_bool().unwrap_or(false);
+            let disabled = match group.get("disabled") {
+                Some(Value::Bool(true)) => Some(true),
+                Some(Value::Bool(false)) | None => bucket.get("disabled").map_or(Some(false), Value::as_bool),
+                _ => None,
+            };
             let name = bucket["name"].as_str().unwrap_or("额度");
             let fraction = bucket["remaining_fraction"].as_f64();
             let pct = fraction
-                .filter(|f| f.is_finite())
-                .map(|f| (f.clamp(0.0, 1.0) * 100.0).round() as i64);
-            if disabled {
+                .filter(|f| disabled == Some(false) && (0.0..=1.0).contains(f))
+                .map(|f| (f * 100.0).round() as i64);
+            if disabled == Some(true) {
                 parts.push(format!("{name} 已禁用"));
             } else if let Some(p) = pct {
                 parts.push(format!("{name} {p}%"));
@@ -431,8 +445,8 @@ pub(super) fn parse_agy_quota_view(usage: &Value) -> Result<Value> {
                 "bucketName": name,
                 "window": bucket.get("window").and_then(Value::as_str),
                 "disabled": disabled,
-                "remainingPercent": if disabled { Some(0) } else { pct },
-                "usedPercent": if disabled { Some(100) } else { pct.map(|p| 100 - p) },
+                "remainingPercent": if disabled == Some(true) { Some(0) } else { pct },
+                "usedPercent": if disabled == Some(true) { None } else { pct.map(|p| 100 - p) },
                 "resetTime": bucket.get("reset_time").and_then(Value::as_str),
             }));
         }
@@ -441,7 +455,8 @@ pub(super) fn parse_agy_quota_view(usage: &Value) -> Result<Value> {
         }
     }
     Ok(json!({
-        "status": "ok",
+        "status": if buckets_out.is_empty() { "unavailable" } else { "ok" },
+        "sampledAt": now_secs(),
         "detail": summaries.join("；"),
         "buckets": buckets_out,
     }))
@@ -816,11 +831,7 @@ pub(crate) async fn mac_personal_acp_request(
                 if provider_stats::no_provider_mode() || core.control.requested().unwrap_or(true) {
                     return Err("当前运行模式禁止启动本机 Agent".into());
                 }
-                let ledger = read_opt_in(&core.data_root);
-                let opt = ledger
-                    .agents
-                    .get(agent.key())
-                    .filter(|e| e.enabled)
+                let opt = opted_in_entry(&core.data_root, agent)
                     .ok_or("请先在「Agent 与账户」授权启用该本机 Agent。")?;
                 let (fingerprint, _) = verify_runtime(agent).map_err(|e| e.to_string())?;
                 if fingerprint != opt.pinned_fingerprint {
@@ -948,6 +959,11 @@ pub(crate) async fn mac_personal_acp_request(
                 let sid = conn.session_id.clone().ok_or("请先建立会话")?;
                 if agent == PreviewAgent::Antigravity {
                     let model_id = conn.current_model.as_deref().unwrap_or("");
+                    if conn.mode != "personal" || !opted_in_entry(&core.data_root, agent)
+                        .is_some_and(|opt| opt.mode == conn.mode && verify_runtime(agent)
+                            .is_ok_and(|(fp, _)| fp == opt.pinned_fingerprint)) {
+                        return Err("订阅配置与连接不符，请重新授权并连接。".into());
+                    }
                     verify_agy_live_quota(model_id).map_err(|e| e.to_string())?;
                 }
                 let prompt = if attached.is_empty() {
@@ -1057,6 +1073,25 @@ mod tests {
         assert!(check_agy_quota_value(&sample, "gpt-5-unknown").is_err());
         assert!(check_agy_quota_value(&sample, "mystery-model").is_err());
         assert!(check_agy_quota_value(&json!({"status": "ERROR"}), "gemini-4-neon").is_err());
+    }
+
+    #[test]
+    fn malformed_quota_cannot_authorize_or_report_a_valid_balance() {
+        let group = json!({"name":"Gemini Models","buckets":[{"disabled":false,"remaining_fraction":0.6}]});
+        let input = |groups: Value| json!({"status":"SUCCESS","command":{"data":{"groups":groups}}});
+        for field in [json!({"disabled":"false","remaining_fraction":0.7}),
+            json!({"disabled":null,"remaining_fraction":0.3}), json!({"disabled":false,"remaining_fraction":1.2}),
+            json!({"disabled":false,"remaining_fraction":-0.5})] {
+            let mut sample = input(json!([group]));
+            sample["command"]["data"]["groups"][0]["buckets"][0] = field;
+            assert!(check_agy_quota_value(&sample, "gemini-4-neon").is_err());
+            assert!(parse_agy_quota_view(&sample).unwrap()["buckets"][0]["remainingPercent"].is_null());
+        }
+        let mut omitted = input(json!([group]));
+        omitted["command"]["data"]["groups"][0]["buckets"][0].as_object_mut().unwrap().remove("disabled");
+        assert!(check_agy_quota_value(&omitted, "gemini-4-neon").is_ok());
+        assert!(check_agy_quota_value(&input(json!([group, group])), "gemini-4-neon").is_err());
+        assert_eq!(parse_agy_quota_view(&input(json!([]))).unwrap()["status"], "unavailable");
     }
 
     #[test]

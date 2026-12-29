@@ -193,7 +193,7 @@ test('the Alpha.2 agent picker keeps Antigravity visible but locked and offers n
   await act(async () => { r.unmount() })
 })
 
-test('buildCursorManifest keeps legacy connected runtimes blocked and unlocks verified macOS opt-in', () => {
+test('buildCursorManifest separates verified macOS handshake from billing and chat admission', () => {
   const legacy = buildCursorManifest({
     state: agentState('Cursor', { connected: true, install: { available: true } }),
     catalog,
@@ -223,9 +223,10 @@ test('buildCursorManifest keeps legacy connected runtimes blocked and unlocks ve
     catalog,
     authStatus: 'signedIn',
   })
-  assert.equal(verifiedConnected.availability, 'ready')
-  assert.equal(verifiedConnected.capabilities.plainTextChat, true)
-  assert.equal(verifiedConnected.models.length, 2)
+  assert.equal(verifiedConnected.availability, 'blocked_by_gate')
+  assert.equal(verifiedConnected.capabilities.plainTextChat, false)
+  assert.match(verifiedConnected.blockReasonUserCopy, /计费/)
+  assert.equal(verifiedConnected.models.length, 0)
 })
 
 test('previewNotSentUserCopy maps Antigravity quota exhaustion and binary drift cleanly', () => {

@@ -21,7 +21,7 @@ import { pageScrollProps, useScrollSurface } from './useOverflowFocus'
 import './quota.css'
 
 type Snapshot = CodexAccountSnapshot
-type Props = QuotaHost & { children?: ReactNode; light?: boolean }
+type Props = QuotaHost & { children?: ReactNode; light?: boolean; refreshAgy?: () => Promise<unknown>; acpBusy?: boolean }
 const QuotaContext = createContext<QuotaView | null>(null)
 const otherViews = ['open-agent-settings', 'open-settings', 'open-search', 'open-diagnostics',
   'open-resources', 'open-updates', 'open-identity', 'new-session']
@@ -78,11 +78,10 @@ function AutoRefresh({ readAt, refresh }: { readAt: number | null; refresh: () =
 function useClock(snapshot: Snapshot | null) {
   const [tick, advance] = useState(0)
   useEffect(() => {
-    if (!snapshot?.readAt) return
     const now = Date.now()
     const boundaries = [
-      snapshot.readAt * 1000 + LIVE_MS, snapshot.readAt * 1000 + 15 * 60_000 + 1,
-      ...snapshot.quota.buckets.flatMap(quotaWindows).map(w => (w.resetsAt ?? 0) * 1000),
+      (snapshot?.readAt ?? 0) * 1000 + LIVE_MS, (snapshot?.readAt ?? 0) * 1000 + 15 * 60_000 + 1,
+      ...(snapshot?.quota.buckets ?? []).flatMap(quotaWindows).map(w => (w.resetsAt ?? 0) * 1000),
     ]
     const delay = boundaries.reduce((ms, time) => time > now ? Math.min(ms, time - now) : ms, 30_000)
     const update = () => advance(value => value + 1)
@@ -109,6 +108,22 @@ export function QuotaCenter({ children, light, ...nativeHost }: Props) {
   const [failure, setFailure] = useState<{ snapshot: Snapshot | null; message: string } | null>(null)
   const [refusal, setRefusal] = useState<{ epoch: number; offline: boolean } | null>(null)
   const [reading, setReading] = useState(false)
+  const [agyReading, setAgyReading] = useState(false)
+  const [agyError, setAgyError] = useState('')
+  const agyRuntime = nativeHost.previewSnapshot?.agents?.antigravity?.runtime
+  useEffect(() => { setAgyError('') }, [agyRuntime, selected])
+  async function refreshAgy() {
+    if (agyReading || nativeHost.acpBusy || !nativeHost.refreshAgy) return
+    setAgyReading(true)
+    setAgyError('')
+    try {
+      if (!await nativeHost.refreshAgy()) setAgyError('读取失败，请核对连接。')
+    } catch {
+      setAgyError('读取失败，请核对连接。')
+    } finally {
+      setAgyReading(false)
+    }
+  }
   const inFlight = useRef(false)
   // An exited connection can be detected by the account RPC before its
   // runtime event reaches React. Revoke old figures and all refresh actions.
@@ -278,6 +293,12 @@ export function QuotaCenter({ children, light, ...nativeHost }: Props) {
               <div className="quota-toolbar">
                 <h3>{agent.name}</h3>
                 <span className="quota-connection">{view.connection}</span>
+                {selected === 'antigravity' && !view.readBlock && nativeHost.refreshAgy && (
+                  <button tabIndex={0} type="button" className="quota-action quota-refresh" aria-label="刷新 Antigravity 额度"
+                    disabled={agyReading || nativeHost.acpBusy} onClick={() => void refreshAgy()}>
+                    <RefreshCw size={14} aria-hidden="true" />{agyReading ? '刷新中…' : '刷新额度'}
+                  </button>
+                )}
                 {selected === 'codex' && (!blocked || host.codexBusy && view.receipt) && (
                   <button tabIndex={0} type="button" className="quota-action quota-refresh" aria-label="刷新 Codex 额度"
                     disabled={!!blocked || reading} title={blocked ?? '只读核对账户与额度'}
@@ -286,7 +307,9 @@ export function QuotaCenter({ children, light, ...nativeHost }: Props) {
                   </button>
                 )}
               </div>
-              <QuotaDetails view={view} nowMs={nowMs} reading={selected === 'codex' && reading} />
+              {selected === 'antigravity' && agyError ? <p role="alert">{agyError}</p> :
+                <QuotaDetails view={view} nowMs={nowMs}
+                  reading={selected === 'codex' ? reading : selected === 'antigravity' && agyReading} />}
               {selected === 'codex' && !error && mayAutoRefresh(host, auth, active, nowMs) && (
                 <AutoRefresh key={epoch + '/' + active?.accountRevision + '/' + active?.account.planType}
                   readAt={active?.readAt ?? null}

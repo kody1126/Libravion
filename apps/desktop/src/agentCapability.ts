@@ -483,19 +483,19 @@ export function buildCursorManifest(input: CursorManifestInput): AgentCapability
   // A scan can find Grok while an older Cursor process is still serving the
   // catalog. Schema 1 does not attest the launched product for legacy runtimes;
   // only the re-verified macOS opt-in path emits verifiedProduct === 'cursor-agent'.
-  const blocked = verifiedProduct
-    ? gateClosed || !available || hostBlocked || signedOut
-    : gateClosed || !available || hostBlocked || signedOut || connected
+  // The driver permits a verified handshake only. The CLI does not
+  // currently attest subscription-only billing to the host.
+  const blocked = gateClosed || !available || hostBlocked || signedOut || connected
   const manifest: AgentCapabilityManifest = {
     agentId: 'cursor-agent',
     displayName: AGENT_DISPLAY_NAMES['cursor-agent'],
     badgeCode: AGENT_BADGE_CODES['cursor-agent'],
-    availability: blocked ? 'blocked_by_gate' : verifiedProduct && connected ? 'ready' : 'disconnected',
+    availability: blocked ? 'blocked_by_gate' : 'disconnected',
     connecting: state?.connecting === true,
     executionScope: 'local',
-    models: verifiedProduct && !gateClosed && available && !signedOut ? modelsFromCatalog(input.catalog) : [],
+    models: [],
     capabilities: {
-      plainTextChat: verifiedProduct && !blocked && connected,
+      plainTextChat: false,
       attachments: false,
       workspaceWriteAdmitted: false,
       cloudRelayAdmitted: false,
@@ -513,6 +513,8 @@ export function buildCursorManifest(input: CursorManifestInput): AgentCapability
     manifest.blockReasonUserCopy = 'Cursor 当前无法连接，请核对安装或查看诊断。'
   } else if (!verifiedProduct && connected) {
     manifest.blockReasonUserCopy = CURSOR_IDENTITY_UNKNOWN
+  } else if (verifiedProduct && connected && !signedOut) {
+    manifest.blockReasonUserCopy = 'Cursor 已连接，尚不能核验订阅与按量计费边界，暂不可发送。'
   } else if (signedOut) {
     manifest.blockReasonUserCopy = '请先在「设置 › Agent 与账户」核对命令行工具和授权。'
   }

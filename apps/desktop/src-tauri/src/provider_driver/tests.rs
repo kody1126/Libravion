@@ -35,7 +35,7 @@ fn canonical_product_ids_never_infer_a_transport_or_share_a_login() {
         );
         assert_eq!(
             route(json!({"provider":name,"action":{"op":"connect"}})).is_some(),
-            supported
+            supported || (name == "cursor" && cfg!(target_os = "macos"))
         );
     }
     for alias in ["dsh", "cursor-agent", "grok", "Codex", "agent", "unknown"] {
@@ -47,6 +47,10 @@ fn canonical_product_ids_never_infer_a_transport_or_share_a_login() {
         json!({"provider":"codex","action":{"op":"readAccount","request":{"op":"read","refreshToken":true}}}),
         json!({"provider":"antigravity","action":{"op":"windowsDsh","request":{"op":"status"}}}),
         json!({"provider":"cursor","action":{"op":"autoStart"}}),
+        json!({"provider":"cursor","action":{"op":"new"}}),
+        json!({"provider":"cursor","action":{"op":"newInProject","projectId":1}}),
+        json!({"provider":"cursor","action":{"op":"resume","id":"legacy"}}),
+        json!({"provider":"cursor","action":{"op":"send","turn":{"kind":"acp","id":"s","request":"r","text":"x","selection":{"model":"m"}}}}),
         json!({"provider":"deepseek-harness","action":{"op":"newInProject","projectId":1,"agent":"dsh"}}),
         json!({"provider":"codex","action":{"op":"authStatus"}}),
         json!({"action":{"op":"probe"}}),

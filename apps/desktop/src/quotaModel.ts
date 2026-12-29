@@ -168,18 +168,38 @@ export function previewQuota(id: Exclude<QuotaAgent, 'codex'>, host: QuotaHost, 
     ? entry.auth.emailMasked ?? '已授权' : '已授权'
 
   if (id === 'antigravity') {
-    if (connected && state?.quota?.status === 'ok' && state.quota.detail) {
-      view.state = 'live'
-      view.status = '已核对（分组保护）'
-      view.source = 'Antigravity 官方用量页'
-      view.title = state.quota.detail
-      view.hint = '发送前实时核对各模型分组额度，0% 或受限分组自动拦截，不会静默动用额外 AI Credits。'
+    const isolation = state?.install?.['isolation'] as { quotaAllowed?: boolean } | undefined
+    const allowed = connected && isolation?.quotaAllowed === true
+    view.readBlock = allowed ? null : '请先连接已授权的个人运行时。'
+    if (allowed && state?.quota?.status === 'ok' && state.quota.detail) {
+      const sample = (state.quota.sampledAt ?? 0) * 1000
+      const resets = state.quota.buckets.flatMap(bucket => {
+        if (!bucket.resetTime) return []
+        const reset = Date.parse(bucket.resetTime)
+        return Number.isFinite(reset) ? [{ name: bucket.group + ' ' + (bucket.window || bucket.bucketName), reset }] : []
+      })
+      const stale = !Number.isSafeInteger(sample) || sample <= 0 || sample > nowMs ||
+        nowMs - sample >= LIVE_MS || resets.some(item => item.reset <= nowMs)
+      view.state = stale ? 'expired' : 'live'
+      view.status = stale ? '需刷新' : '已核对（分组保护）'
+      view.source = 'Antigravity CLI · agy usage'
+      view.title = stale ? '额度快照已过期，请刷新' : state.quota.detail
+      view.hint = stale ? '历史读数不能确认当前剩余额度。' : [
+        '发送前重新核对所选分组。额度耗尽、受限或无法确认时停止发送。',
+        ...resets.map(item => item.name + ' 重置于 ' + new Date(item.reset).toLocaleString('zh-CN')),
+      ].join(' · ')
+    } else if (allowed) {
+      view.state = 'failed'
+      view.status = '读取失败'
+      view.source = 'Antigravity CLI · agy usage'
+      view.title = '未取得当前额度'
+      view.hint = '请刷新额度或在官方客户端中核对。'
     } else {
       view.state = 'unavailable'
       view.status = '读取受限'
       view.source = 'Antigravity 官方用量页'
       view.title = '已暂停本地额度查询'
-      view.hint = '当前查询工具会访问个人插件配置。请在 Antigravity 中查看各模型的额度与重置时间。'
+      view.hint = '请先连接已授权的个人运行时，或在 Antigravity 中核对额度与重置时间。'
     }
   } else if (id === 'deepseek-harness') {
     view.source = 'DeepSeek Harness 账户钱包'

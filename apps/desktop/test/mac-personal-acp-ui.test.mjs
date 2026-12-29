@@ -101,7 +101,7 @@ test('MacAgentCard exposes enable -> connect -> disconnect/disable and refreshes
   const connectBtn = screen.root.findByProps({ id: 'agent-account-connectPreview-antigravity' })
   await act(async () => { connectBtn.props.onClick() })
   assert.ok(calls.some(([, op, agent]) => op === 'connect' && agent === 'antigravity'))
-  assert.ok(calls.some(([, op, agent]) => op === 'quota' && agent === 'antigravity'))
+  assert.equal(calls.filter(([, op]) => op === 'quota').length, 0, 'host prefetches once, UI must not launch a second CLI')
   assert.equal(refreshes, 2)
 
   calls.length = 0

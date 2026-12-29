@@ -73,8 +73,9 @@ export type PreviewQuotaBucket = {
   bucketId: string
   bucketName: string
   window?: string | null
-  remainingPercent: number
-  usedPercent: number
+  disabled?: boolean | null
+  remainingPercent: number | null
+  usedPercent: number | null
   resetTime?: string | null
 }
 export type PreviewQuota = { status: string; detail?: string | null; sampledAt?: number | null; buckets: PreviewQuotaBucket[] }
