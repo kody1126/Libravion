@@ -1,5 +1,13 @@
 # Personal Stable 01 接续
 
+## #49 个人工作台 · Kody 的 Draft #65
+
+从 [Preview.14 验收矩阵与恢复说明](docs/delivery/ULTIMATE-WORKBENCH-49.md) 接手。独立输入为 #64 Build 440 `ab6aa0d5`。本线使用 `kody1126:collab/ultimate-workbench-49`，评审目标为 `waynewayne893:integration/personal-mvp-s01-s02`。请从 [#65](https://github.com/waynewayne893/Libravion/pull/65) 和 [#49](https://github.com/waynewayne893/Libravion/issues/49) 回读同一候选的 SHA、CI 与产物摘要。
+
+440 的真实 Antigravity 连接未确认退出。保留旧进程、应用和数据。停止重复连接，等待明确授权的现场处理。当前增量仅有离线与隔离窗口证据。签名、真实登录和聊天、安装、合并与发布均需各自授权。#66 的 Preview.13 独立保留。
+
+## 既有候选记录
+
 Asuka 独立实机交付候选 `asuka/personal-434-delivery`（继承 #63 Build 434 `de16e46b`）：[核验证据与剩余门槛](docs/delivery/ASUKA-434-UNIFIED-DELIVERY.md)。Preview.12 仅签名候选，尚未发布或进行真实应用内升级；其他任务分支保持原样。
 
 　　当前任务分支为 `codex/personal-engineering-49`（Draft [PR #63](https://github.com/waynewayne893/Libravion/pull/63) → `integration/personal-mvp-s01-s02`），从 #62 的 Build 429 `6da0dc18d746017f81e204cd9ddd737d3c139118` 接续，正在收口 `0.2.0-preview.11` 唯一签名候选工件。复核本分支的 PR 和[最新矩阵](docs/delivery/PRODUCT-READINESS.md)。下列 Kody 和 AGY 记录只用于追溯，保留原分支。

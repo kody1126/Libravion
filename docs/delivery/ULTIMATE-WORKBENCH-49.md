@@ -1,0 +1,86 @@
+# 个人工作台 · Preview.14 交接与验收
+
+[Issue #49](https://github.com/waynewayne893/Libravion/issues/49) · [Draft PR #65](https://github.com/waynewayne893/Libravion/pull/65) · [产品目标](../GOAL.md) · [历史验收矩阵](PRODUCT-READINESS.md)
+
+本分支供独立复核。真实双 Agent 桌面接续仍为 **HOLD**。请保留已安装应用、当前进程和数据。未经授权不要重试连接、删除退出记录、手工覆盖安装或发布。项目整体处于 **PARTIAL**。
+
+## 从哪里接手
+
+- 提交源为 `kody1126:collab/ultimate-workbench-49`，比较目标为 `waynewayne893:integration/personal-mvp-s01-s02`。目标起点 `a96aa91b6ac25ba6c38860958d84385b6aa65582` 用于比较。直接开发输入为 [#64](https://github.com/waynewayne893/Libravion/pull/64) Build 440，`ab6aa0d5ef16d78880b8f60f3798a8ebc6aa1e5c`，树 `e8ecda7076ce18158b4ff9c745077851c9df3d60`。
+- 用 `git merge-base --is-ancestor` 核对了 #54 `eae6c77a`、#55 `4a24eaae`、#57 `ecfb0b1a`、#58 `99e06f77`、#59 `0b2151c3`、#60 `c0d3183d`、#61 `3b072d40`、#62 `6da0dc18`、#63 `de16e46b` 和 #64，均返回 0。#56 `365b6fb7` 返回 1，保留为研究参考。祖先关系不代表这些 PR 已合入主库。
+- [#66](https://github.com/waynewayne893/Libravion/pull/66) 从 #65 较早的 `ca6b4d66` 分出，`abb095ab` 为独立 Preview.13 交付候选。不要按 Build 数字推断同一份源码，不要复用签名。本线未改签名工作流或发布权限。
+- 以 #65 与 #49 的同一 **完整提交、Git 树和产物摘要** 为准。核对父链可运行 `git diff --name-status ab6aa0d5..HEAD` 和 `git rev-list --count HEAD`。请勿把整个跨仓库比较中的既有变更重复应用到 #64。
+
+## 最新阻塞与复验
+
+[Asuka 的实机记录](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8179789045)与 [#65 复核](https://github.com/waynewayne893/Libravion/pull/65#issuecomment-8179791695)指出，440 连接 Antigravity 后出现活进程与零字节记录，界面却再次允许启用。没有实际握手错误原文，无法从现场推定故障发生在协议、版本、账户或会话列表哪一步。未在此轮访问或处理该进程。
+
+- `e94d39e`、`a773700` 和 `8fc806b` 保留原进程观察器。执行前锁定并写入身份，初始化及会话列表失败分别投影脱敏原因。连接失效会撤销可用会话、模型和额度证据。退出未确认时禁止启动、改授权和更新。Mac 个人运行时需要显式连接。
+- 状态查询不会启动、停止或回收进程，也不会写入系统重启见证。原宿主可请求断开。确认主进程退出、进程组清空及已观察到的残留消失后，仍须由原宿主完成结算。Darwin 进程组观察不能证明所有脱离进程组的后代都已退出。
+- 没有原宿主时，磁盘记录不能用来控制 PID。旧版空文件只可先记录当前现场，再由 Human 保存工作并另行安排系统重启。经系统启动代次变化、相同目录、相同文件和相同见证复核后，用户可明确归档。仅重开应用、同秒时间、文件替换、锁冲突、损坏记录及过期请求均不构成放行证据。其他协议的记录仍由各自宿主管理。
+- `d8bc1c6` 和 `13bc508` 将恢复操作接到账户页及临时原生窗口测试。未恢复前不发消息，不重放任务，不消耗重连次数。会话结果 UNKNOWN 另行核对，即使进程已退也不能假定消息未送达。
+- **旧版本升级限制**。如果 440 的退出记录已经阻止应用内更新，440 自身没有新增的核对入口。请由维护者和 Human 另行批准受信的恢复引导，先验证完整备份及签名。不能通过删文件、更改正式状态、结束陌生进程或关闭 Gatekeeper 进入候选。
+
+## 证据分级与五个 Agent
+
+E1 为源码，E2 为离线自动化，E3 为指定的原生运行时，E4 为已安装应用的实际操作。下表单列旧版实测。隔离的真实 Tauri 窗口可证明界面、IPC 和本机进程路径。合成对端无法证明供应商在线能力。
+
+| 产品 | 身份、模型和额度 | 会话、停止与工程 | 当前判定 |
+| --- | --- | --- | --- |
+| Codex | 继承 app-server，账户、模型目录及读取与当前运行时绑定。普通额度耗尽需手动接续 | 440 上 Asuka 完成一个真实低成本轮次。候选仍须核对两轮、停止、重开、目录及身份。写入和命令未开放 | PARTIAL · 历史 E4，候选 E2 |
+| Antigravity | 个人 ACP。按当前运行时、选中模型组和有效读数核对，零额度、受限、未知或过期不得转用 AI Credits | 继承 [#63 的原生接续](PRODUCT-READINESS.md#真实双-provider-工作流原生验证2026-12-28脱敏摘要)。440 实机连接未结算。当前复验为本地合成故障，未发送 AGY 消息 | BLOCKED · 历史 E3 与 E4 故障，候选 E2 与隔离窗口 E3 |
+| DeepSeek Harness | 复用官方 ACP，隔离配置。缺少可信订阅或额度时不以认证替代计费证明 | 仅在协议明确提供时使用目录、会话及恢复。真实登录、发送、停止、工程和收费路径待批 | PARTIAL · E2，付费发送 BLOCKED |
+| MiniMax Code | 官方 CLI 隔离 profile，登录、权限模式、模型和订阅需分别核对 | 默认不迁移个人库。个人模式的发送、停止与工程仍须独立验证 | PARTIAL · E2，个人迁移与付费发送 BLOCKED |
+| Grok Build | 产品只保留这一项。底层 `cursor-agent` 保留原账户和使用量来源，不把 IDE 发现当成登录 | 历史别名只读解析。可核对允许的握手及历史归属。独立计费、发送、远端恢复与关闭没有准入证据 | PARTIAL · E2，独立远端会话操作 NOT SUPPORTED |
+
+## 需求追溯
+
+编号沿用 [Build 308 的公开逐项对照](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8138435566) 和 [Stable Transition Plan v0.2](https://github.com/waynewayne893/Libravion/blob/3741ee8cccd3ef680b5fca32dd9b692409d94b54/docs/planning/LIBRAVION-STABLE-TRANSITION-PLAN.md)。仅使用公开判据，未取得私人报告、日志或旧 R2 原文。[旧矩阵](PRODUCT-READINESS.md#build-308-独立审计逐项追踪)保留历史结论。以下以本轮五个产品和现有授权为准。实现位置相对 `apps/desktop`。
+
+| 原编号 | 当前实现和可复核的边界 | 证据与待验事项 |
+| --- | --- | --- |
+| 1、36 | ARM64 应用、只读映像、安装和签名，见 `scripts/package-alpha-app-only.py` | PARTIAL · 440 升级 E4，当前包需独立签名、安装与启动核对 |
+| 2–4 | Meridian Atelier、组合输入、窄窗及设置。原生 WebView 800、1024、1280 和独立设置窗口 | PARTIAL · E2、隔离 E3。真人输入法、焦点、显示器与正式账户待验 |
+| 5、34 | 本机发现及固定版本、路径、签名和目录边界。保留既有 Codex 0.179.0 校验 | PARTIAL · E2。官方版本更替、系统代理和目标设备首次使用待审 |
+| 6–9 | `91ccd06` ACP 历史改名，`07d59a5` 项目归档恢复。搜索、移动、选择、归档保留会话及原账户归属 | PARTIAL · E2、隔离 E3。正式项目重启、未决保护和原生接续待验 |
+| 10 | 不增加永久删除 | NOT SUPPORTED · 保留既有范围 |
+| 11–13 | `store`、`updates`、`project_context`。v11 至 v14 迁移与同结构重开分开验证。保留未知请求和暂停工作流 | PARTIAL · E2、隔离 E3。个人正式数据及真实远端会话恢复待验 |
+| 14–17 | Codex 发现、连接、身份、模型、消息和精确停止，见上表及 `native/chat` | PARTIAL · 旧版真实单轮不覆盖当前版多轮与停止 |
+| 18–21 | 其他四个 Agent 见上表。`1903254` 统一产品和历史归属，`d1dd473`、`f7c8beb` 限制额度和接续，`1c8556d` 统一退出提示 | BLOCKED · 真实第二厂商桌面接续与最终清理待验 |
+| 22 | Google 产品身份与各供应商授权分离 | PARTIAL · E2。真实回调、切换和凭据存储待批 |
+| 23–26 | 按已有事件投影流式内容、公开摘要、命令、审批和活动。未返回的信息保持未知 | PARTIAL · E2。真实并发、取消、权限及审阅证据待验 |
+| 27–28 | `project_git` 的工作树、只读搜索、版本化差异意见和原文摘录。`e234427`、`75f6a6a`、`b6bc4e7` 绑定目录和快照 | PARTIAL · E2、隔离 E3。审阅意见不应用补丁，保存摘录不自动发送 |
+| 29–30 | `engineering`、`human_terminal`。保留目录、快照、停止和审批互锁 | BLOCKED · E1/E2。无真实 Agent 工程写入、命令或交互 PTY 许可 |
+| 31–33 | `ae8435d`、`7b3c102` 限制资源范围与版本。`3b45121` 限制已绑定 GitHub MCP 只读发现及请求。`d53523b`、`1e28f1d` 本地 MCP 检查与独立退出证据 | PARTIAL · E2、合成本地对端 E3。文本交接、工具枚举、获批执行分开记录。真实 Skill、GitHub MCP 和外部工具待批 |
+| 35、37 | `d410475` 绑定更新审批，`e53697b` 核对验签后归档内部版本、构建号、提交及信任公钥。Windows 维持既有单 Agent 部署范围 | PARTIAL · [429 到 440 的 E4](https://github.com/waynewayne893/Libravion/issues/49#issuecomment-8178266440) 当时没有非空会话。当前签名升级、自动重启及失败回退待验。Windows 原生 CI 和交叉构建分列 |
+| 工作流与 GitHub | `workflow` 的任务、依赖、所有者、预算、TTL、纠偏和独立审阅。手工接单与真实派发分开。`4beb1e1` 绑定同仓 Actions 和 Release 引用 | PARTIAL · 历史原生合成题接续 E3。真实同项目双 Agent 开发、审阅与中断恢复待验。手工链接不等于 CI 验收 |
+| 本轮交接 | [#49](https://github.com/waynewayne893/Libravion/issues/49) → 任务分支 → [#65](https://github.com/waynewayne893/Libravion/pull/65)。[461 双平台 CI](https://github.com/waynewayne893/Libravion/actions/runs/52484779719) 仅覆盖旧头。Asuka 的 [MCP 增量结论](https://github.com/waynewayne893/Libravion/pull/65#issuecomment-8179569935) 仅至 457 | HUMAN REVIEW REQUIRED · 请以新头对应 Actions、Asuka 独立结论和 Human 决定为准 |
+
+## 最短离线复验
+
+在完整历史和已核验的依赖缓存中使用隔离 HOME、临时目录及无凭据的测试环境。保持真实会话开关关闭。下列命令从仓库根执行。窗口脚本只在 Apple Silicon 和既有依赖环境下使用临时副本。不要把临时测试副本作为安装包交付。
+
+```sh
+npm run typecheck
+npm run build
+npm test
+node --test apps/desktop/src-tauri/tests/desktop.test.mjs
+node apps/desktop/scripts/release-check.mjs --channel preview --version 0.2.0-preview.14 --local
+cargo test --offline --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --bin Libravion -- --test-threads=1 --skip agy_live_native_session_when_authorized --skip minimax_live_native_terminal_settles_through_the_host
+python3 -B apps/desktop/scripts/check-macos-account-panel.py --acp-exit
+python3 -B apps/desktop/scripts/check-macos-account-panel.py
+python3 -B apps/desktop/scripts/stage02-macos-smoke.py
+git diff --check ab6aa0d5..HEAD
+```
+
+- 在代码提交 `1c8556d7832480746423a79de42bffda683df705` 上，类型检查、构建、前端 717 项、桌面配置 3 项、本地版本预检和差异检查返回 0。466 的 Mac Rust 全量为 887 通过、10 忽略、2 个实机测试排除。467 调整短暂锁竞争后，相关原生 131 项通过、2 项忽略。不同范围不相加。
+- `--acp-exit` 的 1024 窗口用合成握手拒绝及延迟退出验证过早断开被拒、状态只读、稍后确认。1280 窗口用未获授权的存活本机模拟进程验证可断开。从真实快捷栏进入账户页，两个窗口退出码均为 0，启动计数均为零。此夹具只加入临时编译副本。常规设置脚本另以 800 宽模拟旧空记录，验证写入见证仍不解锁。系统启动代次变化只在 Rust 测试中模拟。
+- 首轮设置窗口 1024 宽在最后关闭项目上下文时超时。增加弹窗关闭断言和退出诊断后，三个宽度通过。独立复现短暂状态锁会拒绝退出，修复保留连接中、持续占用和未确认退出时的拒绝。首轮超时未能唯一归因。
+
+## Human 验收顺序
+
+1. 请 Asuka 在新固定 SHA 上复核两组退出路径、不同宿主隔离及更新互锁。若真实 440 现场仍存在，先保留原应用和数据，禁止对旧 PID 发停止指令。现场恢复和签名引导先由 Human 选择并批准。
+2. 本机交付目标为备选 DMG 和待签归档，具体产物以固定版本回执为准。由已授权的主库签名节点核对同一固定源、版本和构建号，沿用 Key ID `92BEA8DBFCF8719A`，公钥文本 152 字节，SHA-256 `30f25f24992516dcdd8e6ba9f488820b811a9a9467bd91263547f41ccd59bd90`。使用既有签名流程生成匹配归档的 `.sig`，验签、篡改拒绝后才生成 `latest.json` 和对应校验清单。若另行重建，需重新核对其真实 SHA、构建号和产物摘要，不能混用。
+3. 发布须单独批准。先在隔离数据根演练带非空历史的升级和回退。再由 Human 备份原应用及完整数据，确认无未决任务后，按「设置 → 软件更新 → 检查更新」核对目标。检查重启、版本、pending、lastGoodVersion、项目、会话、未决任务及配置。失败时保留现场，按受信的原版本及配套备份恢复，不手改状态或用旧程序打开新库。Gatekeeper 保持开启，遇拦截即停。
+4. Human 自行登录和验收。若另行许可，先仅做一次 Antigravity 连接、查看状态、断开和检查更新互锁。此项无提示词、无 AI Credits、无付费 API 预算。异常时记录脱敏阶段并停止，不重试。确认可用后再分别批准多轮、取消和同项目双 Agent 工作流，预先限定订阅、模型、轮次与可共享文本。
+5. 真实工程、Human 终端、第三方 Skill 或 MCP 分别限定临时仓库、目录、命令或工具、可见数据、费用上限和回滚点。无授权时外部调用和新增付费预算均为零。保留 `AUTH-B3 REJECTED`、`AUTH-B4-T1A HOLD`、`REVIEWED_HUMAN_PTY=false`。不得自动派发、跨分支合并、上传私人数据或发布。
