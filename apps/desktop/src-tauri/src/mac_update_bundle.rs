@@ -584,6 +584,30 @@ mod tests {
     }
 
     #[test]
+    fn install_consumes_one_exact_gzip_member_across_the_preflight_read_boundary() {
+        // Keep the tar and its CRC intact. A legal gzip comment can put the
+        // member's final byte on either side of a 64 KiB preflight read.
+        let bundle = sample("");
+        assert_eq!(bundle[3], 0);
+        for size in [65535, 65536, 65537] {
+            let mut member = bundle[..10].to_vec();
+            member[3] = 0x10; // FCOMMENT
+            member.resize(size - bundle.len() + 9, b'x');
+            member.push(0);
+            member.extend_from_slice(&bundle[10..]);
+            assert_eq!(member.len(), size);
+            verify_for_kind(&member, VERSION, Some(7), COMMIT, KEY, "install").unwrap();
+            for suffix in [b"\0".as_slice(), bundle.as_slice()] {
+                let trailing = [member.as_slice(), suffix].concat();
+                assert!(
+                    verify_for_kind(&trailing, VERSION, Some(7), COMMIT, KEY, "install").is_err(),
+                    "unexpected suffix accepted after {size} bytes"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn unknown_layout_identity_and_incomplete_or_concatenated_streams_are_refused() {
         for change in [
             "id",
