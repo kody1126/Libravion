@@ -117,6 +117,18 @@ git diff --check ab6aa0d5..HEAD
 - `npm run typecheck` 通过。
 - `scroll-container-audit` 14 个状态，0 不可达、0 卸载。
 
+### 门禁自证（故障注入）
+
+改过的门禁必须能自己响，否则「87/87 绿」只是把尺子换短了：
+
+- 向 `src/alpha2-narrow-window.css` 注入 `.alpha2 .alpha2-topbar-title { min-width: 900px }`（同优先级、后置，可覆盖），窄窗矩阵随即 `topbar.noHorizontalOverflow` **60/87 状态红**；撤掉注入后回到 **0/87 绿**。横向测量报的确实是栏内越界。
+- 主题断言同样自证：修复前 `agentPickerContrastLight` 与 `agentPickerContrastDark` 数值完全相同（9.32 / 9.32），修复后浅色为 **8.24**、深色为 **9.32**，两套对比度各自独立测出。
+- 注入与恢复都在本地工作树内完成，已确认工作树干净，未进入提交。
+
+### 证据位置
+
+本轮截图与报告落在 `Libravion-UX-Evidence-471-UI/`（工作区根目录）：`ws03b/`（7 张截图 + `audit-report.json`）、`visual-matrix/`（首页、入口态、长对话）、`narrow-window/`（`results.json` + 关键窄窗截图）。仓库内可追溯的部分在 `docs/delivery/ULTIMATE-WORKBENCH-49.md` 与提交 `2856908`。
+
 ### 本轮实际读过的界面（Chromium 引擎）
 
 入口引导（深/浅）、首页（1695 / 1440 / 800）、Agent 选择器五入口、设置页、14 轮长对话、窄窗矩阵 87 状态。发送按钮位于输入区右下；五个入口无独立 Cursor 项；入口态无 composer。
