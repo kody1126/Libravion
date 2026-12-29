@@ -213,11 +213,13 @@ export type RuntimeActivityState = {
   lastError: string | null
 }
 
+export type SavedTurnState = 'completed' | 'unknown' | 'pending' | 'note' | 'failed' | 'interrupted'
+
 export type SavedTurnSummary = {
   model: string | null
   requestedEffort: string | null
   effectiveEffort?: string | null
-  state?: 'completed' | 'unknown' | 'pending' | 'note'
+  state?: SavedTurnState
   threadId?: string | null
   turnId?: string | null
   runtimeId?: string | null

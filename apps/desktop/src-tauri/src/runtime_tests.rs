@@ -149,7 +149,7 @@ fn second_turn_gate_changes_never_issue_turn_start() -> Result<()> {
 
 #[test]
 fn lost_ack_and_exit_require_positive_reconciliation() -> Result<()> {
-    for mode in ["lost", "crash", "failed"] {
+    for mode in ["lost", "crash"] {
         let (core, log) = setup(mode)?;
         assert!(core.execute(request(mode, 1, 1)).is_err());
         assert!(core.db()?.thread(1).is_err());
@@ -160,14 +160,6 @@ fn lost_ack_and_exit_require_positive_reconciliation() -> Result<()> {
             .unwrap()
             .iter()
             .any(|e| e["kind"] == "turn.unknown"));
-        if mode == "failed" {
-            assert!(log
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|e| e["kind"] == "turn.failed"));
-            continue;
-        }
         attach(&core, "wrong-client", &log)?;
         assert!(core.execute(request("wrong-client", 2, 1)).is_err());
         assert!(core.reconcile("wrong-client", 1).is_err());
@@ -334,6 +326,7 @@ fn cancellation_requires_both_terminal_and_exit() -> Result<()> {
             assert!(index("turn.terminated") < index("process.exit"));
         }
         assert_eq!(events[index("process.exit")]["data"]["treeConfirmed"], cfg!(windows));
+        assert_eq!(core.db()?.unsettled_turn_count()?, usize::from(!(cfg!(windows) && terminal)));
         if cfg!(windows) && terminal {
             assert!(index("process.exit") < index("stop.confirmed"));
         } else {
@@ -464,5 +457,72 @@ fn dual_runtime_codex_stop_leaves_dsh_prompt_running() -> Result<()> {
     assert_eq!(turn["outcome"]["text"], "before after");
     assert!(host.close());
     std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn ordinary_terminal_needs_identity_and_exit_without_claiming_success() -> Result<()> {
+    for (mode, expected) in [
+        ("failed", "failed"),
+        ("interrupted", "interrupted"),
+        ("start-failed", "failed"),
+        ("empty-done", "failed"),
+    ] {
+        let (core, log) = setup(mode)?;
+        let path = crate::app_data::fixture_dir(mode).join("workspace.sqlite3");
+        let mut db = Store::open(&path)?;
+        db.edit(Edit::Session {
+            project: None,
+            name: "A".into(),
+        })?;
+        *core.db()? = db;
+        assert!(core.execute(request(mode, 1, 1)).is_err());
+        assert!(core.registry.lock().unwrap().connection.is_none());
+        let check = |db: &Store| -> Result<()> {
+            let snapshot = db.snapshot()?;
+            let t = &snapshot["turns"][0];
+            assert_eq!(t["state"], expected, "{mode}");
+            assert_eq!(t["turnId"], "turn-1");
+            assert_eq!(t["prompt"], "hi");
+            assert!(t["reply"].is_null());
+            assert_eq!(db.unsettled_turn_count()?, 0);
+            assert!(db.unresolved(1).is_err());
+            assert!(db.reconcile(1, "turn-1", "invented").is_err());
+            assert!(db.thread(1).is_err());
+            assert!(db
+                .check_request(&request(mode, 1, 1).request_id, "hi")
+                .is_err());
+            Ok(())
+        };
+        check(&*core.db()?)?;
+        drop(core);
+        let db = Store::open(&path)?;
+        check(&db)?;
+        let events = log.lock().unwrap();
+        assert!(events.iter().any(|e| e["kind"] == "turn.failed"));
+        assert!(events.iter().any(|e| e["kind"] == "process.exit"));
+        assert!(!events
+            .iter()
+            .any(|e| e["kind"] == "turn.completed" || e["kind"] == "turn.unknown"));
+        db.0.execute_batch("UPDATE turns SET runtime_id='other'")?;
+        assert_eq!(db.unsettled_turn_count()?, 1);
+        assert_eq!(db.snapshot()?["turns"][0]["state"], "unknown");
+    }
+    Ok(())
+}
+
+#[test]
+fn conflicting_terminal_does_not_prove_success_or_failure() -> Result<()> {
+    for mode in ["conflict-failed", "foreign-failed", "conflict-success"] {
+        let (core, log) = setup(mode)?;
+        assert!(core.execute(request(mode, 1, 1)).is_err(), "{mode}");
+        assert_eq!(core.db()?.unsettled_turn_count()?, 1);
+        assert!(core.db()?.unresolved(1).is_ok());
+        assert!(log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "turn.unknown"));
+    }
     Ok(())
 }

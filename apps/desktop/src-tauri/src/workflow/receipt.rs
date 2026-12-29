@@ -40,8 +40,8 @@ impl Target<'_> {
     }
     fn codex(&self, db: &Connection) -> Result<Receipt> {
         let row=db.query_row(
-            "SELECT s.project,t.session,t.prompt,t.state,t.native_id,t.reply,t.runtime_id,s.thread
-             FROM turns t JOIN sessions s ON s.id=t.session
+            "SELECT s.project,t.session,t.prompt,t.effective_state,t.native_id,t.reply,t.runtime_id,s.thread
+             FROM codex_turns t JOIN sessions s ON s.id=t.session
              JOIN workflow_attempts a ON a.turn_id=t.id AND t.request_id=a.request
              WHERE t.request_id=?",
             [self.request],|row|Ok((row.get::<_,Option<i64>>(0)?,row.get::<_,i64>(1)?,row.get::<_,String>(2)?,
@@ -53,11 +53,16 @@ impl Target<'_> {
         if project != Some(self.project)
             || session.to_string() != self.session
             || hash(&prompt)? != self.proof
-            || state != "completed"
             || [turn, runtime, thread]
                 .iter()
                 .any(|v| v.as_ref().is_none_or(|s| s.trim().is_empty()))
         {
+            return Ok(Receipt::Unknown);
+        }
+        if matches!(state.as_str(), "failed" | "interrupted") {
+            return Ok(Receipt::Failed("原生轮次已失败或中断，请核对会话"));
+        }
+        if state != "completed" {
             return Ok(Receipt::Unknown);
         }
         Ok(match reply.filter(|s| !s.trim().is_empty()) {

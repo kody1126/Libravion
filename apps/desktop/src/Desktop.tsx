@@ -78,6 +78,7 @@ import {
   sessionChoice,
   shortId,
   type RuntimeActivityState,
+  type SavedTurnState,
   type RuntimeEvent,
 } from './runtime'
 import { PROCESS_UNKNOWN_LABEL } from './userCopy'
@@ -121,10 +122,12 @@ import {
   type HostAgentId,
 } from './agentCapability'
 import {
+  codexFailureNotice,
   dshSessionMessages,
   previewStreamMatches,
   previewStreamTargetsSession,
   previewTurnRequiresAttention,
+  verifiedCodexReceipt,
   verifiedNewCodexSession,
   verifiedNewPreviewSession,
   type UnifiedSession,
@@ -238,7 +241,7 @@ type Snapshot = {
     requestId: string | null
     threadId: string | null
     turnId: string | null
-    state: 'completed' | 'unknown' | 'pending' | 'note'
+    state: SavedTurnState
   }[]
 }
 
@@ -371,11 +374,15 @@ export function Desktop() {
   // A lost invoke response is not a negative receipt. When navigation later
   // exposes the owning ledger, settle only that request and that draft revision.
   useEffect(() => {
-    if (!session || !issue?.request || !data?.turns.some(turn =>
-      turn.requestId === issue.request && turn.state === 'completed')) return
+    if (!session || !issue?.request || !data) return
+    const saved = issue.kind === 'send' ? verifiedCodexReceipt(data, issue.submission)
+      : data.turns.find(turn => turn.requestId === issue.request)?.state
+    if (saved !== 'completed' && saved !== 'failed' && saved !== 'interrupted') return
     const id = session.id
     setCodexIssues(prev => prev[id] === issue ? { ...prev, [id]: null } : prev)
-    setDrafts(prev => prev[id]?.request === issue.request ? { ...prev, [id]: { text: '' } } : prev)
+    if (saved === 'completed') {
+      setDrafts(prev => prev[id]?.request === issue.request ? { ...prev, [id]: { text: '' } } : prev)
+    }
   }, [data, session, issue])
   const projectBinding = project ? workspaceBindings[project.id] : undefined
   const continuityGate = useRef(createRequestGate())
@@ -1442,8 +1449,8 @@ export function Desktop() {
           ? grokManifest
           : dshManifest
 
-  const receiptMissing = issue?.kind === 'send' && !unresolved &&
-    (visibleSession?.activity?.requestId !== issue.request || visibleSession.status === 'needs_human')
+  const codexFailure = unresolved || !data ? '' : codexFailureNotice(data.turns)
+  const receiptMissing = issue?.kind === 'send' && !unresolved && !codexFailure
   const previewState = preview.snapshot?.agents[previewAgentKey]
   const unboundProduct = previewAgentKey === 'cursor-agent' && !previewManifest.capabilities.plainTextChat
   const hostReady = !previewHostHint && !preview.busy && !previewState?.connecting
@@ -1465,6 +1472,7 @@ export function Desktop() {
     ? antigravityRestriction(previewState, activePreviewSession.model, nowMs) : ''
   function codexSendHint(): string {
     if (modeHint) return modeHint
+    if (codexFailure) return codexFailure
     if (needsCodexAccount && !unresolved && !stopBlocked) return codexQuotaHint || '请在「Agent 与账户」核对 Codex 连接、账号与额度。'
     if (receiptMissing) return '请重新打开这段会话核对记录，确认前无法再次发送。'
     if (!profileAdmitted) return '当前仅准入纯文本对话模式，发送入口保持关闭。'
@@ -1513,17 +1521,17 @@ export function Desktop() {
           modelId: model,
           thinking: effort,
           canSend:
-            !modeHint && !needsCodexAccount && !receiptMissing && draft.trim().length > 0 &&
+            !modeHint && !needsCodexAccount && !codexFailure && !receiptMissing && draft.trim().length > 0 &&
             !busy &&
             catalogEpoch !== null &&
             selection.ok &&
             !unresolved &&
             profileAdmitted &&
             !stopBlocked,
-          quotaRestricted: codexQuotaLimited && !modeHint && !unresolved && !stopBlocked && !receiptMissing &&
+          quotaRestricted: codexQuotaLimited && !codexFailure && !modeHint && !unresolved && !stopBlocked && !receiptMissing &&
             activityState.phase !== 'process_unknown',
           sendHint: codexSendHint(),
-          notice: unresolved || !issue ? '' : issue.kind === 'preflight'
+          notice: codexFailure || unresolved || !issue ? '' : issue.kind === 'preflight'
             ? issue.detail ?? '消息未发送，请核对连接与模型设置。'
             : issue.kind === 'cancel'
               ? '停止请求尚未确认，请在活动面板核对任务状态。'
@@ -1704,19 +1712,23 @@ export function Desktop() {
     let unconfirmed = false
     let refusal: string | null = null
     let committed = false
+    const submission = { project: target.projectId, session: id, request: requestId,
+      model: modelOverride, runtimeId: runtime.current, prompt }
+    let observed = false
+    let failed = false
     const sent = await run('等待 Codex 回复', async () => {
       const sessionId = target.id
       setCodexActivityOrigin(target)
       cancelSentRef.current = null
       setSentCancelKey(null)
-      const owner = createCodexRequest(runtime.current, sessionId, requestId)
+      const owner = createCodexRequest(submission.runtimeId, sessionId, requestId)
       codexRequest.current = owner
       setStreamingSessionId(sessionId)
       setSubmittedMessage({ session: sessionId, request: requestId, prompt, revision: submitted ?? undefined })
       try {
         await provider.codex.send({
           session: sessionId,
-          runtimeId: runtime.current,
+          runtimeId: submission.runtimeId,
           requestId,
           catalogEpoch,
           model: modelOverride,
@@ -1736,18 +1748,19 @@ export function Desktop() {
         await barrier
         if (projectNavigationVersion.current === revision && barrier === backgroundNavigation.current) {
           const next = await read()
-          const receipt = next.session === sessionId && next.turns.find(turn =>
-            turn.requestId === requestId && turn.prompt === prompt)
-          if (receipt) {
-            committed = receipt.state === 'completed'
-            unconfirmed = receipt.state === 'pending' || receipt.state === 'unknown'
-          }
+          observed = next.session === sessionId
+          const receipt = verifiedCodexReceipt(next, submission)
+          committed = receipt === 'completed'
+          failed = receipt === 'failed' || receipt === 'interrupted'
+          unconfirmed = receipt === 'pending' || receipt === 'unknown'
           if (projectNavigationVersion.current === revision && barrier === backgroundNavigation.current) setData(next)
         }
       }
     })
     setSubmittedMessage(null)
-    const delivered = committed || (sent && !unconfirmed)
+    // The native send resolves only after commit. If the originating session
+    // is visible its own receipt must also match, even on a successful invoke.
+    const delivered = committed || (sent && !observed)
     if (!committed && !unconfirmed && refusal) {
       const detail: string = refusal
       setCodexIssues(prev => ({ ...prev, [id]: { kind: 'preflight', request: requestId, detail } }))
@@ -1758,8 +1771,8 @@ export function Desktop() {
         [id]: delivered ? { text: '' } : { ...submitted, request: requestId },
       })
     }
-    if (!delivered) {
-      setCodexIssues(prev => ({ ...prev, [id]: { kind: 'send', request: requestId } }))
+    if (!delivered && !failed) {
+      setCodexIssues(prev => ({ ...prev, [id]: { kind: 'send', request: requestId, submission } }))
     }
     return unconfirmed ? 'unknown' as const : delivered
   }
@@ -1772,7 +1785,7 @@ export function Desktop() {
     const prompt = text.trim()
     if (!prompt) return false
     try {
-      if (!session || !workspaceReady || activePreviewRef.current || unresolved || receiptMissing) return false
+      if (!session || !workspaceReady || activePreviewRef.current || unresolved || codexFailure || receiptMissing) return false
       const target = { ...session, projectId: data?.project ?? null }
       return (await sendToCodex(target, prompt, modelOverride, effortOverride)) === true
     } catch (e) {

@@ -13,7 +13,9 @@ import type { PreviewActivityTiming } from './stateContract'
 import type { RuntimeActivityState } from './runtime'
 
 /** A send, cancel or preflight problem attached to one Codex session. */
-export type CodexIssue = { kind: 'send' | 'cancel' | 'preflight'; request: string | null; detail?: string }
+export type CodexIssue =
+  | { kind: 'send'; request: string; submission: import('./unifiedSession').CodexSubmission }
+  | { kind: 'cancel' | 'preflight'; request: string | null; detail?: string }
 
 /** Stable empty inputs. A fresh literal would invalidate the memo on every render. */
 export const NO_CODEX_SESSIONS: readonly CodexSessionInput[] = []

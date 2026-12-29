@@ -518,6 +518,10 @@ for await (const line of createInterface({ input: process.stdin })) {
         changedQuota()
         emit({ method: 'account/rateLimits/updated', params: { rateLimits: { spendControlReached: null } } })
       }
+      if (mode === 'start-failed') {
+        respond({ turn: { id: turnId, status: 'failed' } })
+        break
+      }
       respond({turn:{id:turnId,status:'inProgress'}})
       if (engineering) {
         assert.equal(params.cwd,cwd)
@@ -536,8 +540,17 @@ for await (const line of createInterface({ input: process.stdin })) {
       }
       if (mode.startsWith('cancel-') && !(mode==='cancel-first' && started>1)) break
       if (mode==='crash') process.exit(24)
-      if (mode==='failed') {
-        send('turn/completed',{turn:{id:turnId,status:'failed'}})
+      if (['failed', 'interrupted', 'empty-done', 'conflict-failed', 'conflict-success', 'foreign-failed'].includes(mode)) {
+        const status = mode === 'interrupted' ? 'interrupted'
+          : mode === 'empty-done' || mode === 'conflict-success' ? 'completed' : 'failed'
+        if (mode === 'conflict-success') {
+          send('item/completed', { item: { type: 'agentMessage', id: 'i', text: 'wrong' } })
+        }
+        send('turn/completed', {
+          turn: { id: turnId, status, ...(mode === 'foreign-failed'
+            ? { items: [{ type: 'userMessage', clientId: 'other' }] } : {}) },
+          ...(mode.startsWith('conflict-') ? { turnId: 'other' } : {}),
+        })
         break
       }
       send('item/agentMessage/delta',{turnId:'stale',itemId:'i',delta:'wrong'})

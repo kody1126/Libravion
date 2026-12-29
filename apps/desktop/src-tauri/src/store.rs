@@ -1,3 +1,5 @@
+mod turn_outcome;
+
 use crate::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
@@ -220,6 +222,7 @@ impl Store {
         }
         crate::project_context::initialize(&db)?;
         crate::continuity::startup(&db)?;
+        turn_outcome::project(&db)?;
         crate::workflow::startup(&db)?;
         let integrity: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
         let violations: i64 =
@@ -242,7 +245,7 @@ impl Store {
     /// state. Startup already converts stale `pending` rows to `unknown`.
     pub fn unsettled_turn_count(&self) -> Result<usize> {
         let count: i64 = self.0.query_row(
-            "SELECT count(*) FROM turns WHERE state IN ('pending','unknown')",
+            "SELECT count(*) FROM codex_turns WHERE effective_state IN ('pending','unknown')",
             [],
             |row| row.get(0),
         )?;
@@ -418,7 +421,7 @@ impl Store {
                 AND NOT EXISTS(SELECT 1 FROM session_lifecycle WHERE session=s.id AND archived=1)
                 ORDER BY id DESC",project)?,
             "resources":list("SELECT json_object('id',id,'name',name,'text',body) FROM resources WHERE project=? ORDER BY id DESC",project)?,
-            "turns":list("SELECT json_object('id',id,'state',state,'runtimeId',runtime_id,'requestId',request_id,'threadId',(SELECT thread FROM sessions WHERE id=turns.session AND turns.state!='note'),'turnId',native_id,'prompt',prompt,'reply',reply,'model',model,'requestedEffort',requested_effort,'effectiveEffort',effective_effort) FROM turns WHERE session=? ORDER BY id",session)?
+            "turns":list("SELECT json_object('id',id,'state',effective_state,'runtimeId',runtime_id,'requestId',request_id,'threadId',(SELECT thread FROM sessions WHERE id=turns.session AND turns.state!='note'),'turnId',native_id,'prompt',prompt,'reply',reply,'model',model,'requestedEffort',requested_effort,'effectiveEffort',effective_effort) FROM codex_turns turns WHERE session=? ORDER BY id",session)?
         }))
     }
     pub fn thread(&self, session: i64) -> Result<Option<String>> {
@@ -464,7 +467,7 @@ impl Store {
         Ok(self.0.query_row("SELECT native_id FROM turns WHERE session=? AND state='completed' ORDER BY id DESC LIMIT 1",[session],|r|r.get(0)).optional()?)
     }
     pub fn unresolved(&self, session: i64) -> Result<(i64, String, String, Option<String>)> {
-        Ok(self.0.query_row("SELECT t.id,s.thread,t.request_id,t.native_id FROM turns t JOIN sessions s ON s.id=t.session WHERE t.session=? AND t.state='unknown' AND t.request_id IS NOT NULL ORDER BY t.id DESC LIMIT 1",[session],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?)
+        Ok(self.0.query_row("SELECT t.id,s.thread,t.request_id,t.native_id FROM codex_turns t JOIN sessions s ON s.id=t.session WHERE t.session=? AND t.effective_state='unknown' AND t.request_id IS NOT NULL ORDER BY t.id DESC LIMIT 1",[session],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?)
     }
     pub fn acknowledge(&self, id: i64, turn: &str) -> Result<()> {
         changed(self.0.execute(
@@ -473,7 +476,7 @@ impl Store {
         )?)
     }
     pub fn reconcile(&self, id: i64, turn: &str, reply: &str) -> Result<()> {
-        changed(self.0.execute("UPDATE turns SET native_id=?1,reply=?2,state='completed' WHERE id=?3 AND state='unknown' AND (native_id IS NULL OR native_id=?1)",params![turn,reply,id])?)
+        changed(self.0.execute("UPDATE turns SET native_id=?1,reply=?2,state='completed' WHERE id=?3 AND state='unknown' AND EXISTS(SELECT 1 FROM codex_turns WHERE id=?3 AND effective_state='unknown') AND (native_id IS NULL OR native_id=?1)",params![turn,reply,id])?)
     }
     #[cfg(test)]
     pub fn begin(

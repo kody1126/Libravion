@@ -117,7 +117,7 @@ pub fn directory(db: &Connection) -> Result<Vec<Value>> {
     let sql = format!(
         "SELECT s.id, s.name, s.project, coalesce(l.archived,0), coalesce(l.revision,0),
           (SELECT count(*) FROM turns t WHERE t.session=s.id),
-          EXISTS(SELECT 1 FROM turns t WHERE t.session=s.id AND t.state IN ('pending','unknown')),
+          EXISTS(SELECT 1 FROM codex_turns t WHERE t.session=s.id AND t.effective_state IN ('pending','unknown')),
           {bound}
          FROM sessions s LEFT JOIN session_lifecycle l ON l.session=s.id ORDER BY s.id DESC"
     );
@@ -176,7 +176,7 @@ pub fn apply(tx: &Transaction<'_>, edit: Change) -> Result<()> {
          WHERE s.id=?1 AND s.project IS ?2 AND coalesce(l.revision,0)=?3
          AND coalesce(l.archived,0)=?4 AND (?5 IS NULL OR EXISTS(SELECT 1 FROM projects WHERE id=?5))
          AND (SELECT count(*) FROM turns WHERE session=s.id)=?6
-         AND NOT EXISTS(SELECT 1 FROM turns WHERE session=s.id AND state IN ('pending','unknown')))",
+         AND NOT EXISTS(SELECT 1 FROM codex_turns WHERE session=s.id AND effective_state IN ('pending','unknown')))",
         params![id, expected_project_id, expected_revision, action == Action::Restore, project_id, expected_turns],
         |r| r.get(0),
     )?;

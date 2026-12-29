@@ -11,6 +11,7 @@ pub(crate) mod tier1a_runtime;
 #[cfg(all(target_os = "macos", test))]
 mod tier1a_host_contract_tests;
 mod terminal;
+pub(crate) mod turn_outcome;
 #[cfg(target_os = "macos")]
 pub(crate) mod darwin_pty;
 #[cfg(all(target_os = "macos", test))]
@@ -1730,13 +1731,13 @@ impl Server {
         self.consume_billing()?;
         let r = self.call("turn/start", params)?;
         let turn = field(&r["turn"], "id")?;
+        turn_outcome::verify(&r, thread, turn, request)?;
         self.events.turn = Some(turn.to_owned());
         acknowledge(turn)?;
-        if let Some(status) = r["turn"]["status"].as_str() {
-            if matches!(status, "failed" | "interrupted") {
-                self.events.data("turn.failed", json!({"status":status}));
-                return Err("原生轮次未成功启动".into());
-            }
+        match r["turn"]["status"].as_str() {
+            Some("failed") => return Err(self.unsuccessful("failed")),
+            Some("interrupted") => return Err(self.unsuccessful("interrupted")),
+            _ => {}
         }
         self.stop = Default::default();
         if let Some(binding) = self.events.binding() {
@@ -1787,6 +1788,7 @@ impl Server {
                     Some("completed" | "failed" | "interrupted")
                 )
             {
+                turn_outcome::verify(p, thread, turn, request)?;
                 #[cfg(target_os = "macos")]
                 if let Some(chat) = &mut self.chat {
                     chat.terminal = p["turn"]["status"].as_str().map(str::to_owned);
@@ -1794,6 +1796,11 @@ impl Server {
                 self.stop.terminated = true;
                 self.events
                     .data("turn.terminated", json!({"status":p["turn"]["status"]}));
+                match p["turn"]["status"].as_str() {
+                    Some("failed") => return Err(self.unsuccessful("failed")),
+                    Some("interrupted") => return Err(self.unsuccessful("interrupted")),
+                    _ => {}
+                }
             }
             // Only the public summary channel is eligible. Raw reasoning
             // textDelta and item.content never enter the UI or the ledger.
@@ -1859,14 +1866,6 @@ impl Server {
                     self.events.data("provider.activity", data);
                 }
             }
-            if v["method"] == "turn/completed"
-                && p["threadId"] == thread
-                && p["turn"]["id"] == turn
-                && matches!(p["turn"]["status"].as_str(), Some("failed" | "interrupted"))
-            {
-                self.events
-                    .data("turn.failed", json!({"status":p["turn"]["status"]}));
-            }
             match event(&v, thread, turn)? {
                 Event::Delta(s) => {
                     let id = field(p, "itemId")?;
@@ -1894,7 +1893,7 @@ impl Server {
                     }
                     return Ok((turn.into(), reply));
                 }
-                Event::Done => return Err("未收到完整的文本消息".into()),
+                Event::Done => return Err(self.unsuccessful("empty")),
                 Event::Skip => {}
             }
         }
