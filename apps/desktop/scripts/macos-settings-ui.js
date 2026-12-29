@@ -114,6 +114,17 @@
     expect('cards', exactProducts(cards.map(card => card.querySelector('strong')?.textContent)) &&
       cards.every(row => row.querySelectorAll('.agent-account-state').length === 1) &&
       !one('article[aria-label="Cursor 连接管理"]') && !!one('article[aria-label="Grok Build 连接管理"]'))
+    if (innerWidth === 800) {
+      const agy = one('article[aria-label="Antigravity 连接管理"]')
+      const noLaunch = () => !/对话未启用|授权启用|连接运行时|读取模型与额度|断开连接/.test(agy.textContent)
+      await until('legacyAcp', () => button('记录当前现场', agy))
+      expect('acpExitOnly', noLaunch() && fits(agy) && fitPage())
+      await click('acpRefresh', () => button('刷新连接状态', agy))
+      await click('acpWitness', () => button('记录当前现场', agy))
+      await until('acpBootHeld', () => agy.textContent.includes('等待重启 Mac'))
+      expect('acpNoRelease', noLaunch() && !button('记录当前现场', agy) &&
+        !button('归档已核对记录', agy) && fits(agy) && fitPage())
+    }
     for (const more of panel.querySelectorAll('button[aria-expanded="false"], details > summary')) more.click()
     await pause(150)
     expect('expanded', fitPage() && cards.every(fits))

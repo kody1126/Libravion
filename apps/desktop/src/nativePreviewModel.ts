@@ -88,7 +88,15 @@ export type PreviewHello = {
   sessionResume: boolean
   sessionClose: boolean
 }
+export type MacLifecycle = {
+  phase: 'idle' | 'connecting' | 'connected' | 'failed' | 'owned' | 'unconfirmed' | 'settled'
+    | 'orphan' | 'unknown' | 'witness' | 'reboot' | 'ready'
+  authorized: boolean
+  failure?: string
+  ticket?: string
+}
 export type PreviewAgentState = {
+  macLifecycle?: MacLifecycle | null
   label: string
   connected: boolean
   blocked: boolean

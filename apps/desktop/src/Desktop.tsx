@@ -142,6 +142,7 @@ import {
   useStableMessages,
 } from './messageDerivation'
 import type { PendingDecision } from './GlobalActivityDrawer'
+import { macConnectionIssue } from './macRuntimeRecovery'
 import { lastPermissionDenied, matchesPreviewTurn, previewNotSentUserCopy, type PreviewAgent, type PreviewSession } from './nativePreviewModel'
 import {
   decidePreviewTurn,
@@ -1321,9 +1322,10 @@ export function Desktop() {
     for (const manifest of previews) {
       const hostKey = previewHostFor(manifest.agentId)
       const hostState = hostKey ? preview.snapshot?.agents?.[hostKey] : undefined
-      if (hostState?.safeToStart === true) continue
+      const issue = macConnectionIssue(hostState)
+      if (!issue && hostState?.safeToStart === true) continue
       manifest.availability = 'blocked_by_gate'
-      manifest.blockReasonUserCopy = '此 Agent 在 Mac 上暂不能连接。可在「Agent 与账户」检查安装。'
+      manifest.blockReasonUserCopy = issue || '此 Agent 在 Mac 上暂不能连接。可在「Agent 与账户」检查安装。'
       manifest.capabilities.plainTextChat = false
     }
   }
@@ -1368,6 +1370,8 @@ export function Desktop() {
     const state = preview.snapshot?.agents[hostAgentOf(agent)]
     if (previewHostHint) return previewHostHint
     if (preview.busy || accountReconnectInFlight.current) return '另一个会话正在执行，请等待其完成。'
+    const issue = macConnectionIssue(state)
+    if (issue) return issue
     if (state?.authState === 'needsLogin') return '请先在「Agent 与账户」中核对登录。'
     if (state?.safeToStart === true && !state.connected && !state.connecting)
       return '请先在「Agent 与账户」连接该 Agent 运行时。'

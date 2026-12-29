@@ -74,6 +74,14 @@ if __name__ == "__main__":
         mac_desktop::root().unwrap(), home.join("Library/Application Support/com.libravion.desktop.personal"));
     assert!(!mac_desktop::next_launch());
     assert!(!native::personal_mac_b1_chat_enabled());
+    if width == 800 {
+        use std::os::unix::fs::OpenOptionsExt;
+        // A Build 440-shaped record, exclusively inside the asserted fresh profile.
+        let root = mac_desktop::root().unwrap().join("workspace-v1/native-preview");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
+            .open(root.join(".mac-acp-active-antigravity")).unwrap().sync_all().unwrap();
+    }
     let auth_host = agent_auth::Host::default();''')
         source = replace(source, ".inner_size(if narrow { 800.0 } else { 1280.0 }, "
                          "if narrow { 560.0 } else { 800.0 })",
@@ -158,6 +166,16 @@ if __name__ == "__main__":
             profile = home / "Library/Application Support/com.libravion.desktop.personal"
             assert (profile / ".libravion-personal").is_file() and not (profile / ".codex-b1-opt-in").exists()
             assert not (profile / "providers").exists()
+            acp = profile / "workspace-v1/native-preview"
+            assert not (profile / ".mac-personal-acp-opt-in.json").exists()
+            marker = acp / ".mac-acp-active-antigravity"
+            witness = acp / ".mac-acp-reboot-antigravity"
+            if width == 800:
+                assert marker.read_bytes() == b"" and 32 < witness.stat().st_size <= 2048
+                assert not list(acp.glob(".mac-acp-retired-*"))
+                print("ACP legacy record preserved, explicit witness only, still blocked until reboot")
+            else:
+                assert not marker.exists() and not witness.exists()
             db = profile / "workspace-v1/workspace.sqlite3"
             with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as conn:
                 assert conn.execute("PRAGMA quick_check").fetchall() == [("ok",)]

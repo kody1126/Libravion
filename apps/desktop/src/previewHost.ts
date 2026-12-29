@@ -36,6 +36,7 @@ export type PreviewOperation =
   | { op: 'autoStart' }
   | { op: 'connect'; agent: PreviewAgent }
   | { op: 'disconnect'; agent: PreviewAgent }
+  | { op: 'reconcileExit'; agent: PreviewAgent; ticket: string }
   | { op: 'new'; agent: PreviewAgent }
   | { op: 'newInProject'; agent: PreviewAgent; projectId: number }
   | { op: 'list'; agent: PreviewAgent }
