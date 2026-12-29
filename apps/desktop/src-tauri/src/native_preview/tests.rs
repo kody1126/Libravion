@@ -1891,6 +1891,40 @@ fn s01t1_late_terminal_reconciles_the_same_stream_without_resending_and_unlocks(
 }
 
 #[test]
+fn plan_counts_replace_and_clear_per_turn_without_leaking_entry_text_or_completing_work() {
+    for agent in ["dsh", "antigravity"] {
+        let h = host_for("plan-counts", "normal");
+        ok(&h, json!({"op":"connect","agent":agent}));
+        let created = ok(&h, json!({"op":"new","agent":agent}));
+        let id = &created["createdSessionId"];
+        let request = &created["agents"][agent]["next"];
+        let cmd = parse_for(&h, json!({
+            "op":"send","agent":agent,"id":id,"request":request,"text":"plan-counts"
+        }));
+        let mut frames = Vec::new();
+        let status = h.handle(cmd, |frame| frames.push(frame)).unwrap();
+        let plans: Vec<_> = frames.iter().filter(|f| f.get("planCounts").is_some()).collect();
+        assert_eq!(plans.len(), 3);
+        for frame in &plans {
+            assert_eq!(frame["kind"], "delta");
+            assert_eq!(frame["payload"], "");
+            assert!(frame["message"].is_null());
+            assert_eq!(&frame["session"], id);
+            assert_eq!(&frame["request"], request);
+        }
+        assert_eq!(plans[0]["planCounts"], json!({"pending":1,"inProgress":1,"completed":0}));
+        assert_eq!(plans[1]["planCounts"], json!({"pending":0,"inProgress":0,"completed":1}));
+        assert!(plans[2]["planCounts"].is_null());
+        assert_eq!(frames.iter().filter(|f| f["kind"] == "committed").count(), 1);
+        assert_eq!(status["sessions"][0]["history"][0]["outcome"]["text"], "independent reply");
+        assert!(!status.to_string().contains("planCounts"));
+        assert!(!json!(frames).to_string().contains("PRIVATE"));
+        assert!(!std::fs::read_to_string(&h.book_path).unwrap().contains("PRIVATE"));
+        assert!(h.close());
+    }
+}
+
+#[test]
 fn selection_echo_is_not_a_grant_and_must_match_session_and_response() {
     for (scenario, valid) in [
         ("selection-echo-same", true),

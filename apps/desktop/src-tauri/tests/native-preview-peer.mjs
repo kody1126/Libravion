@@ -359,6 +359,18 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', line =
         }, 20)
         return
       }
+      if (text === 'plan-counts') {
+        const entries = (...states) => states.map(status => ({
+          status, content: 'PRIVATE_PLAN_DO_NOT_EXPORT', priority: 'medium', _meta: { source: 'PRIVATE' },
+        }))
+        update({ sessionUpdate: 'session_info_update', title: 'PRIVATE_TITLE_DO_NOT_EXPORT' })
+        update({ sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'PRIVATE' }] })
+        update({ sessionUpdate: 'plan', entries: entries('pending', 'in_progress') })
+        update({ sessionUpdate: 'plan', entries: entries('pending', 'in_progress') })
+        update({ sessionUpdate: 'plan', entries: entries('completed') })
+        update({ sessionUpdate: 'plan', entries: [] })
+        return finishPrompt(update, 'end_turn', ['independent reply'])
+      }
       if (text === 'config-during-answer' || text === 'mode-during-answer') {
         update(text === 'config-during-answer'
           ? { sessionUpdate: 'config_option_update', configOptions: [] }

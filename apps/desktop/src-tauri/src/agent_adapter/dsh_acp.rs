@@ -952,9 +952,46 @@ pub struct AcpPromptOutcome {
     pub stop_confirmed: bool,
 }
 
+/// Advisory ACP v1 checklist. Only bounded public state counts cross IPC.
+/// Each notification replaces the complete list. Never retain or display
+/// entry text, internal thoughts, tool payloads or extension metadata.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpPlanCounts {
+    pending: u16,
+    in_progress: u16,
+    completed: u16,
+}
+
+impl AcpPlanCounts {
+    fn snapshot(entries: &[Value]) -> Option<Self> {
+        if entries.is_empty() || entries.len() > 256 {
+            return None;
+        }
+        let mut counts = Self::default();
+        for entry in entries {
+            if !entry["content"].as_str().is_some_and(|s| !s.trim().is_empty())
+                || !matches!(entry["priority"].as_str(), Some("high" | "medium" | "low"))
+            {
+                return None;
+            }
+            match entry["status"].as_str()? {
+                "pending" => counts.pending += 1,
+                "in_progress" => counts.in_progress += 1,
+                "completed" => counts.completed += 1,
+                _ => return None,
+            }
+        }
+        Some(counts)
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpPromptProgress {
+    // Live view only. No saved plan, authority, budget or completion evidence.
+    #[serde(skip)]
+    pub plan: Option<AcpPlanCounts>,
     /// A rejected frame cannot subsequently become a successful result.
     pub invalid: bool,
     // Scoped to this turn, including a late response after a timeout. Never
@@ -1009,8 +1046,17 @@ impl AcpPromptProgress {
             // notification Value is dropped at receipt and no thought text enters
             // progress, recovery state, errors, logs or snapshots.
             "agent_thought_chunk" => {}
-            // A plan is advisory metadata, never a tool request or output.
-            "plan" if update.get("entries").is_some_and(Value::is_array) => {}
+            "plan" if update["entries"].is_array() => {
+                self.plan = update["entries"].as_array().and_then(|rows| AcpPlanCounts::snapshot(rows));
+            }
+            // Informational extensions are scoped to the expected session
+            // above. Never use them to rename a session or register commands.
+            "available_commands_update" if update["availableCommands"].is_array() => {}
+            "session_info_update" if update.as_object().is_some_and(|fields| {
+                fields.keys().all(|k| matches!(k.as_str(), "sessionUpdate" | "title" | "updatedAt" | "_meta"))
+                    && ["title", "updatedAt"].iter().any(|k| update.get(*k).is_some())
+                    && ["title", "updatedAt"].iter().all(|k| update[*k].is_string() || update[*k].is_null())
+            }) => {}
             "usage_update" => {
                 let used = update.get("used").and_then(Value::as_u64)
                     .ok_or_else(|| AcpError::Protocol("usage_update lacks used".into()))?;
@@ -2778,6 +2824,26 @@ pub(crate) mod tests {
         c2.new_session("C:\\work", Duration::from_secs(1)).unwrap();
         let cfg = c2.set_config_option("s1", "model", "[\"deepseek-account\",\"deepseek-v4-pro\"]", Duration::from_secs(1)).unwrap();
         assert_eq!(cfg.current_model.as_deref(), Some("[\"deepseek-account\",\"deepseek-v4-pro\"]"));
+    }
+
+    #[test]
+    fn public_plan_entries_are_scoped_bounded_and_never_serialized_with_unknown_turns() {
+        let mut p = AcpPromptProgress::default();
+        let item = json!({"content":"PRIVATE","priority":"low","status":"completed"});
+        let plan = |rows: Value| update("s1", json!({"sessionUpdate":"plan","entries":rows}));
+        for invalid in [
+            json!([]), json!([{"content":"PRIVATE"}]), json!([item, {"status":"pending"}]),
+            json!([{"content":"PRIVATE","priority":"low","status":"fake"}]), json!(vec![item.clone();257]),
+        ] {
+            p.observe_update(&plan(json!([item])), "s1").unwrap();
+            assert_eq!(p.plan.unwrap().completed, 1);
+            assert!(!serde_json::to_string(&p).unwrap().contains("plan"));
+            p.observe_update(&plan(invalid), "s1").unwrap();
+            assert_eq!(p, AcpPromptProgress::default());
+        }
+        assert!(p.observe_update(&plan(json!([item])), "other").is_err());
+        assert!(p.invalid && p.plan.is_none());
+        assert!(!serde_json::to_string(&p).unwrap().contains("PRIVATE"));
     }
 
     #[test]

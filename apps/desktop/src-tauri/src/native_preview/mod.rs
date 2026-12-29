@@ -1226,7 +1226,6 @@ fn is_harmless_metadata_frame(value: &Value) -> bool {
             "available_commands_update"
                 | "user_message_chunk"
                 | "session_info_update"
-                | "plan"
         )
     )
 }
@@ -3867,6 +3866,7 @@ impl Host {
         let mut submitted = false;
         let mut bytes = 0usize;
         let mut usages = 0usize;
+        let mut last_plan = None;
         let mut denial_reported = false;
         let mut cancel_registered = false;
         let mut cancelled_sent = false;
@@ -3892,6 +3892,15 @@ impl Host {
                 },
                 &mut submitted,
                 |progress: &AcpPromptProgress| {
+                    if progress.plan != last_plan {
+                        last_plan = progress.plan;
+                        // Retain WS02 sequencing, without representing a plan
+                        // update as prose or a terminal observation.
+                        event(&mut |mut frame: Value| {
+                            frame["planCounts"] = json!(last_plan);
+                            emit(frame);
+                        }, "delta", json!(""), None);
+                    }
                     if progress.permission_requested && !denial_reported {
                         // A zero-byte delta preserves the WS02 stream for old
                         // clients. Only the public local decision is projected.

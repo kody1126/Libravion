@@ -147,7 +147,7 @@ import {
 } from './messageDerivation'
 import type { PendingDecision } from './GlobalActivityDrawer'
 import { macConnectionIssue } from './macRuntimeRecovery'
-import { lastPermissionDenied, matchesPreviewTurn, PREVIEW_STORAGE_NOTICE, previewNotSentUserCopy, type PreviewAgent, type PreviewSession } from './nativePreviewModel'
+import { lastPermissionDenied, previewPlanLabel, matchesPreviewTurn, PREVIEW_STORAGE_NOTICE, previewNotSentUserCopy, type PreviewAgent, type PreviewSession } from './nativePreviewModel'
 import {
   decidePreviewTurn,
   preparePreviewSelection,
@@ -1512,6 +1512,9 @@ export function Desktop() {
     if (activePreviewSession?.configRecheckNeeded) return '模型设置待重新核对，草稿未发送。'
     if (!activePreviewSession?.open) return '该会话尚未打开，请先恢复原会话或新建会话。'
     if (previewStreaming && preview.stream?.permissionDenied) return '本轮已拒绝工具权限请求。'
+    if (previewStreaming && preview.stream?.plan && !preview.stream.cancelRegistered) {
+      return '本轮计划 · ' + previewPlanLabel(preview.stream.plan)
+    }
     if (preview.busy) return previewAgentName + ' 正在执行另一轮，请等待其完成。'
     if (!previewControls.select || !previewState?.next) return '暂时无法发送，请检查连接和模型设置。'
     if (agyQuotaHint) return agyQuotaHint

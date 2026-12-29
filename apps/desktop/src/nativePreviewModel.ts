@@ -148,6 +148,26 @@ export type PreviewStreamEvent = {
   payload: unknown
   message: string | null
   permissionDenied?: true
+  planCounts?: unknown
+}
+
+export type PreviewPlan = { pending: number; inProgress: number; completed: number }
+
+/** Nothing here can close a turn. Undefined means no change. A malformed
+ * replacement clears the previous checklist just like an empty plan. */
+export function previewPlan(frame: PreviewStreamEvent): PreviewPlan | null | undefined {
+  if (frame.kind !== 'delta' || frame.payload !== '' || frame.message !== null ||
+      frame.permissionDenied || !Object.hasOwn(frame, 'planCounts')) return undefined
+  const counts = frame.planCounts
+  if (!counts || typeof counts !== 'object' || Array.isArray(counts)) return null
+  const { pending, inProgress, completed } = counts as PreviewPlan
+  if (![pending, inProgress, completed].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 256)) return null
+  const total = pending + inProgress + completed
+  return total >= 1 && total <= 256 ? { pending, inProgress, completed } : null
+}
+
+export function previewPlanLabel(counts: PreviewPlan) {
+  return '待办 ' + counts.pending + ' · 进行中 ' + counts.inProgress + ' · 已完成 ' + counts.completed
 }
 
 /** Optional public decision on an empty WS02 delta. No tool metadata. */

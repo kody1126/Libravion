@@ -449,8 +449,9 @@ impl Transport {
         let update = &params["update"];
         match update["sessionUpdate"].as_str() {
             Some(
-                "available_commands_update" | "session_info_update" | "plan" | "user_message_chunk",
+                "available_commands_update" | "session_info_update" | "user_message_chunk",
             ) => Ok(true),
+            Some("plan") if update["entries"].is_array() => Ok(false),
             Some("tool_call")
                 if pending.tool.is_none()
                     && update.get("status").is_none_or(|v| v == "pending") =>
