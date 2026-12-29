@@ -850,10 +850,10 @@ pub(crate) async fn mac_personal_acp_request(
                         .query_row("SELECT project FROM selection LIMIT 1", [], |r| r.get(0))
                         .map_err(|_| "请先选定项目后再附加本地资源")?;
                     drop(db);
-                    handoff::confirm_read(&window, project_id, &parsed)?;
+                    handoff::confirm_read(&window, project_id, agent.key(), &parsed)?;
                     let db = core.db()?;
                     let (rendered, _proof) =
-                        handoff::project(&db.0, project_id, &parsed).map_err(|e| e.to_string())?;
+                        handoff::project(&db.0, project_id, agent.key(), &parsed).map_err(|e| e.to_string())?;
                     attached = rendered;
                 }
                 let mut conns = host.conns.lock().map_err(|_| "连接状态锁定")?;

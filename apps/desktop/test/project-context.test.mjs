@@ -511,8 +511,8 @@ test('unbound projects guide users to bind a folder without offering file operat
   assert.deepEqual(calls.map(c => c.op), ['list'])
 })
 
-function resourceContext(t, intercept) {
-  const skill = { id: '1'.repeat(64), revision: '2'.repeat(64), name: 'docs', kind: 'skill', source: 'shared', bytes: 180, modifiedAt: null }
+function resourceContext(t, intercept, source = 'shared') {
+  const skill = { id: '1'.repeat(64), revision: '2'.repeat(64), name: 'docs', kind: 'skill', source, bytes: 180, modifiedAt: null }
   const hidden = { ...skill, id: '3'.repeat(64), name: 'hidden-name' }
   const stale = { ...skill, id: '4'.repeat(64), name: 'old-version' }
   const mcp = { ...skill, id: '5'.repeat(64), kind: 'mcp', source: 'cursor', name: 'mcp.json' }
@@ -585,6 +585,31 @@ test('a new session explicitly selects just the reviewed skill and MCP declarati
     assert.doesNotMatch(JSON.stringify(event.destination), /writer|整理发布说明|read_notes|mcp\.json/)
   }
   assert.equal(calls.length, 4)
+})
+
+test('private Skill controls and cached previews stay with their source Agent; public MCP declarations stay separate', async t => {
+  const { calls } = resourceContext(t, undefined, 'codex')
+  const h = await mount(t)
+  await click(h.root, '项目上下文')
+  await click(h.root, '选择项目 Skill 或 MCP')
+  await act(async () => label(h.root, '查看公开信息 Codex · docs').props.onClick())
+  const old = label(h.root, '附加 Codex · docs').props.onChange
+  await change(h.root, '附加 Codex · docs', 'markdown')
+  assert.equal(button(h.root, '预览交接').props.disabled, false)
+  const before = calls.length
+  await h.update({ ...scope, agentId: 'deepseek-harness' })
+  await click(h.root, '项目上下文')
+  await click(h.root, '选择项目 Skill 或 MCP')
+  await act(async () => old({ target: { value: 'markdown' } }))
+  assert.equal(calls.length, before + 2)
+  assert.doesNotMatch(textOf(h.root), /Codex · docs|整理发布说明/)
+  assert.match(textOf(h.root), /略过 1 项其他 Agent 的专属 Skill/)
+  assert.equal(button(h.root, '预览交接').props.disabled, true)
+  await act(async () => label(h.root, '查看公开信息 Grok Build（旧版） · mcp.json').props.onClick())
+  assert.match(textOf(h.root), /docs-service/)
+  await h.update({ ...scope, agentId: 'grok-build' })
+  await click(h.root, '项目上下文')
+  assert.doesNotMatch(textOf(h.root), /选择项目 Skill|docs-service/)
 })
 
 test('reloading removes picks, and no result or detached selection can cross project changes', async t => {

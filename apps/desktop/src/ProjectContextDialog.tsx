@@ -265,11 +265,11 @@ export function ProjectContextDialog({ projectId, destination: base, attached, o
           </div>
           {notice && <p role="status" className="pc-notice">{notice}</p>}
           {records?.transfers && <ProjectFiles folder={records.folder} busy={busy} count={selected.length} onReview={reviewFile} />}
-          {records?.sessionResources === true && !onNewInProject && <ProjectSessionResources
+          {records?.sessionResources === true && !onNewInProject && base && base.agentId !== 'grok-build' && <ProjectSessionResources
             catalog={catalog} selected={resources} busy={busy}
             onLoad={() => void run(() => {
               const token = generation.current
-              return sessionCatalog(projectId, () => generation.current === token)
+              return sessionCatalog(projectId, base.agentId, () => generation.current === token)
             }, result => {
               setCatalog(result)
               setResources([])

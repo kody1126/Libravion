@@ -527,8 +527,9 @@ fn compose(
     }
     #[cfg(target_os = "macos")]
     let proof = if destination.has_resources() {
-        let (text, proof) =
-            crate::local_resources::handoff::project(&db.0, project, &destination.resources)?;
+        let (text, proof) = crate::local_resources::handoff::project(
+            &db.0, project, &destination.agent_id, &destination.resources,
+        )?;
         message.push_str(&text);
         Some(proof)
     } else {
@@ -878,6 +879,7 @@ pub(crate) async fn project_context_request(
                     crate::local_resources::handoff::confirm_read(
                         &window,
                         project_id,
+                        &destination.agent_id,
                         &destination.resources,
                     )?;
                 }

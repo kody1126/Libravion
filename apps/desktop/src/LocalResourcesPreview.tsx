@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { parseResourcePreview, type LocalResource, type ResourcePreview } from './localResourcesModel'
+import { parseResourcePreview, sources, type LocalResource, type ResourcePreview } from './localResourcesModel'
 import { LocalMcpCheck } from './LocalMcpCheck'
 import { ProjectChoice, type useProjectChoices } from './LocalResourcesProject'
 
@@ -62,6 +62,9 @@ export function LocalResourcePreview({ item, label, preview, onPreview, choices,
     {preview?.kind === 'skill' && <div className="local-public-preview">
       <strong>{preview.name}</strong>
       <p>{preview.description}</p>
+      <p>{item.source === 'shared' ? '共享 Skill，可在支持资源交接的会话中选用。'
+        : item.source === 'claude' || item.source === 'cursor' ? '专属 Skill，当前接入不支持附加到会话。'
+        : '专属 Skill，仅供 ' + sources[item.source] + ' 会话选用。'}</p>
       <ProjectChoice choices={choices} item={{ id, revision, serverId: null }} label={label} />
     </div>}
     {preview?.kind === 'mcp' && <div className="local-mcp-preview">
