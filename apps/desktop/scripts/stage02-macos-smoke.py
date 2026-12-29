@@ -117,9 +117,16 @@ def check_store(root, round_number):
                 SELECT count(*), count(distinct entry_id), max(version),
                        sum(category='summary'), sum(deleted), count(distinct project_id)
                 FROM project_context_revisions WHERE project_id=1""").fetchone()
-            if revisions != (4, 3, 2, 1, 0, 1):
+            expected_revisions = (5, 4, 2, 1, 0, 1) if round_number >= 4 else (4, 3, 2, 1, 0, 1)
+            if revisions != expected_revisions:
                 raise RuntimeError("Unexpected context history after native UI run")
         if round_number >= 4:
+            excerpts = conn.execute("""
+                SELECT version, body FROM project_context_revisions
+                WHERE project_id=1 AND category='reference'""").fetchall()
+            if (len(excerpts) != 1 or excerpts[0][0] != 1 or not excerpts[0][1].startswith("工作树摘录 · ")
+                    or "private marker" in excerpts[0][1]):
+                raise RuntimeError("Expected one explicitly saved source excerpt")
             projects = conn.execute("SELECT project, archived, revision FROM project_sidebar_v1").fetchall()
             if projects != [(1, 1, 1) if round_number == 4 else (1, 0, 2)]:
                 raise RuntimeError("Project archive or restore did not persist across launches")

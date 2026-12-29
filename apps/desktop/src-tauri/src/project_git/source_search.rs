@@ -75,7 +75,47 @@ fn tracked_copy(tree: &File, path: &str) -> Local<Option<File>> {
     Ok(Some(parent))
 }
 
+#[derive(serde::Serialize)]
+struct Hit {
+    path: String,
+    first: usize,
+    line: usize,
+    lines: Vec<String>,
+}
+
 pub(super) fn search(snapshot: &Snapshot, needle: &str) -> Local<Value> {
+    let (hits, limited) = collect(snapshot, needle)?;
+    Ok(json!({"snapshot":snapshot.report.snapshot,"hits":hits,"limited":limited}))
+}
+
+// Only an explicit preview followed by confirmation in project_context may
+// persist an excerpt. Recompute against the complete tracked snapshot on both
+// calls, so neither a new index ordering nor an edit can retarget the choice.
+pub(super) fn excerpt(snapshot: &Snapshot, choice: &super::SourceSelection) -> Local<String> {
+    let report = &snapshot.report;
+    if choice.hit >= MAX_HITS
+        || report.snapshot != choice.snapshot
+        || report.operation
+        || report.partial
+    {
+        return Err(Fault::Stale);
+    }
+    let (hits, _) = collect(snapshot, &choice.needle)?;
+    let hit = hits.get(choice.hit).ok_or(Fault::Stale)?;
+    let end = hit.first + hit.lines.len() - 1;
+    let text = format!(
+        "工作树摘录 · {} · 第 {}–{} 行\n快照 {}\n{}",
+        hit.path,
+        hit.first,
+        end,
+        report.snapshot,
+        hit.lines.join("\n")
+    );
+    safe_text(&text, 4096).map_err(|_| Fault::Protected)?;
+    Ok(text)
+}
+
+fn collect(snapshot: &Snapshot, needle: &str) -> Local<(Vec<Hit>, bool)> {
     if needle.trim() != needle
         || needle.chars().count() < 2
         || needle.chars().any(char::is_control)
@@ -165,9 +205,14 @@ pub(super) fn search(snapshot: &Snapshot, needle: &str) -> Local<Value> {
             if safe_text(&excerpt.join("\n"), 3 * (MAX_LINE + 1)).is_err() {
                 continue;
             }
-            hits.push(json!({"path":path,"first":first+1,"line":index+1,"lines":excerpt}));
+            hits.push(Hit {
+                path: path.clone(),
+                first: first + 1,
+                line: index + 1,
+                lines: excerpt.iter().map(|line| (*line).to_owned()).collect(),
+            });
         }
     }
     snapshot.scratch.check_time()?;
-    Ok(json!({"snapshot":snapshot.report.snapshot,"hits":hits,"limited":limited}))
+    Ok((hits, limited))
 }

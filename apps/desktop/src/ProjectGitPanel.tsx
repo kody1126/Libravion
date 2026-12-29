@@ -2,7 +2,8 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { Files, GitBranch, GitCompare, RefreshCw, X } from 'lucide-react'
 import {
   canChangeWorktree, changeLabel, changeWorktree, gitDiff, gitFailure, gitStatus, validBranch,
-  findSource, validSourceQuery, type SourceResults, reviewDiff, type GitPatch, type GitVerdict,
+  findSource, validSourceQuery, previewSource, saveSource, type SourceResults, type SourcePreview,
+  reviewDiff, type GitPatch, type GitVerdict,
   recoverWorktree, type GitReport, type GitRecovery, type RecoveryDecision, type WorktreeResult,
 } from './projectGit'
 import './projectGit.css'
@@ -50,25 +51,45 @@ function Diff({ patch, onClose, onReview, busy }: {
   )
 }
 
-function SourceSearch({ busy, onSearch }: {
+function SourceSearch({ busy, scope, report, run }: {
   busy: boolean
-  onSearch: (needle: string, receive: (result: SourceResults) => void) => void
+  scope: Pick<Props, 'projectId' | 'boundAtMs'>
+  report: GitReport
+  run: <T>(label: string, task: () => Promise<T>, done: (value: T) => void, keepOn?: string[]) => Promise<void>
 }) {
   const [text, setText] = useState('')
   const [result, setResult] = useState<SourceResults | null>(null)
+  const [preview, setPreview] = useState<SourcePreview | null>(null)
+  const [saved, setSaved] = useState<number[]>([])
   const query = text.trim()
   const enabled = !busy && validSourceQuery(query)
+  function clear() {
+    setResult(null)
+    setPreview(null)
+    setSaved([])
+  }
   function search() {
     if (!enabled) return
-    setResult(null)
-    onSearch(query, setResult)
+    clear()
+    void run('正在检索本地源码…', () => findSource(scope, report, query), setResult, ['Protected', 'Limit'])
+  }
+  function review(index: number) {
+    if (!result || busy) return
+    setPreview(null)
+    void run('正在核对摘录来源…', () => previewSource(scope, report, result, query, index), setPreview)
+  }
+  function save() {
+    if (!preview || busy) return
+    setPreview(null)
+    void run('正在复核并保存摘录…', () => saveSource(scope, preview),
+      () => setSaved(previous => [...previous, preview.selection.hit]))
   }
   return <section className="pg-source" aria-label="检索工作树源码">
     <div className="pg-new">
       <label>在本地源码中查找
         <input type="search" autoComplete="off" autoCapitalize="none" spellCheck={false}
           maxLength={128} placeholder="至少两个字符，区分大小写" value={text} disabled={busy}
-          onChange={event => { setText(event.currentTarget.value); setResult(null) }}
+          onChange={event => { setText(event.currentTarget.value); clear() }}
           onKeyDown={event => {
             if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
             event.stopPropagation()
@@ -78,19 +99,31 @@ function SourceSearch({ busy, onSearch }: {
       </label>
       <button type="button" tabIndex={0} onClick={search} disabled={!enabled}>查找源码</button>
     </div>
-    <small>仅查找 Git 已跟踪的本地源码和 Markdown。跳过隐藏、敏感和不支持的文件。内容不会发送给 Agent。</small>
+    <small>仅查找 Git 已跟踪的本地源码和 Markdown。跳过隐藏、敏感和不支持的文件。检索不会向 Agent 发送内容。</small>
     {query && !validSourceQuery(query) && <p>请输入至少两个字符，最多 128 字节。</p>}
     {result && <>
       <p role="status">{result.hits.length ? '显示 ' + result.hits.length + ' 处匹配' : '可显示的内容中未找到匹配'}
         {result.limited && '。受文件大小或结果数量限制，仅检查或展示了部分内容'}</p>
       <ul className="pg-list">
-        {result.hits.map(hit => <li key={hit.path + ':' + hit.line}>
+        {result.hits.map((hit, hitIndex) => <li key={hit.path + ':' + hit.line}>
           <details>
-            <summary><bdi>{hit.path}</bdi> · 第 {hit.line} 行</summary>
-            <pre dir="ltr">{hit.lines.map((line, index) =>
-              <span key={index} data-match={hit.first + index === hit.line}>
-                <span aria-hidden="true">{hit.first + index} </span>{line}{'\n'}
-              </span>)}</pre>
+            <summary tabIndex={0}><bdi>{hit.path}</bdi> · 第 {hit.line} 行</summary>
+            {preview?.selection.hit === hitIndex ? <>
+              <p>仅保存下面的快照到项目记录。请核对内容和来源，之后需要单独选择才会用于交接。</p>
+              <pre dir="ltr" className="pg-excerpt">{preview.text}</pre>
+              <div className="pg-tabs">
+                <button tabIndex={0} type="button" disabled={busy} onClick={save}>确认保存摘录</button>
+                <button tabIndex={0} type="button" disabled={busy} onClick={() => setPreview(null)}>取消摘录</button>
+              </div>
+            </> : <>
+              <pre dir="ltr">{hit.lines.map((line, index) =>
+                <span key={index} data-match={hit.first + index === hit.line}>
+                  <span aria-hidden="true">{hit.first + index} </span>{line}{'\n'}
+                </span>)}</pre>
+              {saved.includes(hitIndex) ? <small role="status">已保存到项目记录，未发送</small>
+                : !report.operation && !report.partial &&
+                  <button tabIndex={0} type="button" disabled={busy} onClick={() => review(hitIndex)}>预览项目摘录</button>}
+            </>}
           </details>
         </li>)}
       </ul>
@@ -275,8 +308,7 @@ export function ProjectGitPanel({ projectId, boundAtMs, disabled, onBusy, onBoun
         {report.hidden > 0 && <p>有 {report.hidden} 条敏感或无法安全检查的路径已隐藏。</p>}
         {report.truncated && <p>仅列出前 {report.changes.length} 项改动。</p>}
         {tab === 'source' && <SourceSearch key={projectId + ':' + boundAtMs + ':' + report.snapshot} busy={busy}
-          onSearch={(needle, receive) => void run('正在检索本地源码…', () => findSource(scope, report, needle), receive,
-            ['Protected', 'Limit'])} />}
+          scope={scope} report={report} run={run} />}
         {tab === 'branches' && <>
           {report.branchesPartial && <p>部分分支无法安全读取或超出列表上限。</p>}
           {!report.branches.length && <p>暂无可显示的本地分支。</p>}

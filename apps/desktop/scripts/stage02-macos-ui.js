@@ -106,6 +106,18 @@
       one('.pg-source summary').textContent.trim() === 'other.rs · 第 2 行' &&
       one('.pg-source details[open] pre').textContent.includes('following line') &&
       !git().textContent.includes('private marker') && fits())
+    if (stage02Round === 4) {
+      await click('readExcerpt', () => button('预览项目摘录'))
+      await until('sourceProof', () => one('.pg-excerpt')?.textContent.includes(field.value) &&
+        one('.pg-excerpt')?.textContent.includes('快照 ') && fits())
+      await click('saveExcerpt', () => button('确认保存摘录'))
+      await until('localOnly', () => git().textContent.includes('已保存到项目记录，未发送'))
+    } else {
+      await click('reviewRecords', () => one('.pc-open'))
+      await until('savedExcerpt', () => all('.pc-row').length === 4 && !one('.pc-row input:checked') &&
+        all('.pc-body').some(row => row.textContent.includes('工作树摘录') && row.textContent.includes(field.value)))
+      await click('finishRecords', () => label('关闭项目上下文'))
+    }
     await click('changes', () => button('文件改动 1'))
     await click('patch', () => all('.pg-file').find(el => el.textContent.includes('sample.ts')))
     await until('content', () => one('.pg-diff')?.textContent.includes('selectedProject'))

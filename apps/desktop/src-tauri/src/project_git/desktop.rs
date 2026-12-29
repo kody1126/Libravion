@@ -21,6 +21,21 @@ pub(super) fn reference(db: &Store, project: i64) -> Local<String> {
     snapshot.report.reference()
 }
 
+pub(super) fn excerpt(
+    db: &Store,
+    project: i64,
+    selection: &super::SourceSelection,
+) -> Local<String> {
+    let _operation = OPERATION.try_lock().map_err(|_| Fault::Busy)?;
+    let (bound, repo) = Repository::bound(db, project, None)?;
+    let snapshot = Snapshot::capture(&repo)?;
+    let text = super::source_search::excerpt(&snapshot, selection)?;
+    let fresh = recheck(db, project, bound.bound_at_ms, &repo)?;
+    snapshot.revalidate(&fresh)?;
+    recheck(db, project, bound.bound_at_ms, &fresh)?;
+    Ok(text)
+}
+
 fn recheck(db: &Store, project: i64, bound: i64, prior: &Repository) -> Local<Repository> {
     let (_, fresh) = Repository::bound(db, project, Some(bound))?;
     if !same(&prior.root, &fresh.root)?

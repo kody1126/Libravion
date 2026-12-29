@@ -59,7 +59,10 @@ export type TransferPreview =
   | { kind: 'import'; data: FilePreview & { digest: string; changes: ImportChange[] } }
   | { kind: 'export'; items: ContextRef[]; data: FilePreview & { existing: string | null; backup?: string } }
   | { kind: 'git'; data: FilePreview }
+export type SourceSelection = { snapshot: string; needle: string; hit: number }
 type TransferRequests = {
+  previewGitExcerpt: [{ selection: SourceSelection }, FilePreview]
+  confirmGitExcerpt: [{ selection: SourceSelection; review: Review }, ContextRef]
   previewImport: [object, Extract<TransferPreview, { kind: 'import' }>['data']]
   confirmImport: [{ review: Review; selected: number[] }, { saved: ContextRef[] }]
   previewExport: [Selection, Extract<TransferPreview, { kind: 'export' }>['data']]

@@ -359,3 +359,66 @@ test('source search refuses a mismatched, hidden or oversized report and keeps t
     })
   }
 })
+const sourceRow = { path: 'src/demo.ts', line: 2, first: 1, lines: ['before', 'export function search() {}', 'after'] }
+const excerptText = '工作树摘录 · src/demo.ts · 第 1–3 行\n快照 ' + snapshot + '\n' + sourceRow.lines.join('\n')
+const approval = { ticket: 'a'.repeat(48), proof: 'c'.repeat(64) }
+const selection = { snapshot, needle: 'function search', hit: 0 }
+const transfer = (op, extra = {}) => ['project_context_request', { projectId: 1,
+  request: { op: 'transfer', boundAtMs: 11, action: { op, selection, ...extra } } }]
+
+function sourceHost(reply) {
+  return (cmd, args) => {
+    if (cmd === 'read_project_folder') return folder
+    if (cmd === 'project_git_request' && args.request.action.op === 'status') return clean
+    if (cmd === 'project_git_request' && args.request.action.op === 'search') {
+      return { snapshot, limited: false, hits: [sourceRow] }
+    }
+    return reply(args.request.action)
+  }
+}
+
+async function findExcerpt({ click, type }) {
+  await click('查看改动与工作树')
+  await click('查找代码')
+  await type(selection.needle)
+  await click('查找源码')
+  await click('预览项目摘录')
+}
+
+test('excerpt is opt-in, never supplies a path or file bytes and saves only the rechecked review once', async () => {
+  await fixture(sourceHost(action => action.op === 'previewGitExcerpt'
+    ? { text: excerptText, review: approval }
+    : { id: 'e'.repeat(32), version: 1 }),
+  async api => {
+    const { calls, click, view, screen } = api
+    await findExcerpt(api)
+    assert.deepEqual(calls.at(-1), transfer('previewGitExcerpt'))
+    assert.ok(screen().includes(excerptText))
+    await click('取消摘录')
+    assert.doesNotMatch(screen(), /确认保存摘录|已保存到项目记录/)
+    assert.equal(calls.length, 4)
+    await click('预览项目摘录')
+    const confirm = buttonByText(view.root, '确认保存摘录').props.onClick
+    await act(async () => { confirm(); confirm() })
+    assert.deepEqual(calls.slice(4), [
+      transfer('previewGitExcerpt'), transfer('confirmGitExcerpt', { review: approval }),
+    ])
+    assert.match(screen(), /已保存到项目记录，未发送/)
+    assert.doesNotMatch(screen(), /确认保存摘录|预览项目摘录/)
+  })
+})
+
+test('a mismatched preview or lost save receipt cannot confirm a different excerpt, leak a host error or repeat', async () => {
+  for (const preflight of [false, true]) {
+    await fixture(sourceHost(action => {
+      if (action.op === 'previewGitExcerpt') return { text: preflight ? 'private marker' : excerptText, review: approval }
+      throw Error('private marker')
+    }), async api => {
+      await findExcerpt(api)
+      if (!preflight) await api.click('确认保存摘录')
+      assert.match(api.screen(), preflight ? /无法核对源码摘录/ : /无法确认保存结果/)
+      assert.doesNotMatch(api.screen(), /确认保存摘录|已保存到项目记录|private marker/)
+      assert.equal(api.calls.length, preflight ? 4 : 5)
+    })
+  }
+})

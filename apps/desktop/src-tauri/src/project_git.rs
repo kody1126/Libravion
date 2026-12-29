@@ -104,6 +104,26 @@ enum Action {
     },
 }
 
+// The UI can select one previously displayed result by ordinal. It never
+// supplies a source path or bytes to persist as a Git-origin record.
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SourceSelection {
+    snapshot: String,
+    needle: String,
+    hit: usize,
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn context_excerpt(
+    db: &Store,
+    project: i64,
+    selection: &SourceSelection,
+) -> crate::Result<String> {
+    desktop::excerpt(db, project, selection)
+        .map_err(|_| "无法核对源码摘录，请刷新工作树并重新查找。".into())
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 enum Verdict {
