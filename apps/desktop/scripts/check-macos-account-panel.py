@@ -60,7 +60,7 @@ if __name__ == "__main__":
         entry = crate / "src/main.rs"
         source = entry.read_text()
         begin = source.index("    assert!(provider_stats::no_provider_mode());")
-        end = source.index("    assert!(matches!(round, 1..=3));", begin)
+        end = source.index("    assert!(matches!(round, 1..=5));", begin)
         preflight = r'''    let round = 2u32;
     let width: u32 = std::env::var("LAYOUT_WIDTH").unwrap().parse().unwrap();
     assert!(matches!(width, 800 | 1024 | 1280));
@@ -75,8 +75,8 @@ if __name__ == "__main__":
     assert!(!mac_desktop::next_launch());
     assert!(!native::personal_mac_b1_chat_enabled());
     let auth_host = agent_auth::Host::default();''')
-        source = replace(source, ".inner_size(if round == 2 { 800.0 } else { 1280.0 }, "
-                         "if round == 2 { 560.0 } else { 800.0 })",
+        source = replace(source, ".inner_size(if narrow { 800.0 } else { 1280.0 }, "
+                         "if narrow { 560.0 } else { 800.0 })",
                          ".inner_size(width as f64, if width == 800 { 560.0 } else { 720.0 })")
         # Hidden WebKit windows can coalesce timers aggressively. Report
         # progress to the native event loop, including the last safe step on
@@ -101,6 +101,9 @@ if __name__ == "__main__":
         # interactive platform dialog.
         for module, name in (("local_resources", "pub(crate) async fn reveal_local_resource("),
                              ("google_identity", "pub fn google_identity_start("),
+                             ("google_identity_mac", "pub(super) fn save_identity("),
+                             ("google_identity_mac", "pub(super) fn load_identity("),
+                             ("google_identity_mac", "pub(super) fn clear_profile("),
                              ("mac_desktop", "pub(crate) fn request_chat(")):
             path = crate / f"src/{module}.rs"
             code = path.read_text()
